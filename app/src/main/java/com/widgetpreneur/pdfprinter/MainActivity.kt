@@ -1,0 +1,247 @@
+package com.widgetpreneur.pdfprinter
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    private val model: WorkspaceModel by viewModels()
+    private var pendingExport: File? = null
+    private var scanForPrintJob = false
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val source = pendingExport
+        pendingExport = null
+        model.awaitingExportDestination = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            val destination = result.data?.data
+            if (source != null && destination != null) model.saveToFiles(source, destination)
+            else model.error = "Couldn’t save this copy. Open the file and try again."
+        }
+        model.resumeSharedFiles()
+    }
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        model.consumeUris(listOfNotNull(it))
+    }
+    private val filesPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        model.consumeUris(it)
+    }
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        model.consumeUris(listOfNotNull(it))
+    }
+    private val photosPicker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
+        model.consumeUris(it)
+    }
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        model.scannerStarting = false
+        val forPrintJob = scanForPrintJob
+        scanForPrintJob = false
+        if (!model.hasPremiumAccess || (forPrintJob && model.currentPrintPacket == null)) return@registerForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
+            if (pdf == null) model.scannerMessage = "Couldn’t read this scan. Try scanning again or choose photos."
+            else {
+                if (!forPrintJob && model.route !is Route.Scan) model.push(Route.Scan)
+                model.acceptScan(pdf.uri)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        pendingExport = savedInstanceState?.getString("export_source")?.let(::File)
+        scanForPrintJob = savedInstanceState?.getBoolean("scan_for_print_job") ?: false
+        model.awaitingExportDestination = pendingExport != null
+        if (model.pendingMode == null) {
+            model.pendingMode = savedInstanceState?.getString("picker_mode")
+                ?.let { name -> SourceMode.entries.firstOrNull { it.name == name } }
+        }
+        if (savedInstanceState == null) receiveSharedFiles(intent)
+        setContent {
+            PrinterTheme {
+                val entry = model.phase == SessionPhase.ONBOARDING || model.phase == SessionPhase.OFFER
+                val darkSystemIcons = !entry && !isSystemInDarkTheme()
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = darkSystemIcons
+                        isAppearanceLightNavigationBars = darkSystemIcons
+                    }
+                }
+                LaunchedEffect(model.printRequest) {
+                    val request = model.printRequest ?: return@LaunchedEffect
+                    model.printRequest = null
+                    if (!model.hasPremiumAccess) {
+                        model.discardPrint(request)
+                        return@LaunchedEffect
+                    }
+                    try {
+                        val job = openPrintDialog(request, model.engine)
+                        model.trackPrint(request, job)
+                    } catch (_: Exception) {
+                        model.discardPrint(request)
+                        model.error = "Couldn’t open Android’s print sheet."
+                    }
+                }
+                PdfPrinterApp(
+                    model = model,
+                    browse = ::browse,
+                    photos = ::photos,
+                    scan = ::startScanner,
+                    printSettings = ::printSettings,
+                    share = ::share,
+                    saveToFiles = ::saveToFiles,
+                    openExternal = ::openExternal,
+                    purchase = { model.subscriptions.purchase(this, it) },
+                    manageSubscription = ::manageSubscription,
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveSharedFiles(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.startPrintPolling()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.subscriptions.refreshAccess()
+    }
+
+    private fun manageSubscription() {
+        safelyLaunch("Couldn’t open Google Play subscriptions.") {
+            startActivity(Intent(Intent.ACTION_VIEW, googlePlaySubscriptionPage))
+        }
+    }
+
+    private fun receiveSharedFiles(intent: Intent) {
+        val streams = try {
+            intent.sharedStreams()
+        } catch (_: RuntimeException) {
+            model.error = "Couldn’t read the shared files. Share them again from the original app."
+            return
+        }
+        if (streams?.isEmpty() == true && intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+            if (value.isNotBlank()) {
+                model.receiveSharedText(value, intent.getStringExtra(Intent.EXTRA_SUBJECT))
+                return
+            }
+        }
+        streams?.let(model::receiveSharedFiles)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("picker_mode", model.pendingMode?.name)
+        outState.putString("export_source", pendingExport?.absolutePath)
+        outState.putBoolean("scan_for_print_job", scanForPrintJob)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun browse(mode: SourceMode) {
+        model.pendingMode = mode
+        safelyLaunch("Couldn’t open Android’s file picker.", onFailure = { model.pendingMode = null }) {
+            if (mode.multiple) filesPicker.launch(mode.mimeTypes())
+            else filePicker.launch(mode.mimeTypes())
+        }
+    }
+
+    private fun photos(mode: SourceMode) {
+        model.pendingMode = mode
+        safelyLaunch("Couldn’t open Android’s photo picker.", onFailure = { model.pendingMode = null }) {
+            val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            if (mode.multiple) photosPicker.launch(request) else photoPicker.launch(request)
+        }
+    }
+
+    private fun startScanner() {
+        if (!model.hasPremiumAccess || model.scannerStarting) return
+        val printPacket = model.currentPrintPacket
+        if (printPacket == null && model.route !is Route.Scan) model.push(Route.Scan)
+        scanForPrintJob = printPacket != null
+        model.scannerStarting = true
+        model.scannerMessage = null
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(false)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .build()
+        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+            .addOnSuccessListener { sender ->
+                model.scannerStarting = false
+                val stillHere = if (printPacket == null) model.route is Route.Scan else model.currentPrintPacket === printPacket
+                if (stillHere && model.hasPremiumAccess && !isFinishing && !isDestroyed) {
+                    try {
+                        scanLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                    } catch (_: Exception) {
+                        model.scannerMessage = "Couldn’t open the camera scanner. You can choose photos instead."
+                    }
+                }
+            }
+            .addOnFailureListener {
+                model.scannerStarting = false
+                model.scannerMessage = "Camera scanning is unavailable. Google Play services may need to finish setting up the scanner. You can choose photos instead."
+            }
+    }
+
+    private fun printSettings() = safelyLaunch("Couldn’t open Android’s printer settings.") {
+        startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
+    }
+
+    private fun share(files: List<File>) = safelyLaunch("Couldn’t share these files.") { shareFiles(files) }
+
+    private fun openExternal(file: File) = safelyLaunch("No app could open this file. You can save or share a copy.") {
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".files", file)
+        val action = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ExportFormat.forFile(file)?.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(action)
+    }
+
+    private fun saveToFiles(file: File) {
+        if (pendingExport != null) return
+        pendingExport = file
+        model.awaitingExportDestination = true
+        safelyLaunch("Couldn’t open Android’s save picker.", onFailure = {
+            pendingExport = null
+            model.awaitingExportDestination = false
+        }) {
+            exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = ExportFormat.forFile(file)?.mime ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+                    ?: "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, file.name)
+            })
+        }
+    }
+
+    private fun safelyLaunch(message: String, onFailure: () -> Unit = {}, action: () -> Unit) {
+        try {
+            action()
+        } catch (_: Exception) {
+            onFailure()
+            model.error = message
+        }
+    }
+}

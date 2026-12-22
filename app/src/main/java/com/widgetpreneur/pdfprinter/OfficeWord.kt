@@ -1,0 +1,216 @@
+package com.widgetpreneur.pdfprinter
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.text.StaticLayout
+import kotlin.math.min
+
+internal fun renderWord(office: OfficePackage, pages: OfficePages, paper: PdfPaper, notes: MutableSet<String>) {
+    val part = office.mainPart("word/document.xml")
+    val body = office.xml(part)?.child("body") ?: throw FileProblem("This Word file doesn’t contain a readable document.")
+    val relations = office.relations(part)
+    val settings = body.child("sectPr")
+    val size = settings?.child("pgSz")
+    val width = size?.number("w")?.div(20f)?.coerceIn(240f, 2000f) ?: paper.width
+    val height = size?.number("h")?.div(20f)?.coerceIn(240f, 2000f) ?: paper.height
+    val margin = settings?.child("pgMar")
+    fun marginPoints(key: String, dimension: Float) = (margin?.number(key)?.div(20f) ?: 48f).coerceIn(0f, dimension * .3f)
+    val flow = OfficeFlow(pages, OfficeSheet(width, height, marginPoints("left", width), marginPoints("top", height),
+        marginPoints("right", width), marginPoints("bottom", height)))
+    val styles = relations.firstOrNull { it.category == "styles" }?.let { office.xml(it.target) }
+    val renderer = WordLayout(office, flow, styles, relations.associate { it.id to it.target }, notes)
+    for (element in body.children) {
+        when (element.name) {
+            "p" -> renderer.paragraph(element)
+            "tbl" -> renderer.table(element)
+            "sdt" -> element.child("sdtContent")?.children?.forEach {
+                if (it.name == "p") renderer.paragraph(it)
+                if (it.name == "tbl") renderer.table(it)
+            }
+            "altChunk" -> notes.add("Embedded documents were skipped.")
+        }
+    }
+    if (relations.any { it.category in setOf("header", "footer", "footnotes", "endnotes") }) {
+        notes.add("Review headers, footers, and notes before printing.")
+    }
+    if (body.descendants("sectPr").any { it !== settings }) notes.add("Section layouts use the last section’s paper and margins.")
+    flow.finish()
+}
+
+private class WordLayout(private val office: OfficePackage, private val flow: OfficeFlow, styles: OfficeNode?,
+                         private val targets: Map<String, String>, private val notes: MutableSet<String>) {
+    private val defaultRun = styles?.child("docDefaults")?.child("rPrDefault")?.child("rPr")
+    private val styleById = styles?.children("style").orEmpty().associateBy { it["styleId"] }
+    private val defaultParagraph = styleById.values.firstOrNull { it["type"] == "paragraph" && it.flag("default") }
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFADB5C5.toInt(); strokeWidth = .55f }
+    private val fill = Paint()
+
+    fun paragraph(node: OfficeNode) {
+        val property = node.child("pPr")
+        val chosenStyle = styleById[property?.child("pStyle")?.get("val")] ?: defaultParagraph
+        val style = chain(chosenStyle)
+        val properties = style.mapNotNull { it.child("pPr") } + listOfNotNull(property)
+        val runDefaults = listOfNotNull(defaultRun) + style.mapNotNull { it.child("rPr") }
+        fun p(name: String) = properties.asReversed().firstNotNullOfOrNull { it.child(name) }
+        if (p("pageBreakBefore")?.isOn() == true) flow.newPage()
+        val indent = p("ind")
+        val start = (indent?.number("left") ?: indent?.number("start") ?: 0f).div(20f).coerceIn(0f, flow.width * .45f)
+        val end = (indent?.number("right") ?: indent?.number("end") ?: 0f).div(20f).coerceIn(0f, flow.width * .2f)
+        val spacing = p("spacing")
+        flow.space((spacing?.number("before") ?: 0f).div(20f).coerceIn(0f, 100f))
+        val alignment = officeAlignment(p("jc")?.get("val").orEmpty())
+        val text = mutableListOf<OfficeRun>()
+        val list = p("numPr")
+        if (list != null) text += OfficeRun("•  ")
+        var used = false
+        fun drawText() {
+            if (text.isEmpty()) return
+            val lineSpacing = if (spacing?.get("lineRule") == "auto") {
+                spacing.number("line")?.div(240f)?.coerceIn(.8f, 3f) ?: 1.08f
+            } else 1.08f
+            flow.paragraph(officeLayout(text, flow.width - start - end, alignment, spacing = lineSpacing), start)
+            text.clear()
+            used = true
+        }
+        for (run in node.descendants("r")) {
+            val formatting = runDefaults + chain(styleById[run.child("rPr")?.child("rStyle")?.get("val")]).mapNotNull {
+                it.child("rPr")
+            } + listOfNotNull(run.child("rPr"))
+            val appearance = appearance(formatting)
+            for (item in run.children) {
+                when (item.name) {
+                    "t" -> text.add(appearance.copy(text = item.text))
+                    "tab" -> text.add(appearance.copy(text = "    "))
+                    "br", "cr" -> {
+                        if (item["type"] == "page") {
+                            drawText()
+                            flow.newPage()
+                            used = true
+                        } else text.add(appearance.copy(text = "\n"))
+                    }
+                    "noBreakHyphen" -> text.add(appearance.copy(text = "‑"))
+                    "drawing", "pict" -> {
+                        drawText()
+                        image(item, start, flow.width - start - end)
+                        used = true
+                    }
+                }
+            }
+        }
+        drawText()
+        if (!used) flow.space(appearance(runDefaults).size)
+        flow.space((spacing?.number("after")?.div(20f) ?: 5f).coerceIn(0f, 100f))
+    }
+
+    fun table(node: OfficeNode) {
+        val rows = node.children("tr")
+        val grid = node.child("tblGrid")?.children("gridCol")?.map { (it.number("w") ?: 1200f).coerceAtLeast(20f) }.orEmpty()
+        val guessedColumns = rows.maxOfOrNull { row -> row.children("tc").sumOf(::span) } ?: return
+        val widths = if (grid.isEmpty()) List(guessedColumns.coerceIn(1, 128)) { 1f } else grid.take(128)
+        val scale = flow.width / widths.sum()
+        for (row in rows) {
+            val entries = mutableListOf<WordTableCell>()
+            var index = 0
+            for (cell in row.children("tc")) {
+                if (index >= widths.size) break
+                val length = span(cell).coerceAtMost(widths.size - index)
+                val width = widths.subList(index, index + length).sum() * scale
+                val shade = officeColor(cell.child("tcPr")?.child("shd")?.get("fill").orEmpty())
+                val content = cell.children("p").map { paragraph ->
+                    val props = listOfNotNull(defaultRun)
+                    val runs = paragraph.descendants("r").map { run ->
+                        val text = run.descendants("t").joinToString("") { it.text }
+                        appearance(props + listOfNotNull(run.child("rPr"))).copy(text = text)
+                    }.toList()
+                    officeLayout(runs, (width - 9f).coerceAtLeast(1f),
+                        officeAlignment(paragraph.child("pPr")?.child("jc")?.get("val").orEmpty()))
+                }
+                if (cell.descendants("drawing").any() || cell.children("tbl").isNotEmpty()) {
+                    notes.add("Some embedded table content was skipped.")
+                }
+                entries.add(WordTableCell(width, shade, content))
+                index += length
+            }
+            drawRow(entries)
+        }
+        flow.space(8f)
+    }
+
+    private fun drawRow(cells: List<WordTableCell>) {
+        val contentHeight = cells.maxOfOrNull { it.content.sumOf { layout -> layout.height }.toFloat() } ?: return
+        val height = (contentHeight + 9f).coerceAtLeast(20f)
+        var segment = 0f
+        while (segment < height) {
+            val part = min(height - segment, flow.usableHeight)
+            flow.block(part) { canvas, y, _ ->
+                var x = flow.left
+                for (cell in cells) {
+                    cell.shade?.let {
+                        fill.color = it
+                        canvas.drawRect(x, y, x + cell.width, y + part, fill)
+                    }
+                    canvas.drawLine(x, y, x, y + part, border)
+                    canvas.drawLine(x, y, x + cell.width, y, border)
+                    canvas.drawLine(x, y + part, x + cell.width, y + part, border)
+                    canvas.save()
+                    canvas.clipRect(x, y, x + cell.width, y + part)
+                    canvas.translate(x + 4.5f, y + 4.5f - segment)
+                    cell.content.forEach { layout -> layout.draw(canvas); canvas.translate(0f, layout.height.toFloat()) }
+                    canvas.restore()
+                    x += cell.width
+                    canvas.drawLine(x, y, x, y + part, border)
+                }
+            }
+            segment += part
+        }
+    }
+
+    private fun image(node: OfficeNode, indent: Float, room: Float) {
+        val embed = node.descendants("blip").firstOrNull()?.get("rel:embed")
+        val source = targets[embed]
+        val bitmap = source?.let(office::bitmap)
+        if (bitmap == null) {
+            notes.add("Some Office drawings or embedded graphics could not be displayed.")
+            return
+        }
+        try {
+            val extent = node.descendants("extent").firstOrNull()
+            val width = extent?.number("cx")?.div(12700f) ?: bitmap.width * .75f
+            val height = extent?.number("cy")?.div(12700f) ?: bitmap.height * .75f
+            if (width <= 0f || height <= 0f) return
+            val scale = minOf(1f, room / width, flow.usableHeight / height)
+            flow.block(height * scale) { canvas, y, visible ->
+                val x = flow.left + indent
+                canvas.drawBitmap(bitmap, null, RectF(x, y, x + width * scale, y + visible),
+                    Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            flow.space(4f)
+        } finally { bitmap.recycle() }
+    }
+
+    private fun chain(style: OfficeNode?): List<OfficeNode> {
+        val result = mutableListOf<OfficeNode>()
+        var item = style
+        while (item != null && result.size < 12 && result.none { it === item }) {
+            result.add(item)
+            item = styleById[item.child("basedOn")?.get("val")]
+        }
+        return result.asReversed()
+    }
+
+    private fun span(node: OfficeNode): Int =
+        node.child("tcPr")?.child("gridSpan")?.get("val")?.toIntOrNull()?.coerceIn(1, 128) ?: 1
+
+    private fun appearance(properties: List<OfficeNode>): OfficeRun {
+        fun part(name: String) = properties.asReversed().firstNotNullOfOrNull { it.child(name) }
+        val fonts = part("rFonts")
+        return OfficeRun("", size = (part("sz")?.number("val")?.div(2f) ?: 11f).coerceIn(5f, 180f),
+            foreground = officeColor(part("color")?.get("val").orEmpty()) ?: Color.BLACK,
+            bold = part("b")?.isOn() == true, italic = part("i")?.isOn() == true, underline = part("u")?.isOn() == true,
+            family = officeFamily(fonts?.get("ascii").orEmpty().ifEmpty { fonts?.get("hAnsi").orEmpty() }))
+    }
+
+    private data class WordTableCell(val width: Float, val shade: Int?, val content: List<StaticLayout>)
+}

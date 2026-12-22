@@ -1,0 +1,1451 @@
+package com.widgetpreneur.pdfprinter
+
+import android.app.Application
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.net.nsd.NsdManager
+import android.print.PrintJob
+import android.print.PrintManager
+import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+
+enum class SessionPhase { ONBOARDING, CHECKING_SUBSCRIPTION, OFFER, WORKSPACE, FILES_ONLY }
+enum class Tab(val title: String) { HOME("Home"), FILES("My Files"), TOOLS("Tools") }
+
+enum class SourceMode(val title: String, val prompt: String) {
+    OPEN("Open a File", "Choose a PDF, photo, or Office document."),
+    PRINT("Print", "Choose a PDF, photo, or Office document to print."),
+    PRINT_JOB_FILES("Add to Print Job", "Choose the files or photos you want to add."),
+    OFFICE_TO_PDF("Office to PDF", "Choose a Word, Excel, PowerPoint, or text file."),
+    PRINT_PHOTOS("Print Photos", "Choose photos for one or more sheets."),
+    IMAGES_TO_PDF("Images to PDF", "Choose the images to combine."),
+    PDF_TO_IMAGES("PDF to Images", "Choose a PDF to export as JPEGs."),
+    EDIT("Edit PDF", "Choose a PDF to edit."),
+    FILL("Fill & Sign", "Choose the PDF form you want to fill or sign."),
+    EXPORT_EDITABLE("PDF to Editable", "Choose a PDF to convert to an editable document."),
+    ADD_IMAGES("Add Images", "Choose more photos for this PDF."),
+    MERGE("Merge PDFs", "Choose PDFs to combine."),
+    EXTRACT("Extract Pages", "Choose the PDF that contains the pages you want to keep."),
+    COMPRESS("Compress PDF", "Choose a PDF to make smaller."),
+    SCAN_PHOTOS("Create a Scan from Photos", "Choose photos of the pages.");
+
+    val acceptsImages get() = this in setOf(OPEN, PRINT, PRINT_JOB_FILES, PRINT_PHOTOS, IMAGES_TO_PDF, SCAN_PHOTOS)
+    val multiple get() = this == MERGE || this == PRINT_JOB_FILES || imagesOnly
+    private val acceptsOffice get() = this in setOf(OPEN, PRINT, PRINT_JOB_FILES, OFFICE_TO_PDF)
+    private val imagesOnly get() = this == IMAGES_TO_PDF || this == SCAN_PHOTOS || this == ADD_IMAGES || this == PRINT_PHOTOS
+    fun accepts(kind: FileKind): Boolean = when (kind) {
+        FileKind.IMAGE -> acceptsImages || imagesOnly
+        FileKind.PDF -> !imagesOnly && this != OFFICE_TO_PDF
+        FileKind.EDITABLE -> acceptsOffice
+    }
+    fun mimeTypes(): Array<String> = buildList {
+        if (accepts(FileKind.PDF)) add("application/pdf")
+        if (accepts(FileKind.IMAGE)) add("image/*")
+        if (acceptsOffice) addAll(ExportFormat.entries.map { it.mime })
+    }.toTypedArray()
+}
+
+data class OpenDocument(val file: File, val kind: FileKind, val pages: Int, val id: String? = null, val security: PdfAccess? = null, val signed: Boolean = false) {
+    val title get() = file.nameWithoutExtension
+}
+data class ImageInput(val file: File, val title: String)
+
+sealed interface Route {
+    data class Sources(val mode: SourceMode, val destinationFolder: String? = null) : Route
+    data class SavedSource(val mode: SourceMode) : Route
+    data class ImageOrder(val draft: ImagePdfDraft) : Route
+    data class Merge(val draft: PdfMergeDraft) : Route
+    data class Extract(val document: OpenDocument) : Route
+    data class Detail(
+        val document: OpenDocument,
+        val reduction: PdfSizeReduction? = null,
+        val officeNotes: List<String> = emptyList(),
+        val reader: PdfReaderState = PdfReaderState(),
+    ) : Route
+    data class Edit(val document: OpenDocument, val session: EditorState) : Route
+    data class UnlockPdf(val item: LibraryFile, val forPrint: Boolean = false, val owner: Boolean = false) : Route {
+        var passwordError by mutableStateOf<String?>(null)
+    }
+    data class ProtectPdf(val document: OpenDocument) : Route
+    data class RedactPdf(val document: OpenDocument, val session: RedactionSession = RedactionSession()) : Route
+    data class ContentEdit(val document: OpenDocument, val session: PdfContentSession) : Route
+    data class Fill(val document: OpenDocument, val session: FillSession) : Route
+    data class Markup(val document: OpenDocument, val session: MarkupSession) : Route
+    data class Find(val document: OpenDocument, val session: PdfFindSession = PdfFindSession()) : Route
+    data class EditableFormats(val document: OpenDocument) : Route
+    data class EditableResult(
+        val item: LibraryFile,
+        val recognizedPages: Int? = null,
+        val sourceMode: SourceMode = SourceMode.OPEN,
+    ) : Route
+    data class Exported(val files: List<LibraryFile>) : Route
+    data object Scan : Route
+    data object Printer : Route
+    data object NetworkDevices : Route
+    data class NetworkDevice internal constructor(val device: SavedNetworkDevice, internal val reading: DeviceReading) : Route
+    data object PrintHistory : Route
+    data class PreparePrint(val setup: PrintSetup) : Route
+    data class CreateTextPdf(val draft: TextPdfDraft) : Route
+    data class WebPrint(val address: String = "") : Route
+    data object ConversionHistory : Route
+}
+
+internal fun Route.availableInMyFiles(): Boolean = when (this) {
+    is Route.Detail -> document.id != null
+    is Route.UnlockPdf -> !forPrint && !owner
+    is Route.Find -> document.id != null
+    is Route.EditableResult -> sourceMode == SourceMode.OPEN
+    else -> false
+}
+
+class PdfMergeDraft(val shareId: String? = null) {
+    var files by mutableStateOf<List<File>>(emptyList())
+        private set
+    val staged = mutableListOf<File>()
+
+    fun add(inputs: List<File>, folder: File? = null) {
+        files = (files + inputs).distinct()
+        if (folder != null) staged.add(folder)
+    }
+
+    fun move(index: Int, offset: Int) {
+        val target = index + offset
+        if (index !in files.indices || target !in files.indices) return
+        files = files.toMutableList().apply { add(target, removeAt(index)) }
+    }
+
+    fun remove(index: Int) {
+        if (index in files.indices) files = files.toMutableList().apply { removeAt(index) }
+    }
+}
+
+class EditorState(source: EditSource) {
+    val initial = source.pages
+    val canAnnotate = source.canAnnotate
+    val canOrganize = source.canOrganize
+    var pages by mutableStateOf(source.pages)
+    var selectedSource by mutableStateOf(source.pages.first().source)
+    var lastSaved by mutableStateOf(source.pages)
+    val currentIndex get() = pages.indexOfFirst { it.source == selectedSource }.coerceAtLeast(0)
+    val current get() = pages[currentIndex]
+    val dirty get() = pages != lastSaved
+
+    fun select(index: Int) { pages.getOrNull(index)?.let { selectedSource = it.source } }
+
+    fun update(page: EditablePage) { pages = pages.map { if (it.source == page.source) page else it } }
+
+    fun move(index: Int, offset: Int) {
+        val target = index + offset
+        if (!canOrganize || index !in pages.indices || target !in pages.indices) return
+        pages = pages.toMutableList().apply { add(target, removeAt(index)) }
+    }
+
+    fun delete(index: Int) {
+        if (!canOrganize || pages.size <= 1 || index !in pages.indices) return
+        val removing = pages[index]
+        pages = pages.toMutableList().apply { removeAt(index) }
+        if (removing.source == selectedSource) select(index.coerceAtMost(pages.lastIndex))
+    }
+
+    fun putNote(note: PdfNote) {
+        val page = current
+        val notes = page.notes.toMutableList()
+        val index = notes.indexOfFirst { it.id == note.id }
+        if (index < 0) notes.add(note) else notes[index] = note
+        update(page.copy(notes = notes))
+    }
+}
+
+class WorkspaceModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("workspace", 0)
+    private val readingPositions = linkedMapOf<String, Int>().apply {
+        val saved = runCatching { JSONObject(prefs.getString("pdf_reading_positions", "{}") ?: "{}") }.getOrNull()
+        saved?.keys()?.forEach { id -> put(id, saved.optInt(id)) }
+    }
+    internal val subscriptions = Subscriptions(application, viewModelScope)
+    internal val previewBilling = BuildConfig.DEBUG && !subscriptions.configured
+    private val accessPrefs = application.getSharedPreferences("access", 0)
+    private var previewUnlocked by mutableStateOf(previewBilling && accessPrefs.getBoolean("preview_unlocked", false))
+    private var onboardingFinished by mutableStateOf(prefs.getBoolean("onboarding_finished", false))
+    private var showingSavedFiles by mutableStateOf(false)
+    private val library = DocumentLibrary(application)
+    private val printStore = PrintHistoryStore(application)
+    private val connections = PrinterConnections(application)
+    var networkDevices by mutableStateOf(connections.load())
+        private set
+    private val printer = application.getSystemService(PrintManager::class.java)
+    val engine = PdfEngine(application)
+    private val searchCache = LruCache<String, PdfTextIndex>(3)
+    private val inbox = IncomingShares(application, library, engine)
+    private val queuedShares = mutableListOf<SharedBatch>()
+    private var sharedTextDraft: TextPdfDraft? = null
+    private val knownShareIds = mutableSetOf<String>()
+    private val intakeJobs = mutableStateListOf<Job>()
+    private var inboxRestored = false
+    private var job: Job? = null
+    private var workMessage by mutableStateOf<String?>(null)
+
+    private var reviewerUnlocked by mutableStateOf(false)
+    val hasPremiumAccess get() = subscriptions.entitled || previewUnlocked || reviewerUnlocked
+
+    suspend fun verifyReviewer(code: String): String? {
+        val status = try {
+            withContext(Dispatchers.IO) {
+                val connection = java.net.URL("https://getpdfprinter.com/api/reviewer-access")
+                    .openConnection() as javax.net.ssl.HttpsURLConnection
+                try {
+                    connection.requestMethod = "POST"
+                    connection.instanceFollowRedirects = false
+                    connection.connectTimeout = 8000
+                    connection.readTimeout = 8000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.outputStream.use { it.write(JSONObject().put("code", code).toString().toByteArray()) }
+                    connection.responseCode
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        } catch (_: java.io.IOException) {
+            return "Couldn’t reach the review service. Check your connection and try again."
+        }
+        if (status == 403) return "That review code was not recognized."
+        if (status != 204) return "Review access is temporarily unavailable."
+        reviewerUnlocked = true
+        return null
+    }
+
+    val phase get() = when {
+        hasPremiumAccess -> SessionPhase.WORKSPACE
+        showingSavedFiles -> SessionPhase.FILES_ONLY
+        subscriptions.checkingAccess -> SessionPhase.CHECKING_SUBSCRIPTION
+        onboardingFinished -> SessionPhase.OFFER
+        else -> SessionPhase.ONBOARDING
+    }
+
+    var tab by mutableStateOf(Tab.HOME)
+    val routes = mutableStateListOf<Route>()
+    val route get() = routes.lastOrNull()
+    var libraryState by mutableStateOf(LibrarySnapshot())
+        private set
+    val items get() = libraryState.files
+    var currentFolder by mutableStateOf<String?>(null)
+    var opened by mutableStateOf(prefs.getString("recents", "").orEmpty().split(',').filter { it.isNotEmpty() })
+        private set
+    private var conversionIds by mutableStateOf(prefs.getString("conversions", "").orEmpty().split(',').filter(String::isNotEmpty))
+    val conversions: List<LibraryFile> get() = items.associateBy { it.id }.let { indexed -> conversionIds.mapNotNull(indexed::get) }
+    val recent: List<LibraryFile>
+        get() {
+            val indexed = items.associateBy { it.id }
+            return (opened.mapNotNull(indexed::get) + items.filter { it.id !in opened }).take(5)
+        }
+    var error by mutableStateOf<String?>(null)
+    var notice by mutableStateOf<String?>(null)
+    var saveConfirmation by mutableStateOf(0L)
+    var saveConfirmationMessage = "Copy saved to Files"
+        private set
+    val busy: String?
+        get() = workMessage ?: "Preparing shared files…".takeIf {
+            phase == SessionPhase.WORKSPACE && intakeJobs.isNotEmpty()
+        }
+    var scannerStarting by mutableStateOf(false)
+    var scannerMessage by mutableStateOf<String?>(null)
+    var pendingMode: SourceMode? = null
+    var awaitingExportDestination = false
+    var printRequest by mutableStateOf<PrintRequest?>(null)
+    var printHistory by mutableStateOf(printStore.load())
+        private set
+    private var printPoll: Job? = null
+
+    init {
+        viewModelScope.launch {
+            snapshotFlow { phase }.collect { if (it == SessionPhase.WORKSPACE) deliverNextShare() }
+        }
+        viewModelScope.launch {
+            var hadAccess = hasPremiumAccess
+            snapshotFlow { hasPremiumAccess }.collect { hasAccess ->
+                if (hadAccess && !hasAccess) openSavedFiles()
+                hadAccess = hasAccess
+            }
+        }
+        val storedPrintIds = printHistory.map { it.id }.toSet()
+        viewModelScope.launch {
+            val (stored, pending) = withContext(Dispatchers.IO) {
+                printStore.cleanOrphans(storedPrintIds)
+                library.clearOldTransfers()
+                library.snapshot() to inbox.ready()
+            }
+            libraryState = stored
+            pending.forEach(::queueShare)
+            inboxRestored = true
+            deliverNextShare()
+        }
+    }
+
+    fun finishOnboarding() {
+        prefs.edit().putBoolean("onboarding_finished", true).apply()
+        onboardingFinished = true
+    }
+
+    fun unlockPreview() {
+        if (previewBilling) {
+            accessPrefs.edit().putBoolean("preview_unlocked", true).apply()
+            previewUnlocked = true
+        }
+    }
+
+    fun openSavedFiles() {
+        showingSavedFiles = true
+        tab = Tab.FILES
+        while (routes.isNotEmpty()) pop()
+    }
+
+    fun closeSavedFiles() {
+        while (routes.isNotEmpty()) pop()
+        showingSavedFiles = false
+    }
+
+    fun push(route: Route) {
+        if (hasPremiumAccess || (phase == SessionPhase.FILES_ONLY && route.availableInMyFiles())) {
+            if (route is Route.PreparePrint) scannerMessage = null
+            routes.add(route)
+        }
+    }
+
+    private fun detail(document: OpenDocument, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList()): Route.Detail {
+        val page = (readingPositions[document.id] ?: 0).coerceIn(0, (document.pages - 1).coerceAtLeast(0))
+        return Route.Detail(document, reduction, officeNotes, PdfReaderState(page))
+    }
+
+    internal fun rememberPdfPage(document: OpenDocument, page: Int) {
+        val id = document.id ?: return
+        if (document.kind != FileKind.PDF || page !in 0 until document.pages || (readingPositions[id] ?: 0) == page) return
+        readingPositions.remove(id)
+        if (page > 0) readingPositions[id] = page
+        if (readingPositions.size > 75) readingPositions.remove(readingPositions.keys.first())
+        prefs.edit().putString("pdf_reading_positions", JSONObject(readingPositions).toString()).apply()
+    }
+
+    internal fun openFindResultPage(page: Int) {
+        val find = route as? Route.Find ?: return
+        val detail = routes.getOrNull(routes.lastIndex - 1) as? Route.Detail ?: return
+        if (find.document.file == detail.document.file && page in 0 until detail.document.pages) {
+            detail.reader.requestedPage = page
+            pop()
+        }
+    }
+
+    fun pop() {
+        if (routes.isEmpty()) return
+        val removed = routes.removeAt(routes.lastIndex)
+        val staged = when (removed) {
+            is Route.ImageOrder -> removed.draft.staged.toList()
+            is Route.Merge -> removed.draft.staged.toList()
+            is Route.Markup -> listOfNotNull(removed.session.scratch)
+            is Route.ContentEdit -> listOf(removed.session.scratch)
+            is Route.PreparePrint -> listOfNotNull(removed.setup.scratch) + removed.setup.packet?.staged.orEmpty()
+            else -> emptyList()
+        }
+        when (removed) {
+            is Route.Detail -> if (removed.document.security != null) engine.forgetPassword(removed.document.file)
+            is Route.PreparePrint -> if (removed.setup.protectedInput &&
+                routes.none { it is Route.Detail && it.document.file == removed.setup.sources.first() }) {
+                engine.forgetPassword(removed.setup.sources.first())
+            }
+            else -> Unit
+        }
+        if (staged.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { staged.forEach { it.deleteRecursively() } }
+        deliverNextShare()
+    }
+
+    fun cancel() { (job ?: intakeJobs.firstOrNull())?.cancel() }
+
+    fun dismissError() {
+        error = null
+        deliverNextShare()
+    }
+
+    fun receiveSharedFiles(uris: List<Uri>) {
+        val intake = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var staged: SharedBatch? = null
+            try {
+                val batch = withContext(Dispatchers.IO) { inbox.stage(uris).also { staged = it } }
+                queueShare(batch)
+            } catch (_: CancellationException) {
+                withContext(NonCancellable + Dispatchers.IO) { staged?.directory?.deleteRecursively() }
+                queuedShares.removeAll { it.id == staged?.id }
+            } catch (failure: FileProblem) {
+                error = failure.message
+            } catch (_: Exception) {
+                error = "Couldn’t read the shared files. Share them again from the original app."
+            } finally {
+                coroutineContext[Job]?.let(intakeJobs::remove)
+                deliverNextShare()
+            }
+        }
+        intakeJobs.add(intake)
+        intake.start()
+    }
+
+    private fun queueShare(batch: SharedBatch) {
+        if (knownShareIds.add(batch.id)) queuedShares.add(batch)
+    }
+
+    fun resumeSharedFiles() = deliverNextShare()
+
+    fun receiveSharedText(text: String, subject: String?) {
+        if (text.isBlank()) return
+        sharedTextDraft = TextPdfDraft(text.take(100_000), subject?.take(155)?.takeIf(String::isNotBlank) ?: "Shared text")
+        deliverNextShare()
+    }
+
+    private fun deliverNextShare() {
+        if (!inboxRestored || phase != SessionPhase.WORKSPACE || job != null || pendingMode != null || awaitingExportDestination ||
+            intakeJobs.isNotEmpty() || error != null || notice != null || routes.any {
+                it is Route.UnlockPdf || (it is Route.ImageOrder && it.draft.shareId != null) ||
+                    (it is Route.Merge && it.draft.shareId != null) || (it is Route.PreparePrint && it.setup.packet != null)
+            }
+        ) return
+
+        sharedTextDraft?.let { draft ->
+            sharedTextDraft = null
+            push(Route.CreateTextPdf(draft))
+            return
+        }
+        if (queuedShares.isEmpty()) return
+        val batch = queuedShares.removeAt(0)
+        perform("Opening shared files…", {
+            var keep = false
+            try {
+                val existing = library.filesInBatch(batch.id).firstOrNull()
+                if (existing != null) return@perform prepare(existing.file, existing.kind, SourceMode.OPEN, existing)
+                val first = batch.files.first()
+                val kind = fileKind(first) ?: throw FileProblem("Share a PDF, photo, or Office document.")
+                if (batch.files.size == 1) {
+                    val saved = library.add(batch.files, batch.id).single()
+                    return@perform prepare(saved.file, kind, SourceMode.OPEN, saved)
+                }
+                keep = true
+                if (kind == FileKind.PDF) Outcome.SharedMerge(batch)
+                else Outcome.Ordered(batch.files.map { ImageInput(it, it.name) }, SourceMode.IMAGES_TO_PDF, batch.directory, batch.id)
+            } finally {
+                if (!keep) batch.directory.deleteRecursively()
+            }
+        }, ::complete)
+    }
+
+    fun consumeUris(uris: List<Uri>) {
+        val mode = pendingMode ?: return
+        pendingMode = null
+        if (uris.isEmpty()) {
+            deliverNextShare()
+            return
+        }
+        if (!hasPremiumAccess) return
+        if (mode == SourceMode.PRINT_JOB_FILES) {
+            val packet = currentPrintPacket ?: return
+            appendToPrintPacket(packet) { library.importUris(uris, it) }
+            return
+        }
+        val folder = (route as? Route.Sources)?.destinationFolder
+        perform("Preparing files…", { prepareImported(uris, mode, folder) }, ::complete)
+    }
+
+    fun acceptScan(uri: Uri) {
+        if (!hasPremiumAccess) return
+        val packet = currentPrintPacket
+        if (packet != null) {
+            appendToPrintPacket(packet) { folder ->
+                val pdf = library.importUris(listOf(uri), folder).first()
+                val named = File(pdf.parentFile, datedName("Scan") + ".pdf")
+                if (!pdf.renameTo(named)) throw FileProblem("Couldn’t prepare this scan.")
+                listOf(named)
+            }
+            return
+        }
+        perform("Preparing scan…", {
+            val scratch = library.scratch()
+            try {
+                val pdf = library.importUris(listOf(uri), scratch).first()
+                val named = File(scratch, datedName("Scan") + ".pdf")
+                if (!pdf.renameTo(named)) throw FileProblem("Couldn’t prepare this scan.")
+                val count = engine.check(named, FileKind.PDF)
+                Outcome.Open(OpenDocument(named, FileKind.PDF, count), save = false, editor = null)
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }, ::complete)
+    }
+
+    fun useSaved(files: List<LibraryFile>, mode: SourceMode) {
+        if (files.isEmpty()) return
+        if (!hasPremiumAccess && mode != SourceMode.OPEN) return
+        if (route is Route.SavedSource) {
+            // Finish applying the picker result before any waiting share is delivered.
+            routes.removeAt(routes.lastIndex)
+        }
+        if (mode == SourceMode.MERGE) {
+            (route as? Route.Merge)?.draft?.add(files.map { it.file })
+            return
+        }
+        if (mode == SourceMode.ADD_IMAGES) {
+            (route as? Route.ImageOrder)?.draft?.add(files.map { ImageInput(it.file, it.file.name) })
+            return
+        }
+        if (mode == SourceMode.PRINT_JOB_FILES) {
+            val packet = currentPrintPacket ?: return
+            appendToPrintPacket(packet) { folder ->
+                files.mapIndexed { index, item -> item.file.copyTo(File(File(folder, index.toString()), item.file.name)) }
+            }
+            return
+        }
+        if (mode == SourceMode.PRINT_PHOTOS) {
+            push(Route.PreparePrint(PrintSetup(files.map { it.file }, files.size, "Print photos")))
+            return
+        }
+        if (mode.multiple) {
+            push(Route.ImageOrder(ImagePdfDraft(files.map { ImageInput(it.file, it.file.name) }, mode, null, null)))
+            return
+        }
+        val item = files.first()
+        perform("Preparing file…", { prepare(item.file, item.kind, mode, item) }, ::complete)
+    }
+
+    fun convertImages(draft: ImagePdfDraft) {
+        val images = draft.images
+        val scan = draft.mode == SourceMode.SCAN_PHOTOS
+        val shareId = draft.shareId
+        val name = draft.outputName
+        val options = draft.options
+        perform("Creating PDF…", {
+            val scratch = library.scratch()
+            val result = File(scratch, name + ".pdf")
+            try {
+                engine.imagesToPdf(images.map { it.file }, result, options)
+                val count = engine.check(result, FileKind.PDF)
+                if (scan) Outcome.Open(OpenDocument(result, FileKind.PDF, count), save = false, editor = null)
+                else {
+                    val stored = if (shareId == null) library.add(listOf(result)).single()
+                    else library.add(listOf(result), shareId).single()
+                    scratch.deleteRecursively()
+                    Outcome.Open(OpenDocument(stored.file, FileKind.PDF, count, stored.id), save = true, editor = null)
+                }
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }) { output ->
+            pop()
+            rememberConversion(listOfNotNull(output.document.id))
+            complete(output)
+        }
+    }
+
+    fun saveScan(document: OpenDocument) {
+        perform("Saving PDF…", {
+            val saved = library.add(listOf(document.file)).first()
+            document.copy(file = saved.file, id = saved.id)
+        }) { saved ->
+            val current = route as? Route.Detail
+            if (current?.document == document) {
+                routes[routes.lastIndex] = current.copy(document = saved)
+                rememberPdfPage(saved, current.reader.page)
+            }
+            rememberOpened(saved.id)
+        }
+    }
+
+    fun open(item: LibraryFile) {
+        if (item.kind == FileKind.EDITABLE) {
+            rememberOpened(item.id)
+            push(Route.EditableResult(item))
+        } else useSaved(listOf(item), SourceMode.OPEN)
+    }
+
+    fun createTextPdf(draft: TextPdfDraft) {
+        val title = draft.fileName
+        val text = draft.text
+        val paper = draft.paper
+        val labels = draft.labels
+        if (title.isBlank()) return
+        perform(if (labels) "Preparing labels…" else "Creating PDF…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, title + ".pdf")
+                val pageCount = engine.createTextPdf(output, text, paper, labels)
+                val saved = library.add(listOf(output)).single()
+                OpenDocument(saved.file, saved.kind, pageCount, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { document ->
+            rememberOpened(document.id)
+            if (draft.print || labels) push(Route.PreparePrint(PrintSetup(listOf(document.file), document.pages, document.title)))
+            else push(detail(document))
+        }
+    }
+
+    fun officeToPdf(item: LibraryFile, title: String) {
+        perform("Converting to PDF…", {
+            val scratch = library.scratch()
+            try {
+                val name = cleanName(title, 155).ifEmpty { throw FileProblem("Enter a PDF file name.") }
+                val output = File(scratch, name + ".pdf")
+                val conversion = engine.officeToPdf(item.file, output, PdfPaper.LETTER)
+                val saved = library.add(listOf(output)).single()
+                Outcome.OfficePdf(OpenDocument(saved.file, saved.kind, conversion.pages, saved.id), conversion.notes)
+            } finally { scratch.deleteRecursively() }
+        }, ::complete)
+    }
+
+    fun unlockAsOwner(document: OpenDocument) {
+        val item = documentsFile(document) ?: return
+        push(Route.UnlockPdf(item, owner = true))
+    }
+
+    fun unlockPdf(prompt: Route.UnlockPdf, password: String) {
+        prompt.passwordError = null
+        perform("Unlocking PDF…", {
+            try { engine.pdfAccess(prompt.item.file, password) }
+            catch (_: PdfPasswordRequired) { null }
+        }) { access ->
+            if (route !== prompt) return@perform
+            if (access == null || (prompt.owner && !access.owner)) {
+                prompt.passwordError = if (prompt.owner) "Enter the PDF’s owner password." else "That password didn’t match. Try again."
+                return@perform
+            }
+            val item = prompt.item
+            if (prompt.forPrint && !access.canPrint) {
+                prompt.passwordError = "This password doesn’t allow full-quality printing. Use the owner password."
+                return@perform
+            }
+            engine.rememberPassword(item.file, password)
+            routes.removeAt(routes.lastIndex)
+            rememberOpened(item.id)
+            if (prompt.forPrint) {
+                push(Route.PreparePrint(PrintSetup(listOf(item.file), access.pages, item.title, protectedInput = true)))
+            } else {
+                val document = OpenDocument(item.file, FileKind.PDF, access.pages, item.id, access)
+                val current = route as? Route.Detail
+                if (prompt.owner && current?.document?.file == item.file) {
+                    routes[routes.lastIndex] = current.copy(document = document)
+                } else push(detail(document))
+            }
+        }
+    }
+
+    private fun documentsFile(document: OpenDocument): LibraryFile? = document.id?.let { id ->
+        items.firstOrNull { it.id == id }
+    }
+
+    fun protectPdf(document: OpenDocument, password: String) {
+        perform("Protecting PDF…", {
+            val folder = library.scratch()
+            try {
+                val suffix = if (document.security == null) " Protected.pdf" else " New Password.pdf"
+                val target = File(folder, cleanName(document.title, 148) + suffix)
+                engine.saveProtectedCopy(document.file, target, password)
+                library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single()
+            } finally { folder.deleteRecursively() }
+        }) { saved ->
+            pop()
+            rememberOpened(saved.id)
+            push(Route.UnlockPdf(saved))
+        }
+    }
+
+    fun redactPdf(document: OpenDocument, session: RedactionSession) {
+        val marks = session.marks
+        perform("Creating redacted PDF…", {
+            val folder = library.scratch()
+            try {
+                val target = File(folder, cleanName(document.title, 148) + " Redacted.pdf")
+                engine.saveRedactedCopy(document.file, target, marks)
+                val password = engine.passwordFor(document.file)
+                val encrypted = document.security?.protected == true && !password.isNullOrEmpty()
+                val saved = library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single()
+                saved to encrypted
+            } finally { folder.deleteRecursively() }
+        }) { (saved, encrypted) ->
+            routes.removeAt(routes.lastIndex)
+            rememberOpened(saved.id)
+            if (encrypted) push(Route.UnlockPdf(saved))
+            else push(detail(OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)))
+        }
+    }
+
+    fun edit(document: OpenDocument) {
+        perform("Opening editor…", { engine.readEdits(document.file) }) { edit ->
+            push(Route.Edit(document, EditorState(edit)))
+        }
+    }
+
+    fun editContent(document: OpenDocument) {
+        perform("Opening content editor…", {
+            engine.load(document.file).use { pdf ->
+                if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
+            }
+            PdfContentSession(library.scratch())
+        }) { push(Route.ContentEdit(document, it)) }
+    }
+
+    internal fun replaceContentImage(session: PdfContentSession, location: ContentLocation, uri: Uri) {
+        perform("Preparing replacement image…", {
+            val work = File(session.scratch, java.util.UUID.randomUUID().toString())
+            try {
+                val source = library.importUris(listOf(uri), work).single()
+                if (fileKind(source) != FileKind.IMAGE) throw FileProblem("Choose a supported image.")
+                engine.check(source, FileKind.IMAGE)
+                source
+            } catch (failure: Exception) {
+                work.deleteRecursively()
+                throw failure
+            }
+        }) { session.set(location, ContentChange.ReplaceImage(it)) }
+    }
+
+    internal suspend fun contentPreview(document: OpenDocument, session: PdfContentSession, page: Int,
+                                        changes: Map<ContentLocation, ContentChange>) = withContext(Dispatchers.IO) {
+        if (changes.isEmpty()) engine.thumbnail(document.file, page, 1500)
+        else {
+            val temporary = File.createTempFile("content-preview-", ".pdf", session.scratch)
+            try {
+                engine.saveContentChanges(document.file, temporary, changes)
+                engine.thumbnail(temporary, page, 1500)
+            } finally { temporary.delete() }
+        }
+    }
+
+    fun saveContent(document: OpenDocument, session: PdfContentSession) {
+        val changes = session.changes
+        perform("Saving edited PDF…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 150) + " Content Edited.pdf")
+                val saved = library.add(listOf(engine.saveContentChanges(document.file, output, changes))).single()
+                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { document ->
+            pop()
+            rememberOpened(document.id)
+            push(detail(document))
+        }
+    }
+
+    fun fill(document: OpenDocument) {
+        perform("Opening Fill & Sign…", { engine.readFill(document.file) }) { session ->
+            if (!session.canPlaceMarks && session.fields.isEmpty()) error = "This PDF doesn’t allow form changes."
+            else push(Route.Fill(document, session))
+        }
+    }
+
+    fun markup(document: OpenDocument) {
+        perform("Opening markup…", {
+            val scratch = library.scratch()
+            try { engine.openMarkup(document.file, scratch) }
+            catch (failure: Exception) { scratch.deleteRecursively(); throw failure }
+        }) { session -> push(Route.Markup(document, session)) }
+    }
+
+    fun saveMarkup(document: OpenDocument, session: MarkupSession) {
+        val marks = session.marks
+        perform("Saving marked-up copy…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 150) + " Marked Up.pdf")
+                val saved = library.add(listOf(engine.saveMarkup(document.file, output, marks))).single()
+                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { saved ->
+            pop()
+            rememberOpened(saved.id)
+            push(detail(saved))
+        }
+    }
+
+    suspend fun findText(document: OpenDocument, progress: (String) -> Unit): PdfTextIndex {
+        val key = document.file.let { it.path + ":" + it.length() + ":" + it.lastModified() }
+        if (document.security == null) searchCache.get(key)?.let { return it }
+        val index = withContext(Dispatchers.IO) {
+            engine.indexPdf(document.file) { page, total ->
+                withContext(Dispatchers.Main) { progress("Recognizing scan · Page $page of $total") }
+            }
+        }
+        if (document.security == null) searchCache.put(key, index)
+        return index
+    }
+
+    fun saveSearchable(document: OpenDocument, index: PdfTextIndex) {
+        perform("Saving searchable PDF…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 150) + " Searchable.pdf")
+                val saved = library.add(listOf(engine.makeSearchable(document.file, output, index))).single()
+                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { saved ->
+            rememberOpened(saved.id)
+            push(detail(saved))
+        }
+    }
+
+    fun saveFill(document: OpenDocument, session: FillSession) {
+        val fields = session.fields.filter { session.values[it.name] != it.value }
+            .associate { it.name to session.values.getValue(it.name) }
+        val marks = session.marks
+        perform("Saving filled copy…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 155) + " Filled.pdf")
+                val saved = library.add(listOf(engine.saveFill(document.file, output, fields, marks))).single()
+                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { saved ->
+            pop()
+            rememberOpened(saved.id)
+            push(detail(saved))
+        }
+    }
+
+    fun exportEditable(document: OpenDocument, format: ExportFormat) {
+        perform("Converting to ${format.label}…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 160) + "." + format.extension)
+                val recognized = engine.exportEditable(document.file, output, format)
+                Route.EditableResult(library.add(listOf(output)).single(), recognized)
+            } finally { scratch.deleteRecursively() }
+        }) { result ->
+            rememberConversion(listOf(result.item.id))
+            rememberOpened(result.item.id)
+            push(result)
+        }
+    }
+
+    fun convert(document: OpenDocument) {
+        if (document.kind == FileKind.IMAGE) {
+            push(Route.ImageOrder(ImagePdfDraft(listOf(ImageInput(document.file, document.file.name)), SourceMode.IMAGES_TO_PDF, null, null)))
+        } else {
+            perform("Exporting pages…", { exportImages(document.file) }, ::complete)
+        }
+    }
+
+    fun saveEdit(document: OpenDocument, session: EditorState) {
+        val pages = session.pages
+        perform("Saving edited copy…", {
+            val scratch = library.scratch()
+            try {
+                val title = cleanName(document.title, 160) + " Edited.pdf"
+                val file = engine.saveEdit(document.file, pages, File(scratch, title))
+                val saved = library.add(listOf(file)).first()
+                OpenDocument(saved.file, FileKind.PDF, pages.size, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { saved ->
+            session.lastSaved = pages
+            rememberOpened(saved.id)
+            push(detail(saved))
+        }
+    }
+
+    fun chooseTool(mode: SourceMode) {
+        if (mode == SourceMode.MERGE) push(Route.Merge(PdfMergeDraft()))
+        else push(Route.Sources(mode))
+    }
+
+    fun merge(draft: PdfMergeDraft) {
+        val inputs = draft.files
+        perform("Merging PDFs…", {
+            val scratch = library.scratch()
+            try {
+                val result = engine.mergePdfs(inputs, File(scratch, datedName("Merged PDF") + ".pdf"))
+                val count = engine.check(result, FileKind.PDF)
+                val shareId = draft.shareId
+                val saved = if (shareId == null) library.add(listOf(result)).single()
+                else library.add(listOf(result), shareId).single()
+                OpenDocument(saved.file, FileKind.PDF, count, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { document ->
+            pop()
+            rememberOpened(document.id)
+            push(detail(document))
+        }
+    }
+
+    fun selectPages(document: OpenDocument) { push(Route.Extract(document)) }
+
+    fun extract(document: OpenDocument, pages: Set<Int>) {
+        perform("Extracting pages…", {
+            val scratch = library.scratch()
+            try {
+                val name = cleanName(document.title, 160) + " Extracted.pdf"
+                val result = engine.extractPages(document.file, pages, File(scratch, name))
+                val saved = library.add(listOf(result)).single()
+                OpenDocument(saved.file, FileKind.PDF, pages.size, saved.id)
+            } finally { scratch.deleteRecursively() }
+        }) { result ->
+            pop()
+            rememberOpened(result.id)
+            push(detail(result))
+        }
+    }
+
+    fun compress(document: OpenDocument) {
+        perform("Compressing PDF…", { prepareCompression(document.file) }, ::complete)
+    }
+
+    fun dismissNotice() {
+        notice = null
+        deliverNextShare()
+    }
+
+    fun rename(item: LibraryFile, name: String) = perform("Renaming file…", { library.rename(item.id, name) }) {}
+    fun openLibraryImporter() = push(Route.Sources(SourceMode.OPEN, currentFolder))
+
+    fun createFolder(name: String, move: Set<String> = emptySet()) =
+        perform("Creating folder…", { library.createFolder(name, move) }) {}
+
+    fun renameFolder(folder: LibraryFolder, name: String) =
+        perform("Renaming folder…", { library.renameFolder(folder.id, name) }) {}
+
+    fun removeFolder(folder: LibraryFolder) = perform("Removing folder…", { library.deleteFolder(folder.id) }) {
+        if (currentFolder == folder.id) currentFolder = null
+    }
+
+    fun moveFiles(ids: Set<String>, folder: String?) = perform("Moving files…", { library.move(ids, folder) }) {}
+    fun favoriteFiles(ids: Set<String>, favorite: Boolean) =
+        perform("Updating favorites…", { library.favorite(ids, favorite) }) {}
+    fun trashFiles(ids: Set<String>) = perform("Moving to Recently Deleted…", { library.trash(ids) }) {}
+    fun restoreFiles(ids: Set<String>) = perform("Restoring files…", { library.restore(ids) }) {}
+    fun permanentlyDeleteFiles(ids: Set<String>) = perform("Deleting permanently…", { library.emptyTrash(ids) }) {}
+
+    fun saveToFiles(file: File, destination: Uri) {
+        perform("Saving a copy…", {
+            try {
+                library.exportFile(file, destination)
+            } catch (canceled: CancellationException) {
+                throw canceled
+            } catch (_: Exception) {
+                throw FileProblem("Couldn’t save this copy. Choose a writable location and try again.")
+            }
+        }) {
+            saveConfirmationMessage = "Copy saved to Files"
+            saveConfirmation++
+        }
+    }
+
+    fun print(document: File) {
+        if (!hasPremiumAccess) return
+        perform("Opening print preview…", { prepareSetup(listOf(document)) }) { push(Route.PreparePrint(it)) }
+    }
+
+    internal val currentPrintPacket get() = (route as? Route.PreparePrint)?.setup?.packet
+
+    fun startPrintJob() {
+        if (!hasPremiumAccess) return
+        push(Route.PreparePrint(PrintSetup(emptyList(), 0, "Print job").apply { packet = PrintPacket() }))
+    }
+
+    private fun appendToPrintPacket(packet: PrintPacket, sources: suspend (File) -> List<File>) {
+        perform("Adding pages…", {
+            val scratch = library.scratch()
+            try {
+                val pages = sources(scratch).flatMapIndexed { index, source ->
+                    val pdf = when (fileKind(source)) {
+                        FileKind.PDF -> source
+                        FileKind.IMAGE, FileKind.EDITABLE -> {
+                            val folder = File(scratch, "converted-$index").apply { mkdir() }
+                            val output = File(folder, source.nameWithoutExtension + ".pdf")
+                            if (fileKind(source) == FileKind.IMAGE) engine.imagesToPdf(listOf(source), output)
+                            else engine.officeToPdf(source, output, PdfPaper.LETTER)
+                            output
+                        }
+                        null -> throw FileProblem("Choose a PDF, photo, or Office document.")
+                    }
+                    val access = try { engine.pdfAccess(pdf) } catch (_: PdfPasswordRequired) {
+                        throw FileProblem("Open protected PDFs individually to print them.")
+                    }
+                    if (access.protected || access.signed || !access.canPrint) {
+                        throw FileProblem("Open protected or digitally signed PDFs individually to print them.")
+                    }
+                    (0 until access.pages).map { PrintPacketPage(pdf, it) }
+                }
+                pages to scratch
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }) { (pages, scratch) ->
+            if (hasPremiumAccess && currentPrintPacket === packet) packet.add(pages, scratch)
+            else viewModelScope.launch(Dispatchers.IO) { scratch.deleteRecursively() }
+        }
+    }
+
+    internal suspend fun printPreview(setup: PrintSetup, options: PrintLayout, selection: List<Int>,
+                                      packetPages: List<PrintPacketPage>? = null) = withContext(Dispatchers.IO) {
+        val folder = library.scratch()
+        try {
+            val output = File(folder, "preview-print.pdf")
+            if (packetPages == null) engine.composePrintPdf(setup.sources, output, options, selection, preview = true)
+            else engine.composePrintPacket(packetPages, output, options, folder)
+            engine.thumbnail(output, 0, 1200)
+        } finally { folder.deleteRecursively() }
+    }
+
+    fun sendPrint(setup: PrintSetup, selection: List<Int>) {
+        if (!hasPremiumAccess) return
+        val options = setup.options
+        val packetPages = setup.packet?.pages?.let { pages -> selection.map(pages::get) }
+        perform("Preparing print job…", {
+            val scratch = library.scratch()
+            try {
+                val name = cleanName(setup.title, 155).ifEmpty { "Document" }
+                val output = File(scratch, name + ".pdf")
+                if (packetPages == null) engine.composePrintPdf(setup.sources, output, options, selection)
+                else engine.composePrintPacket(packetPages, output, options, scratch)
+                val info = engine.printDocumentInfo(output)
+                val id = if (setup.protectedInput) java.util.UUID.randomUUID().toString() else printStore.archive(output)
+                PrintRequest(output, info.pages, setup.title, id, info.mediaSize(), archived = !setup.protectedInput)
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }) { printRequest = it }
+    }
+
+    internal fun savePrintPacket(setup: PrintSetup, selection: List<Int>) {
+        if (!hasPremiumAccess) return
+        val packet = setup.packet ?: return
+        val pages = packet.pages
+        val selected = selection.map(pages::get)
+        val options = setup.options
+        perform("Saving print PDF…", {
+            val scratch = library.scratch()
+            try {
+                val name = cleanName(setup.title, 145).ifEmpty { "Document" }
+                val output = File(scratch, if (name == "Print job") "$name.pdf" else "$name Print.pdf")
+                engine.composePrintPacket(selected, output, options, scratch)
+                library.add(listOf(output)).single()
+            } finally { scratch.deleteRecursively() }
+        }) {
+            packet.markSaved()
+            saveConfirmationMessage = "Print PDF saved to My Files"
+            saveConfirmation++
+        }
+    }
+
+    private fun prepareSetup(sources: List<File>, scratch: File? = null): PrintSetup {
+        val first = sources.first()
+        val photos = fileKind(first) == FileKind.IMAGE
+        val access = if (photos) null else engine.pdfAccess(first)
+        if (access?.canPrint == false) throw FileProblem("This PDF doesn’t allow full-quality printing.")
+        val pages = access?.pages ?: sources.size
+        val title = if (sources.size == 1) first.nameWithoutExtension else "Print photos"
+        return PrintSetup(sources, pages, title, scratch, protectedInput = access?.protected == true).apply {
+            if (access != null && !access.protected && !access.signed) {
+                packet = PrintPacket((0 until access.pages).map { PrintPacketPage(first, it) })
+            }
+        }
+    }
+
+    fun trackPrint(request: PrintRequest, job: PrintJob) {
+        val entry = PrintHistoryEntry(request.archiveId, job.id.toString(), request.title,
+            request.pageCount, System.currentTimeMillis(), job.info.state, archived = request.archived)
+        updatePrintHistory((listOf(entry) + printHistory).take(30))
+        startPrintPolling()
+    }
+
+    fun trackWebPrint(title: String, job: PrintJob, address: String?) {
+        val entry = PrintHistoryEntry(java.util.UUID.randomUUID().toString(), job.id.toString(), title,
+            0, System.currentTimeMillis(), job.info.state, address, archived = false)
+        updatePrintHistory((listOf(entry) + printHistory).take(30))
+        startPrintPolling()
+    }
+
+    fun startPrintPolling() {
+        if (printPoll?.isActive == true) return
+        printPoll = viewModelScope.launch {
+            while (printHistory.any { !it.finished }) {
+                val states = withContext(Dispatchers.IO) {
+                    runCatching { printer?.printJobs?.associate { it.id.toString() to it.info.state } }.getOrNull()
+                }
+                if (states != null) updatePrintHistory(refreshPrintHistory(printHistory, states, System.currentTimeMillis()))
+                if (printHistory.any { !it.finished }) delay(1500)
+            }
+        }
+    }
+
+    fun discardPrint(request: PrintRequest) {
+        viewModelScope.launch(Dispatchers.IO) {
+            request.discard()
+            if (request.archived) printStore.remove(request.archiveId)
+        }
+    }
+
+    fun reprint(entry: PrintHistoryEntry) {
+        if (!entry.archived && entry.webAddress != null) {
+            push(Route.WebPrint(entry.webAddress))
+            return
+        }
+        perform("Preparing reprint…", {
+            val source = printStore.source(entry.id)
+            if (!source.isFile) throw FileProblem("The reprint copy is unavailable. Open the original to print again.")
+            preparePrint(source, entry.title)
+        }) { printRequest = it }
+    }
+
+    fun managePrint(entry: PrintHistoryEntry, restart: Boolean) {
+        perform(if (restart) "Restarting print job…" else "Canceling print job…", {
+            val job = printer?.printJobs?.firstOrNull { it.id.toString() == entry.systemId }
+                ?: throw FileProblem("Android can no longer manage this print job.")
+            if (restart) {
+                if (!job.isFailed) throw FileProblem("Android can only restart a failed job.")
+                job.restart()
+            } else {
+                if (!(job.isQueued || job.isStarted || job.isBlocked)) throw FileProblem("This print job is no longer active.")
+                job.cancel()
+            }
+            job.info.state
+        }) { state ->
+            updatePrintHistory(printHistory.map { if (it.id == entry.id) it.copy(status = state) else it })
+            startPrintPolling()
+        }
+    }
+
+    fun clearPrintHistory() { updatePrintHistory(emptyList()) }
+
+    private fun updatePrintHistory(entries: List<PrintHistoryEntry>) {
+        if (entries == printHistory) return
+        val removed = printHistory.filter { previous -> entries.none { it.id == previous.id } }
+        printHistory = entries
+        printStore.save(entries)
+        if (removed.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { removed.forEach { printStore.remove(it.id) } }
+    }
+
+    internal fun connectNetworkDevice(manager: NsdManager, found: NearbyPrinter) {
+        connectNetworkDevice(found.kind) { kotlinx.coroutines.withTimeout(12_000) { resolveNearbyPrinter(manager, found) } }
+    }
+
+    fun connectNetworkDevice(kind: NetworkDeviceKind, input: String) {
+        val address = deviceAddress(input, kind) ?: return
+        connectNetworkDevice(kind) { address }
+    }
+
+    private fun connectNetworkDevice(kind: NetworkDeviceKind, resolver: suspend () -> java.net.URI) {
+        perform("Connecting to " + kind.label.lowercase() + "…", {
+            val address = resolver()
+            val reading = readNetworkDevice(kind, address)
+            val title = when (reading) {
+                is DeviceReading.Printer -> reading.status.title
+                is DeviceReading.Scanner -> reading.options.title
+            }
+            newDevice(kind, title, address) to reading
+        }) { (device, reading) ->
+            val existing = networkDevices.firstOrNull { it.kind == device.kind && it.address == device.address }
+            val saved = if (existing == null) device else device.copy(id = existing.id)
+            networkDevices = (listOf(saved) + networkDevices.filterNot { it.id == saved.id }).take(30)
+            connections.save(networkDevices)
+            push(Route.NetworkDevice(saved, reading))
+        }
+    }
+
+    fun refreshNetworkDevice(device: SavedNetworkDevice) {
+        perform("Reading " + device.kind.label.lowercase() + "…", {
+            readNetworkDevice(device.kind, java.net.URI(device.address))
+        }) { reading ->
+            val detail = Route.NetworkDevice(device, reading)
+            if (route is Route.NetworkDevice) routes[routes.lastIndex] = detail else push(detail)
+        }
+    }
+
+    fun forgetNetworkDevice(device: SavedNetworkDevice) {
+        networkDevices = networkDevices.filterNot { it.id == device.id }
+        connections.save(networkDevices)
+        if ((route as? Route.NetworkDevice)?.device?.id == device.id) pop()
+    }
+
+    private fun readNetworkDevice(kind: NetworkDeviceKind, address: java.net.URI): DeviceReading = try {
+        if (kind == NetworkDeviceKind.PRINTER) DeviceReading.Printer(printerStatus(address))
+        else DeviceReading.Scanner(scannerOptions(address))
+    } catch (failure: java.net.SocketTimeoutException) {
+        throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.")
+    } catch (failure: java.net.ConnectException) {
+        throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.")
+    }
+
+    internal fun scanNetworkDevice(device: SavedNetworkDevice, options: ScanSource, feeder: Boolean) {
+        perform("Scanning from " + device.name + "…", {
+            val scratch = library.scratch()
+            try {
+                val files = scanFromDevice(java.net.URI(device.address), options, feeder, scratch)
+                val title = datedName("Scan")
+                val pdf = File(scratch, title + ".pdf")
+                if (files.all { fileKind(it) == FileKind.IMAGE }) engine.imagesToPdf(files, pdf)
+                else if (files.size == 1 && fileKind(files.single()) == FileKind.PDF) files.single().copyTo(pdf)
+                else if (files.all { fileKind(it) == FileKind.PDF }) engine.mergePdfs(files, pdf)
+                else throw FileProblem("The scanner returned a mix of unsupported page types.")
+                Outcome.Open(OpenDocument(pdf, FileKind.PDF, engine.check(pdf, FileKind.PDF)), save = false, editor = null)
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }, ::complete)
+    }
+
+    fun previewPrinter() {
+        perform("Opening printer picker…", {
+            val scratch = library.scratch()
+            try {
+                val sample = File(scratch, "Printer setup.pdf")
+                val pdf = PdfDocument()
+                try {
+                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(612, 792, 1).create())
+                    page.canvas.drawColor(Color.WHITE)
+                    val heading = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 27f }
+                    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 15f }
+                    page.canvas.drawText("PDF Printer test page", 52f, 90f, heading)
+                    page.canvas.drawText("Choose an available printer in the Android print sheet.", 52f, 128f, body)
+                    pdf.finishPage(page)
+                    sample.outputStream().use(pdf::writeTo)
+                } finally { pdf.close() }
+                PrintRequest(sample, 1, "PDF Printer test page", printStore.archive(sample))
+            } catch (failure: Exception) {
+                scratch.deleteRecursively()
+                throw failure
+            }
+        }) { printRequest = it }
+    }
+
+    private sealed interface Outcome {
+        data class Locked(val item: LibraryFile, val forPrint: Boolean) : Outcome
+        data class Open(val document: OpenDocument, val save: Boolean, val editor: EditSource?) : Outcome
+        data class Exports(val files: List<LibraryFile>) : Outcome
+        data class Ordered(
+            val files: List<ImageInput>, val mode: SourceMode, val staged: File? = null, val shareId: String? = null
+        ) : Outcome
+        data class SharedMerge(val batch: SharedBatch) : Outcome
+        data class MergeFiles(val files: List<File>, val staged: File) : Outcome
+        data class AppendImages(val files: List<ImageInput>, val staged: File) : Outcome
+        data class ChooseFormat(val document: OpenDocument) : Outcome
+        data class OfficeFile(val item: LibraryFile, val mode: SourceMode) : Outcome
+        data class OfficePdf(val document: OpenDocument, val notes: List<String>) : Outcome
+        data class FillDocument(val document: OpenDocument, val session: FillSession) : Outcome
+        data class ChoosePages(val document: OpenDocument) : Outcome
+        data class Compressed(val document: OpenDocument, val reduction: PdfSizeReduction) : Outcome
+        data object NoSizeReduction : Outcome
+        data class SetupPrint(val setup: PrintSetup) : Outcome
+    }
+
+    private suspend fun prepareImported(uris: List<Uri>, mode: SourceMode, folder: String?): Outcome {
+        val scratch = library.scratch()
+        var keep = false
+        try {
+            val sources = library.importUris(uris, scratch)
+            val kinds = sources.map { file ->
+                val kind = fileKind(file) ?: throw FileProblem("Choose a PDF, photo, or Office document.")
+                if (!mode.accepts(kind)) throw FileProblem("This file type doesn’t match the selected tool.")
+                kind
+            }
+            if (sources.size == 1 && kinds.single() == FileKind.PDF && mode in setOf(SourceMode.OPEN, SourceMode.PRINT)) {
+                val protected = try { engine.pdfAccess(sources.single()).protected } catch (_: PdfPasswordRequired) { true }
+                if (protected) return prepare(sources.single(), FileKind.PDF, mode, null, folder)
+            }
+            sources.zip(kinds).forEach { (file, kind) ->
+                engine.check(file, kind)
+                if (mode.multiple && kind == FileKind.PDF && engine.pdfAccess(file).protected) {
+                    throw FileProblem("Open protected PDFs individually in My Files.")
+                }
+            }
+            if (mode == SourceMode.PRINT_PHOTOS || mode == SourceMode.PRINT && kinds.first() != FileKind.EDITABLE) {
+                val setup = prepareSetup(sources, scratch)
+                keep = true
+                return Outcome.SetupPrint(setup)
+            }
+            if (mode.multiple) {
+                keep = true
+                if (mode == SourceMode.MERGE) return Outcome.MergeFiles(sources, scratch)
+                if (mode == SourceMode.ADD_IMAGES) return Outcome.AppendImages(sources.map { ImageInput(it, it.name) }, scratch)
+                return Outcome.Ordered(sources.map { ImageInput(it, it.name) }, mode, scratch)
+            }
+            return prepare(sources.first(), kinds.first(), mode, null, folder)
+        } finally {
+            if (!keep) scratch.deleteRecursively()
+        }
+    }
+
+    private suspend fun prepare(file: File, kind: FileKind, mode: SourceMode, item: LibraryFile?, folder: String? = null): Outcome {
+        if (kind == FileKind.EDITABLE) {
+            engine.check(file, kind)
+            val stored = item ?: library.add(listOf(file), destinationFolder = folder).single()
+            return Outcome.OfficeFile(stored, mode)
+        }
+        var signed = false
+        if (kind == FileKind.PDF) {
+            val access = try { engine.pdfAccess(file) } catch (_: PdfPasswordRequired) { null }
+            signed = access?.signed == true
+            if (access == null || access.protected) {
+                if (mode !in setOf(SourceMode.OPEN, SourceMode.PRINT)) {
+                    throw FileProblem("Open the protected PDF in My Files to see which actions are available.")
+                }
+                val stored = item ?: library.add(listOf(file), destinationFolder = folder).single()
+                if (access == null || (mode == SourceMode.PRINT && !access.canPrint)) {
+                    return Outcome.Locked(stored, mode == SourceMode.PRINT)
+                }
+                if (mode == SourceMode.PRINT) {
+                    return Outcome.SetupPrint(PrintSetup(listOf(stored.file), access.pages, stored.title, protectedInput = true))
+                }
+                return Outcome.Open(OpenDocument(stored.file, kind, access.pages, stored.id, access), save = true, editor = null)
+            }
+        }
+        when (mode) {
+            SourceMode.PDF_TO_IMAGES -> return exportImages(file)
+            SourceMode.PRINT -> return Outcome.SetupPrint(prepareSetup(listOf(file)))
+            SourceMode.COMPRESS -> return prepareCompression(file)
+            else -> Unit
+        }
+        val count = engine.check(file, kind)
+        val edit = if (mode == SourceMode.EDIT) engine.readEdits(file) else null
+        val stored = item ?: library.add(listOf(file), destinationFolder = folder).first()
+        val document = OpenDocument(stored.file, kind, count, stored.id, signed = signed)
+        if (mode == SourceMode.EXTRACT) return Outcome.ChoosePages(document)
+        if (mode == SourceMode.EXPORT_EDITABLE) return Outcome.ChooseFormat(document)
+        if (mode == SourceMode.FILL) return Outcome.FillDocument(document, engine.readFill(stored.file))
+        return Outcome.Open(document, save = true, editor = edit)
+    }
+
+    private suspend fun prepareCompression(file: File): Outcome {
+        val scratch = library.scratch()
+        try {
+            val name = cleanName(file.nameWithoutExtension, 160) + " Compressed.pdf"
+            val output = File(scratch, name)
+            val reduction = engine.compressPdf(file, output) ?: return Outcome.NoSizeReduction
+            val count = engine.check(output, FileKind.PDF)
+            val saved = library.add(listOf(output)).single()
+            return Outcome.Compressed(OpenDocument(saved.file, FileKind.PDF, count, saved.id), reduction)
+        } finally { scratch.deleteRecursively() }
+    }
+
+    private suspend fun exportImages(file: File): Outcome.Exports {
+        val scratch = library.scratch()
+        return try {
+            Outcome.Exports(library.add(engine.pdfToImages(file, scratch)))
+        } finally { scratch.deleteRecursively() }
+    }
+
+    private suspend fun preparePrint(file: File, title: String = file.nameWithoutExtension): PrintRequest {
+        val scratch = library.scratch()
+        return try {
+            val name = cleanName(title, 160).ifEmpty { "Document" }
+            val output = File(scratch, "$name.pdf")
+            if (fileKind(file) == FileKind.PDF) file.copyTo(output)
+            else engine.imagesToPdf(listOf(file), output)
+            val info = engine.printDocumentInfo(output)
+            PrintRequest(output, info.pages, title, printStore.archive(output), info.mediaSize())
+        } catch (failure: Exception) {
+            scratch.deleteRecursively()
+            throw failure
+        }
+    }
+
+    private fun complete(outcome: Outcome) {
+        when (outcome) {
+            is Outcome.Locked -> push(Route.UnlockPdf(outcome.item, forPrint = outcome.forPrint))
+            is Outcome.Open -> {
+                if (outcome.save) rememberOpened(outcome.document.id)
+                val edit = outcome.editor
+                if (edit != null) push(Route.Edit(outcome.document, EditorState(edit)))
+                else push(detail(outcome.document))
+            }
+            is Outcome.Exports -> {
+                rememberConversion(outcome.files.map { it.id })
+                push(Route.Exported(outcome.files))
+            }
+            is Outcome.Ordered -> push(Route.ImageOrder(ImagePdfDraft(outcome.files, outcome.mode, outcome.shareId, outcome.staged)))
+            is Outcome.AppendImages -> (route as? Route.ImageOrder)?.draft?.add(outcome.files, outcome.staged)
+            is Outcome.ChooseFormat -> push(Route.EditableFormats(outcome.document))
+            is Outcome.OfficeFile -> {
+                rememberOpened(outcome.item.id)
+                push(Route.EditableResult(outcome.item, sourceMode = outcome.mode))
+            }
+            is Outcome.OfficePdf -> {
+                outcome.document.id?.let { rememberConversion(listOf(it)) }
+                rememberOpened(outcome.document.id)
+                push(detail(outcome.document, officeNotes = outcome.notes))
+            }
+            is Outcome.FillDocument -> {
+                if (!outcome.session.canPlaceMarks && outcome.session.fields.isEmpty()) error = "This PDF doesn’t allow form changes."
+                else push(Route.Fill(outcome.document, outcome.session))
+            }
+            is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id).apply {
+                add(outcome.batch.files, outcome.batch.directory)
+            }))
+            is Outcome.MergeFiles -> (route as? Route.Merge)?.draft?.add(outcome.files, outcome.staged)
+            is Outcome.ChoosePages -> push(Route.Extract(outcome.document))
+            is Outcome.Compressed -> {
+                rememberOpened(outcome.document.id)
+                push(detail(outcome.document, outcome.reduction))
+            }
+            Outcome.NoSizeReduction -> notice = "The original is already as small as this tool can make it."
+            is Outcome.SetupPrint -> push(Route.PreparePrint(outcome.setup))
+        }
+    }
+
+    private fun rememberOpened(id: String?) {
+        if (id == null) return
+        opened = (listOf(id) + opened.filter { it != id }).take(25)
+        prefs.edit().putString("recents", opened.joinToString(",")).apply()
+    }
+
+    private fun rememberConversion(ids: List<String>) {
+        if (ids.isEmpty()) return
+        conversionIds = (ids + conversionIds).distinct().take(60)
+        prefs.edit().putString("conversions", conversionIds.joinToString(",")).apply()
+    }
+
+    override fun onCleared() {
+        subscriptions.close()
+        engine.forgetPasswords()
+        super.onCleared()
+    }
+
+    private fun <T> perform(message: String, work: suspend () -> T, completed: (T) -> Unit) {
+        if (job != null) return
+        workMessage = message
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val (result, refreshed) = withContext(Dispatchers.IO) { work() to library.snapshot() }
+                libraryState = refreshed
+                workMessage = null
+                completed(result)
+            } catch (_: CancellationException) {
+                // Canceled operations leave the current screen available for another selection.
+            } catch (problem: FileProblem) {
+                error = problem.message
+            } catch (_: Exception) {
+                error = "Couldn’t complete this action. Check the file and available storage."
+            } finally {
+                workMessage = null
+                job = null
+                deliverNextShare()
+            }
+        }
+        job?.start()
+    }
+}

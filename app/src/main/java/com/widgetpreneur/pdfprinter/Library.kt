@@ -1,0 +1,298 @@
+package com.widgetpreneur.pdfprinter
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.provider.DocumentsContract
+import android.webkit.MimeTypeMap
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
+
+enum class FileKind(val label: String) { PDF("PDF"), IMAGE("Image"), EDITABLE("Editable document") }
+
+data class LibraryFile(val id: String, val file: File, val kind: FileKind) {
+    val title: String get() = file.nameWithoutExtension
+}
+
+open class FileProblem(message: String) : IOException(message)
+
+fun fileKind(file: File): FileKind? {
+    val extension = file.extension.lowercase(Locale.ROOT)
+    return when {
+        extension == "pdf" -> FileKind.PDF
+        ExportFormat.forFile(file) != null -> FileKind.EDITABLE
+        extension in setOf("heic", "heif", "avif") ||
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.startsWith("image/") == true -> FileKind.IMAGE
+        else -> null
+    }
+}
+
+fun cleanName(text: String, bytes: Int = 190): String {
+    val clean = text.map { if (it.isISOControl() || it in "/\\:") '-' else it }.joinToString("")
+        .trim().trim('.').trim()
+    val result = StringBuilder()
+    var remaining = bytes
+    clean.codePoints().forEachOrdered { point ->
+        if (remaining >= 0) {
+            val chars = String(Character.toChars(point))
+            remaining -= chars.toByteArray().size
+            if (remaining >= 0) result.append(chars)
+        }
+    }
+    return result.toString().trimEnd('.', ' ')
+}
+
+fun datedName(prefix: String): String =
+    "$prefix " + SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
+
+class DocumentLibrary(private val context: Context) {
+    private val root = File(context.filesDir, "library")
+    private val transfers = File(context.cacheDir, "transfers")
+    private val catalog = LibraryCatalog(root)
+
+    private companion object {
+        // Model, renderer and test clients can hold different instances for the same app library.
+        val lock = Mutex()
+    }
+
+    fun scratch(): File = File(transfers, UUID.randomUUID().toString()).apply { makeDirectory() }
+
+    fun clearOldTransfers() {
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1_000
+        transfers.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        root.listFiles()?.filter { it.isDirectory && it.name.startsWith('.') && it.lastModified() < cutoff }
+            ?.forEach { it.deleteRecursively() }
+    }
+
+    suspend fun files(): List<LibraryFile> = snapshot().files
+
+    suspend fun snapshot(): LibrarySnapshot = lock.withLock {
+        val state = catalog.read()
+        val all = list()
+        val active = all.filter { state.placements[it.id]?.trashedAt == null }
+        val deleted = all.filter { state.placements[it.id]?.trashedAt != null }
+            .sortedByDescending { state.placements[it.id]?.trashedAt }
+        LibrarySnapshot(active, state.folders.sortedBy { it.name.lowercase(Locale.ROOT) }, state.placements, deleted)
+    }
+
+    suspend fun createFolder(name: String, move: Set<String> = emptySet()): LibraryFolder = lock.withLock {
+        val state = catalog.read()
+        val sanitized = folderName(name, state)
+        val folder = LibraryFolder(UUID.randomUUID().toString(), sanitized)
+        root.makeDirectory()
+        val active = if (move.isEmpty()) emptySet() else list()
+            .filter { state.placements[it.id]?.trashedAt == null }.mapTo(hashSetOf()) { it.id }
+        if (!active.containsAll(move)) throw FileProblem("Some selected files have moved. Refresh the selection and try again.")
+        val assigned = move.associateWith { id -> (state.placements[id] ?: LibraryPlacement()).copy(folderId = folder.id) }
+        catalog.write(state.copy(folders = state.folders + folder, placements = state.placements + assigned))
+        folder
+    }
+
+    suspend fun renameFolder(id: String, name: String) = lock.withLock {
+        val state = catalog.read()
+        if (state.folders.none { it.id == id }) throw FileProblem("This folder is no longer available.")
+        val sanitized = folderName(name, state, id)
+        catalog.write(state.copy(folders = state.folders.map { if (it.id == id) it.copy(name = sanitized) else it }))
+    }
+
+    suspend fun deleteFolder(id: String) = lock.withLock {
+        val state = catalog.read()
+        catalog.write(state.copy(folders = state.folders.filterNot { it.id == id },
+            placements = state.placements.mapValues { (_, record) ->
+                if (record.folderId == id) record.copy(folderId = null) else record
+            }))
+    }
+
+    suspend fun move(ids: Set<String>, folderId: String?) = updateFiles(ids, false) { state, record ->
+        if (folderId != null && state.folders.none { it.id == folderId }) throw FileProblem("This folder is no longer available.")
+        record.copy(folderId = folderId)
+    }
+
+    suspend fun favorite(ids: Set<String>, enabled: Boolean) = updateFiles(ids, false) { _, record ->
+        record.copy(favorite = enabled)
+    }
+
+    suspend fun trash(ids: Set<String>) {
+        val time = System.currentTimeMillis()
+        updateFiles(ids, false) { _, record -> record.copy(trashedAt = time) }
+    }
+
+    suspend fun restore(ids: Set<String>) = updateFiles(ids, true) { _, record -> record.copy(trashedAt = null) }
+
+    suspend fun emptyTrash(ids: Set<String>) = lock.withLock {
+        val state = catalog.read()
+        val selected = list().filter { it.id in ids && state.placements[it.id]?.trashedAt != null }
+        // If a deletion fails, surviving files stay in Recently Deleted.
+        try { selected.forEach(::removeFile) }
+        finally {
+            val remaining = list().mapTo(hashSetOf()) { it.id }
+            catalog.write(state.copy(placements = state.placements.filterKeys { it in remaining }))
+        }
+    }
+
+    private suspend fun updateFiles(ids: Set<String>, fromTrash: Boolean,
+                                    change: (Catalog, LibraryPlacement) -> LibraryPlacement) = lock.withLock {
+        if (ids.isEmpty()) return@withLock
+        val state = catalog.read()
+        val existing = list().mapTo(hashSetOf()) { it.id }
+        if (ids.any { id -> id !in existing || (state.placements[id]?.trashedAt != null) != fromTrash }) {
+            throw FileProblem("Some selected files have moved. Refresh the selection and try again.")
+        }
+        val placements = state.placements.toMutableMap()
+        for (id in ids) placements[id] = change(state, placements[id] ?: LibraryPlacement())
+        catalog.write(state.copy(placements = placements))
+    }
+
+    private fun folderName(name: String, catalog: Catalog, except: String? = null): String {
+        val clean = cleanName(name, 90).ifEmpty { throw FileProblem("Enter a folder name.") }
+        if (catalog.folders.any { it.id != except && it.name.equals(clean, ignoreCase = true) }) {
+            throw FileProblem("A folder already has this name.")
+        }
+        return clean
+    }
+
+    suspend fun filesInBatch(id: String): List<LibraryFile> = lock.withLock { listBatch(File(root, id)) }
+
+    suspend fun add(sources: List<File>, batchId: String = UUID.randomUUID().toString(), destinationFolder: String? = null): List<LibraryFile> = lock.withLock {
+        if (sources.isEmpty()) throw FileProblem("Choose at least one file.")
+        root.makeDirectory()
+        val stage = File(root, ".$batchId")
+        val target = File(root, batchId)
+        if (target.isDirectory) {
+            val committed = listBatch(target)
+            if (committed.isEmpty()) throw FileProblem("The previously saved file is no longer in My Files.")
+            return@withLock committed
+        }
+        val savedAt = System.currentTimeMillis()
+        try {
+            val added = sources.map { source ->
+                coroutineContext.ensureActive()
+                val type = fileKind(source) ?: throw FileProblem("Choose a PDF or a supported image.")
+                if (!source.isFile) throw FileProblem("A selected file is no longer available.")
+                val id = UUID.randomUUID().toString()
+                val folder = File(stage, id).apply { makeDirectory() }
+                val base = cleanName(source.nameWithoutExtension).ifEmpty { "Document" }
+                val name = base + "." + source.extension.lowercase(Locale.ROOT)
+                val copy = File(folder, name)
+                copyFile(source, copy)
+                copy.setLastModified(savedAt)
+                LibraryFile(id, File(File(target, id), name), type)
+            }
+            coroutineContext.ensureActive()
+            if (destinationFolder != null) {
+                val state = catalog.read()
+                if (state.folders.none { it.id == destinationFolder }) throw FileProblem("This folder is no longer available.")
+                val assigned = added.associate { it.id to LibraryPlacement(folderId = destinationFolder) }
+                catalog.write(state.copy(placements = state.placements + assigned))
+            }
+            if (!stage.renameTo(target)) throw FileProblem("Couldn’t save the files. Check available storage.")
+            added
+        } finally {
+            if (stage.exists()) stage.deleteRecursively()
+        }
+    }
+
+    suspend fun rename(id: String, proposed: String) = lock.withLock {
+        val base = cleanName(proposed).ifEmpty { throw FileProblem("Enter a file name.") }
+        val item = list().firstOrNull { it.id == id } ?: throw FileProblem("This file is no longer in My Files.")
+        val target = File(item.file.parentFile, "$base." + item.file.extension)
+        if (item.file.name != target.name && !item.file.renameTo(target)) {
+            throw FileProblem("Couldn’t rename this file.")
+        }
+    }
+
+    suspend fun delete(id: String): Unit = lock.withLock {
+        val item = list().firstOrNull { it.id == id } ?: return@withLock
+        removeFile(item)
+        val state = catalog.read()
+        if (id in state.placements) catalog.write(state.copy(placements = state.placements - id))
+    }
+
+    private fun removeFile(item: LibraryFile) {
+        val folder = item.file.parentFile ?: throw FileProblem("Couldn’t delete this file.")
+        if (!folder.deleteRecursively()) throw FileProblem("Couldn’t delete this file.")
+        folder.parentFile?.let { if (it.list()?.isEmpty() == true) it.delete() }
+    }
+
+    suspend fun importUris(uris: List<Uri>, scratch: File): List<File> {
+        if (uris.isEmpty()) throw FileProblem("Choose at least one file.")
+        val resolver = context.contentResolver
+        return uris.mapIndexed { index, uri ->
+            coroutineContext.ensureActive()
+            val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                .orEmpty().substringAfterLast('/').substringAfterLast('\\')
+            val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                .takeIf { it.matches(Regex("[a-z0-9]{1,7}")) }
+            val mime = resolver.getType(uri)
+            val fromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            val base = cleanName(name.substringBeforeLast('.', name)).ifEmpty { "Document " + (index + 1) }
+            val folder = File(scratch, index.toString()).apply { makeDirectory() }
+            val output = File(folder, base + "." + (extension ?: fromMime ?: "dat"))
+            resolver.openInputStream(uri)?.use { input ->
+                output.outputStream().use { destination -> copyContents(input, destination) }
+            } ?: throw FileProblem("Couldn’t read the selected file.")
+            output
+        }
+    }
+
+    suspend fun exportFile(source: File, destination: Uri) = lock.withLock {
+        val resolver = context.contentResolver
+        var saved = false
+        try {
+            source.inputStream().use { input ->
+                val output = resolver.openOutputStream(destination, "wt")
+                    ?: throw FileProblem("Couldn’t open the selected location.")
+                output.use { copyContents(input, it) }
+            }
+            saved = true
+        } finally {
+            // The system create picker returns a newly created document.
+            if (!saved && DocumentsContract.isDocumentUri(context, destination)) {
+                runCatching { DocumentsContract.deleteDocument(resolver, destination) }
+            }
+        }
+    }
+
+    private suspend fun copyFile(source: File, destination: File) {
+        source.inputStream().use { input ->
+            destination.outputStream().use { output -> copyContents(input, output) }
+        }
+    }
+
+    private suspend fun copyContents(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            coroutineContext.ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            output.write(buffer, 0, count)
+        }
+    }
+
+    private fun list(): List<LibraryFile> = root.listFiles().orEmpty()
+        .filter { it.isDirectory && !it.name.startsWith('.') }
+        .flatMap(::listBatch)
+        .sortedWith(compareByDescending<LibraryFile> { it.file.lastModified() }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.file.name })
+
+    private fun listBatch(batch: File): List<LibraryFile> =
+        batch.listFiles().orEmpty().mapNotNull { folder ->
+            val file = folder.listFiles()?.singleOrNull { it.isFile } ?: return@mapNotNull null
+            fileKind(file)?.let { LibraryFile(folder.name, file, it) }
+        }
+}
+
+private fun File.makeDirectory() {
+    if (!isDirectory && !mkdirs()) throw FileProblem("Couldn’t open local storage.")
+}

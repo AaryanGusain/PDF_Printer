@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">PDF Printer</string>
+    <style name="Theme.PDFPrinter" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F5F5F0</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <color name="launcher_background">#3152E9</color>
+</resources>

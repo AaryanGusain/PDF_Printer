@@ -1,0 +1,184 @@
+package com.widgetpreneur.pdfprinter
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+
+class PdfFindSession {
+    var query by mutableStateOf("")
+    var selected by mutableIntStateOf(0)
+    var index by mutableStateOf<PdfTextIndex?>(null)
+    var progress by mutableStateOf("Reading PDF text…")
+    var error by mutableStateOf<String?>(null)
+}
+
+@Composable
+fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: WorkspaceModel) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(document.file, session, attempt) {
+        if (session.index == null && session.error == null) {
+            try {
+                session.index = model.findText(document) { session.progress = it }
+            } catch (canceled: CancellationException) {
+                throw canceled
+            } catch (failure: Exception) {
+                session.error = (failure as? FileProblem)?.message ?: "Couldn’t search this PDF."
+            }
+        }
+    }
+    val index = session.index
+    val matches = remember(session.query, index) { index?.find(session.query).orEmpty() }
+    val selected = session.selected.coerceIn(0, (matches.size - 1).coerceAtLeast(0))
+    val result = matches.getOrNull(selected)
+    val error = session.error
+
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(value = session.query, onValueChange = {
+            session.query = it.take(200)
+            session.selected = 0
+        }, label = { Text("Search document") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            trailingIcon = if (session.query.isEmpty()) null else {
+                { IconButton(onClick = { session.query = ""; session.selected = 0 }) {
+                    Icon(Icons.Rounded.Close, "Clear search")
+                } }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }))
+        when {
+            error != null -> {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    session.progress = "Reading PDF text…"
+                    session.error = null
+                    attempt++
+                }) { Text("Retry") }
+            }
+            index == null -> {
+                Text(session.progress, style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            result != null -> {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text((selected + 1).toString() + " of " + matches.size + " matches", fontWeight = FontWeight.Bold)
+                        Text("Page " + (result.page + 1), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = {
+                        keyboard?.hide()
+                        focus.clearFocus()
+                        model.openFindResultPage(result.page)
+                    }) { Text("Open page") }
+                    IconButton(enabled = matches.size > 1, onClick = {
+                        focus.clearFocus()
+                        session.selected = (selected + matches.size - 1) % matches.size
+                    }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous match") }
+                    IconButton(enabled = matches.size > 1, onClick = {
+                        focus.clearFocus()
+                        session.selected = (selected + 1) % matches.size
+                    }) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next match") }
+                }
+                Text(result.excerpt, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            session.query.isNotBlank() -> Text("No matches for “" + session.query.trim() + "”.")
+            index.scannedPages > 0 -> Text("Search text recognized on " + index.scannedPages +
+                if (index.scannedPages == 1) " scanned page." else " scanned pages.")
+            else -> Text("Enter a word or phrase to search this PDF.")
+        }
+
+        val page = result?.page ?: 0
+        val preview = loadPreview(document.file, page) { model.engine.thumbnail(document.file, page, 1400) }
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
+            val bitmap = preview.image
+            if (bitmap == null) PreviewStatus(preview)
+            else FittedPdfPage(bitmap, "Search result page " + (page + 1)) {
+                if (result != null) Canvas(Modifier.fillMaxSize()) {
+                    for (bounds in result.boxes) paintRegion(bounds, Color(0xFFFFBA2C).copy(alpha = .52f))
+                }
+            }
+        }
+
+        if (index != null && index.scannedPages > 0 && index.mayMakeCopy) {
+            PrimaryAction("Save searchable PDF", icon = Icons.Rounded.Save) {
+                focus.clearFocus()
+                model.saveSearchable(document, index)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FittedPdfPage(bitmap: Bitmap, description: String, overlay: @Composable () -> Unit) {
+    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val ratio = bitmap.width.toFloat() / bitmap.height
+        val width = minOf(maxWidth, maxHeight * ratio)
+        if (width > 0.dp) {
+            Box(Modifier.size(width, width / ratio).clip(RoundedCornerShape(2.dp)).background(Color.White)) {
+                Image(image, description, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                overlay()
+            }
+        }
+    }
+}
+
+internal fun DrawScope.paintRegion(region: PageRegion, color: Color) {
+    drawRect(color, Offset(region.left * size.width, region.top * size.height),
+        Size(region.width * size.width, region.height * size.height))
+}

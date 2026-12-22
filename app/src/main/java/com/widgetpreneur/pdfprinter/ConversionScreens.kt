@@ -1,0 +1,234 @@
+package com.widgetpreneur.pdfprinter
+
+import android.text.format.Formatter
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.io.File
+
+enum class PdfPaper(val label: String, val width: Float, val height: Float) {
+    LETTER("US Letter", 612f, 792f), A4("A4", 595.28f, 841.89f)
+}
+
+enum class PdfMargin(val label: String, val points: Float) {
+    NONE("None", 0f), NORMAL("Normal", 18f), WIDE("Wide", 36f)
+}
+
+enum class ImagePdfQuality(val label: String, val jpeg: Float?) {
+    HIGH("High quality", null), BALANCED("Balanced", .84f), SMALL("Smaller file", .60f)
+}
+
+data class ImagePdfOptions(
+    val paper: PdfPaper = PdfPaper.LETTER,
+    val margin: PdfMargin = PdfMargin.NORMAL,
+    val quality: ImagePdfQuality = ImagePdfQuality.HIGH,
+)
+
+class ImagePdfDraft(inputs: List<ImageInput>, val mode: SourceMode, val shareId: String?, folder: File?) {
+    var images by mutableStateOf(inputs)
+        private set
+    var name by mutableStateOf(datedName(if (mode == SourceMode.SCAN_PHOTOS) "Scan" else "Photos"))
+    val outputName: String get() {
+        val entered = name.trim()
+        val stem = if (entered.endsWith(".pdf", ignoreCase = true)) entered.dropLast(4) else entered
+        return cleanName(stem, 160)
+    }
+    var options by mutableStateOf(ImagePdfOptions())
+    val staged = mutableListOf<File>().apply { if (folder != null) add(folder) }
+
+    fun add(inputs: List<ImageInput>, directory: File? = null) {
+        images = (images + inputs).distinctBy { it.file }
+        if (directory != null) staged.add(directory)
+    }
+
+    fun move(index: Int, offset: Int) {
+        if (index in images.indices && index + offset in images.indices) {
+            images = images.toMutableList().apply { add(index + offset, removeAt(index)) }
+        }
+    }
+
+    fun remove(index: Int) { images = images.filterIndexed { i, _ -> i != index } }
+}
+
+@Composable
+fun ConversionSetupScreen(draft: ImagePdfDraft, engine: PdfEngine, addPhotos: () -> Unit,
+                          browse: () -> Unit, myFiles: () -> Unit, finish: () -> Unit) {
+    var settings by remember { mutableStateOf(false) }
+    var sources by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                OutlinedTextField(draft.name, { draft.name = it.take(160) }, singleLine = true,
+                    label = { Text("PDF filename") }, suffix = { Text(".pdf") }, modifier = Modifier.fillMaxWidth())
+            }
+            item {
+                ActionRow("PDF settings",
+                    "${draft.options.paper.label} · ${draft.options.margin.label} margins · ${draft.options.quality.label}",
+                    Icons.Rounded.Description, tone = ActionTone.VIOLET) { settings = true }
+            }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Pages (${draft.images.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Arrange the images in PDF page order.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Box {
+                        TextButton(onClick = { sources = true }) { Text("Add images") }
+                        DropdownMenu(sources, onDismissRequest = { sources = false }) {
+                            listOf("Photos" to addPhotos, "Browse Files" to browse, "My Files" to myFiles).forEach { (title, open) ->
+                                DropdownMenuItem(text = { Text(title) }, onClick = { sources = false; open() })
+                            }
+                        }
+                    }
+                }
+            }
+            itemsIndexed(draft.images, key = { _, image -> image.file.path }) { index, image ->
+                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                    .padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val thumbnail = loadPreview(image.file) { engine.thumbnail(image.file, maximum = 160) }.image
+                    if (thumbnail != null) Image(thumbnail.asImageBitmap(), null,
+                        Modifier.size(34.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
+                    else IconBox(Icons.Rounded.AddPhotoAlternate, 34.dp, ActionTone.AQUA)
+                    Text((index + 1).toString(), Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
+                    Text(image.title, Modifier.weight(1f).padding(start = 6.dp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    IconButton(enabled = index > 0, onClick = { draft.move(index, -1) }) {
+                        Icon(Icons.Rounded.ArrowUpward, "Move page ${index + 1} up")
+                    }
+                    IconButton(enabled = index < draft.images.lastIndex, onClick = { draft.move(index, 1) }) {
+                        Icon(Icons.Rounded.ArrowDownward, "Move page ${index + 1} down")
+                    }
+                    IconButton(onClick = { draft.remove(index) }) { Icon(Icons.Rounded.Close, "Remove page ${index + 1}") }
+                }
+            }
+        }
+        PrimaryAction("Create PDF", enabled = draft.images.isNotEmpty() && draft.outputName.isNotEmpty(),
+            icon = Icons.Rounded.Description, onClick = finish)
+    }
+    if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text("PDF settings") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingChoices("Paper", PdfPaper.entries, draft.options.paper, PdfPaper::label) { draft.options = draft.options.copy(paper = it) }
+            SettingChoices("Margins", PdfMargin.entries, draft.options.margin, PdfMargin::label) { draft.options = draft.options.copy(margin = it) }
+            SettingChoices("Quality", ImagePdfQuality.entries, draft.options.quality, ImagePdfQuality::label) { draft.options = draft.options.copy(quality = it) }
+        }
+    }, confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> SettingChoices(title: String, options: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
+    Text(title, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        options.forEach { option -> FilterChip(option == selected, { choose(option) }, { Text(label(option)) }) }
+    }
+}
+
+@Composable
+fun EditableFormatScreen(document: OpenDocument, export: (ExportFormat) -> Unit) {
+    var format by remember { mutableStateOf(ExportFormat.WORD) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text(document.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("Choose an editable format. Text and tables are reconstructed from the PDF.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            itemsIndexed(ExportFormat.entries) { _, option ->
+                val icon = when (option) {
+                    ExportFormat.WORD -> Icons.Rounded.Description
+                    ExportFormat.EXCEL, ExportFormat.CSV -> Icons.Rounded.GridOn
+                    ExportFormat.POWERPOINT -> Icons.Rounded.Slideshow
+                    ExportFormat.TEXT -> Icons.Rounded.TextFields
+                }
+                val tone = when (option) {
+                    ExportFormat.WORD -> ActionTone.INDIGO
+                    ExportFormat.EXCEL -> ActionTone.MINT
+                    ExportFormat.POWERPOINT -> ActionTone.APRICOT
+                    ExportFormat.TEXT -> ActionTone.VIOLET
+                    ExportFormat.CSV -> ActionTone.AQUA
+                }
+                Surface(shape = RoundedCornerShape(15.dp), color = if (option == format) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surface, onClick = { format = option }) {
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        IconBox(icon, 38.dp, tone)
+                        Column(Modifier.weight(1f)) {
+                            Text(option.label, fontWeight = FontWeight.SemiBold)
+                            Text(option.description, style = MaterialTheme.typography.bodySmall)
+                        }
+                        RadioButton(option == format, onClick = null, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+        }
+        PrimaryAction("Export ${format.extension.uppercase()}", icon = Icons.Rounded.Save) { export(format) }
+    }
+}
+
+@Composable
+fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceMode, share: () -> Unit,
+                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, convert: (String) -> Unit) {
+    val format = ExportFormat.forFile(item.file)
+    var name by remember(item.id) { mutableStateOf(item.title) }
+    val outputName = cleanName(name.trim().let { if (it.endsWith(".pdf", ignoreCase = true)) it.dropLast(4) else it }, 155)
+    FlowColumn {
+        IconBox(Icons.Rounded.Description, 60.dp, ActionTone.INDIGO)
+        SectionLabel(item.title)
+        Text("${format?.label.orEmpty()} · ${format?.extension.orEmpty().uppercase()} · ${Formatter.formatFileSize(LocalContext.current, item.file.length())}")
+        if (recognizedPages != null && recognizedPages > 0) {
+            Text("Text recognized on ${recognizedPages} scanned ${if (recognizedPages == 1) "page" else "pages"}. Review the result before using it.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (format != null && allowConversion) {
+            Spacer(Modifier.height(3.dp))
+            OutlinedTextField(name, { name = it.take(220) }, label = { Text("PDF file name") },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            PrimaryAction(if (mode == SourceMode.PRINT) "Convert and preview" else "Convert to PDF",
+                icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName) }
+        }
+        ActionRow("Open in another app", "Open the original document", Icons.Rounded.FileOpen, onClick = open)
+        ActionRow("Save to Files", "Choose a folder for this copy", Icons.Rounded.Save, onClick = save)
+        ActionRow("Share", "Send this editable document", Icons.Rounded.Share, tone = ActionTone.VIOLET, onClick = share)
+    }
+}
+
+@Composable
+fun ConversionHistoryScreen(items: List<LibraryFile>, open: (LibraryFile) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(17.dp)) {
+        if (items.isEmpty()) EmptyCard("No conversions yet", "Your saved conversions appear here.")
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(items, key = { _, item -> item.id }) { _, item ->
+                FileRow(item, onOpen = { open(item) })
+            }
+        }
+    }
+}

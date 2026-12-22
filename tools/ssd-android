@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+volume_parent=$(dirname -- "$project")
+build_home="$volume_parent/.pdf-printer-android-build"
+avd_home="$volume_parent/.pdf-printer-android-emulator"
+
+if [ "$(stat -f %d "$volume_parent")" = "$(stat -f %d "$HOME")" ]; then
+    echo "Open the PDF Printer project from the external SSD before running Android QA." >&2
+    exit 1
+fi
+
+case "${1:-}" in
+    gradle)
+        shift
+        export GRADLE_USER_HOME="$build_home/gradle"
+        export TMPDIR="$build_home/temp"
+        mkdir -p "$GRADLE_USER_HOME" "$TMPDIR"
+        export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=\"$TMPDIR\" ${JAVA_TOOL_OPTIONS:-}"
+        cd "$project"
+        exec ./gradlew -Pkotlin.compiler.execution.strategy=in-process "$@"
+        ;;
+    emulator)
+        shift
+        sdk="${ANDROID_HOME:-}"
+        if [ -z "$sdk" ]; then sdk="$HOME/Library/Android/sdk"; fi
+        export ANDROID_AVD_HOME="$avd_home"
+        export ANDROID_EMULATOR_HOME="$avd_home/settings"
+        export TMPDIR="$avd_home/temp"
+        mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_EMULATOR_HOME" "$TMPDIR"
+        name=PDF_Printer_Play_API_36
+        target="$ANDROID_AVD_HOME/$name.avd"
+        if [ ! -f "$ANDROID_AVD_HOME/$name.ini" ]; then
+            printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd \
+                -n "$name" -k 'system-images;android-36;google_apis_playstore;arm64-v8a' \
+                -d pixel_8 -p "$target"
+        fi
+        exec "$sdk/emulator/emulator" "@$name" -datadir "$target" -no-snapshot "$@"
+        ;;
+    *)
+        echo "Usage: tools/ssd-android gradle [tasks] | emulator [arguments]" >&2
+        exit 2
+        ;;
+esac

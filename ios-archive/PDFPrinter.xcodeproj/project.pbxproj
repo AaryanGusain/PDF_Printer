@@ -1,0 +1,598 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		06F06BC6E28A74F4F8773B8D /* PDFPrinterUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDED3DFBE15BE4F4C015EC69 /* PDFPrinterUITests.swift */; };
+		34ECFA5C12C0FDAACD0DBDEF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A8BF2CE63DB73204D8A2767A /* Assets.xcassets */; };
+		52684D052CB40E1D46D74ECB /* DocumentProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E756BD39E9694FEF8217AA1 /* DocumentProcessing.swift */; };
+		577D2F756540A2F26F8EFC15 /* PDFEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94A95268927CB04A6D9FD67 /* PDFEdits.swift */; };
+		7751C24F238F2DA4AE17CEA1 /* ScanWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8550D276AEEB7889C5C59BDB /* ScanWorkflow.swift */; };
+		788DB4C50AC089597FE02F71 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE672B84C790B962BADA783 /* Design.swift */; };
+		7F3E5CB92EC78816A51BF169 /* AppWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A3D8893B03E70F654B2C870 /* AppWorkspace.swift */; };
+		86411EF323E5FF2EE30919A3 /* MyFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9365B7508F6BAE2645648421 /* MyFilesView.swift */; };
+		90011D086C27B30A592103B3 /* AirPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00EADF19114BB189DE82E3FC /* AirPrint.swift */; };
+		A26CAC0CC4DDA0E0E2AAC1C8 /* DocumentWorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF983620BD0B05F101E45D99 /* DocumentWorkflowTests.swift */; };
+		A4C08F4C6DE19204838A2F62 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C44FE5C182DD28D14C3250 /* Onboarding.swift */; };
+		B4BAFD617CEB55E3A4270298 /* PDFPrinterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A5490796D4E9B230FCAFE06 /* PDFPrinterApp.swift */; };
+		E0013242E68B642C8E8D36F9 /* DocumentLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CDF253BB4FB6DC19B040596 /* DocumentLibrary.swift */; };
+		EE8AE62677811B5D4C87ABCF /* PDFEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E990337DBAB5DBFD5EDF8916 /* PDFEditor.swift */; };
+		F4C515592905997769D2EBC6 /* SourceWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD1805D04358C9C1F262029 /* SourceWorkflow.swift */; };
+		F53491F9247E0CCAF9E86F7D /* DocumentDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F31D42AF4BA58B61688D15D /* DocumentDetail.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4B01118B8F2016F4D72DC4FA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80BEF3BDE8F03D55523901AE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CF208D9C2A17F429559B20BC;
+			remoteInfo = PDFPrinter;
+		};
+		9E2CC0966442D2C21D89A782 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80BEF3BDE8F03D55523901AE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CF208D9C2A17F429559B20BC;
+			remoteInfo = PDFPrinter;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		00EADF19114BB189DE82E3FC /* AirPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirPrint.swift; sourceTree = "<group>"; };
+		0CDF253BB4FB6DC19B040596 /* DocumentLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentLibrary.swift; sourceTree = "<group>"; };
+		1AE672B84C790B962BADA783 /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
+		1E756BD39E9694FEF8217AA1 /* DocumentProcessing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentProcessing.swift; sourceTree = "<group>"; };
+		2A5490796D4E9B230FCAFE06 /* PDFPrinterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFPrinterApp.swift; sourceTree = "<group>"; };
+		33E3A3EDF6D9CAEA2AA4B303 /* PDFPrinter.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PDFPrinter.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3DD1805D04358C9C1F262029 /* SourceWorkflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceWorkflow.swift; sourceTree = "<group>"; };
+		4A3D8893B03E70F654B2C870 /* AppWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWorkspace.swift; sourceTree = "<group>"; };
+		62C44FE5C182DD28D14C3250 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
+		6804FB43AE276921E582C31F /* PDFPrinterUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PDFPrinterUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8550D276AEEB7889C5C59BDB /* ScanWorkflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanWorkflow.swift; sourceTree = "<group>"; };
+		8F31D42AF4BA58B61688D15D /* DocumentDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentDetail.swift; sourceTree = "<group>"; };
+		9365B7508F6BAE2645648421 /* MyFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyFilesView.swift; sourceTree = "<group>"; };
+		A8BF2CE63DB73204D8A2767A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A94A95268927CB04A6D9FD67 /* PDFEdits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFEdits.swift; sourceTree = "<group>"; };
+		E990337DBAB5DBFD5EDF8916 /* PDFEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFEditor.swift; sourceTree = "<group>"; };
+		EB0BF632C1FD10FB305168C8 /* PDFPrinterTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PDFPrinterTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EDED3DFBE15BE4F4C015EC69 /* PDFPrinterUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFPrinterUITests.swift; sourceTree = "<group>"; };
+		EF983620BD0B05F101E45D99 /* DocumentWorkflowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentWorkflowTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		11CE3187E535A075817253C3 /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				0CDF253BB4FB6DC19B040596 /* DocumentLibrary.swift */,
+				9365B7508F6BAE2645648421 /* MyFilesView.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		2563707EF3F48FF7601938F3 /* Documents */ = {
+			isa = PBXGroup;
+			children = (
+				8F31D42AF4BA58B61688D15D /* DocumentDetail.swift */,
+				1E756BD39E9694FEF8217AA1 /* DocumentProcessing.swift */,
+				E990337DBAB5DBFD5EDF8916 /* PDFEditor.swift */,
+				A94A95268927CB04A6D9FD67 /* PDFEdits.swift */,
+			);
+			path = Documents;
+			sourceTree = "<group>";
+		};
+		3078CF3769A63739BF36DA69 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				33E3A3EDF6D9CAEA2AA4B303 /* PDFPrinter.app */,
+				EB0BF632C1FD10FB305168C8 /* PDFPrinterTests.xctest */,
+				6804FB43AE276921E582C31F /* PDFPrinterUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		34AD0A3B90231255EC76FADE /* Workflows */ = {
+			isa = PBXGroup;
+			children = (
+				8550D276AEEB7889C5C59BDB /* ScanWorkflow.swift */,
+				3DD1805D04358C9C1F262029 /* SourceWorkflow.swift */,
+			);
+			path = Workflows;
+			sourceTree = "<group>";
+		};
+		50597FA0F6A27FA9CFCF349D /* PDFPrinterUITests */ = {
+			isa = PBXGroup;
+			children = (
+				EDED3DFBE15BE4F4C015EC69 /* PDFPrinterUITests.swift */,
+			);
+			path = PDFPrinterUITests;
+			sourceTree = "<group>";
+		};
+		82DE0AE252270025D890FCAA /* PDFPrinterTests */ = {
+			isa = PBXGroup;
+			children = (
+				EF983620BD0B05F101E45D99 /* DocumentWorkflowTests.swift */,
+			);
+			path = PDFPrinterTests;
+			sourceTree = "<group>";
+		};
+		BA1C2D35CD0D7699321A55F0 = {
+			isa = PBXGroup;
+			children = (
+				C583774B872CFF8D27018A49 /* PDFPrinter */,
+				82DE0AE252270025D890FCAA /* PDFPrinterTests */,
+				50597FA0F6A27FA9CFCF349D /* PDFPrinterUITests */,
+				3078CF3769A63739BF36DA69 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C583774B872CFF8D27018A49 /* PDFPrinter */ = {
+			isa = PBXGroup;
+			children = (
+				FCA763ED97BD0A8F6C209E33 /* App */,
+				2563707EF3F48FF7601938F3 /* Documents */,
+				11CE3187E535A075817253C3 /* Library */,
+				E162283218277EFD3BF338CA /* Printing */,
+				E5205A91E284CB5D0A74BB3C /* Resources */,
+				34AD0A3B90231255EC76FADE /* Workflows */,
+			);
+			path = PDFPrinter;
+			sourceTree = "<group>";
+		};
+		E162283218277EFD3BF338CA /* Printing */ = {
+			isa = PBXGroup;
+			children = (
+				00EADF19114BB189DE82E3FC /* AirPrint.swift */,
+			);
+			path = Printing;
+			sourceTree = "<group>";
+		};
+		E5205A91E284CB5D0A74BB3C /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A8BF2CE63DB73204D8A2767A /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		FCA763ED97BD0A8F6C209E33 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				4A3D8893B03E70F654B2C870 /* AppWorkspace.swift */,
+				1AE672B84C790B962BADA783 /* Design.swift */,
+				62C44FE5C182DD28D14C3250 /* Onboarding.swift */,
+				2A5490796D4E9B230FCAFE06 /* PDFPrinterApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		66F21D57886FD5F358997CAE /* PDFPrinterUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B830700D5BF516B807963A8E /* Build configuration list for PBXNativeTarget "PDFPrinterUITests" */;
+			buildPhases = (
+				B4DCA77B4DA44C1BD32D5A1F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				49CEEA5EC2E92394ACE0BCC9 /* PBXTargetDependency */,
+			);
+			name = PDFPrinterUITests;
+			packageProductDependencies = (
+			);
+			productName = PDFPrinterUITests;
+			productReference = 6804FB43AE276921E582C31F /* PDFPrinterUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		CF208D9C2A17F429559B20BC /* PDFPrinter */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 33829C803C940D4440F5D229 /* Build configuration list for PBXNativeTarget "PDFPrinter" */;
+			buildPhases = (
+				0E794CA0FD7C4DA11535DBD5 /* Sources */,
+				B562E6F59354D75039F9B134 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PDFPrinter;
+			packageProductDependencies = (
+			);
+			productName = PDFPrinter;
+			productReference = 33E3A3EDF6D9CAEA2AA4B303 /* PDFPrinter.app */;
+			productType = "com.apple.product-type.application";
+		};
+		EC382F8860C3702357D40271 /* PDFPrinterTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 82904B2F1543CE3C97B9CE7E /* Build configuration list for PBXNativeTarget "PDFPrinterTests" */;
+			buildPhases = (
+				844BFDA0C28BABFEF1613BE3 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F9263409AFE7DBE4041044A6 /* PBXTargetDependency */,
+			);
+			name = PDFPrinterTests;
+			packageProductDependencies = (
+			);
+			productName = PDFPrinterTests;
+			productReference = EB0BF632C1FD10FB305168C8 /* PDFPrinterTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		80BEF3BDE8F03D55523901AE /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					66F21D57886FD5F358997CAE = {
+						TestTargetID = CF208D9C2A17F429559B20BC;
+					};
+				};
+			};
+			buildConfigurationList = 6782305F5388B5F2615C6151 /* Build configuration list for PBXProject "PDFPrinter" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = BA1C2D35CD0D7699321A55F0;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 3078CF3769A63739BF36DA69 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CF208D9C2A17F429559B20BC /* PDFPrinter */,
+				EC382F8860C3702357D40271 /* PDFPrinterTests */,
+				66F21D57886FD5F358997CAE /* PDFPrinterUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B562E6F59354D75039F9B134 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				34ECFA5C12C0FDAACD0DBDEF /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0E794CA0FD7C4DA11535DBD5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				90011D086C27B30A592103B3 /* AirPrint.swift in Sources */,
+				7F3E5CB92EC78816A51BF169 /* AppWorkspace.swift in Sources */,
+				788DB4C50AC089597FE02F71 /* Design.swift in Sources */,
+				F53491F9247E0CCAF9E86F7D /* DocumentDetail.swift in Sources */,
+				E0013242E68B642C8E8D36F9 /* DocumentLibrary.swift in Sources */,
+				52684D052CB40E1D46D74ECB /* DocumentProcessing.swift in Sources */,
+				86411EF323E5FF2EE30919A3 /* MyFilesView.swift in Sources */,
+				A4C08F4C6DE19204838A2F62 /* Onboarding.swift in Sources */,
+				EE8AE62677811B5D4C87ABCF /* PDFEditor.swift in Sources */,
+				577D2F756540A2F26F8EFC15 /* PDFEdits.swift in Sources */,
+				B4BAFD617CEB55E3A4270298 /* PDFPrinterApp.swift in Sources */,
+				7751C24F238F2DA4AE17CEA1 /* ScanWorkflow.swift in Sources */,
+				F4C515592905997769D2EBC6 /* SourceWorkflow.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		844BFDA0C28BABFEF1613BE3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A26CAC0CC4DDA0E0E2AAC1C8 /* DocumentWorkflowTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B4DCA77B4DA44C1BD32D5A1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				06F06BC6E28A74F4F8773B8D /* PDFPrinterUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		49CEEA5EC2E92394ACE0BCC9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CF208D9C2A17F429559B20BC /* PDFPrinter */;
+			targetProxy = 9E2CC0966442D2C21D89A782 /* PBXContainerItemProxy */;
+		};
+		F9263409AFE7DBE4041044A6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CF208D9C2A17F429559B20BC /* PDFPrinter */;
+			targetProxy = 4B01118B8F2016F4D72DC4FA /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1A54DA845BEA7C64C18F294B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = PDFPrinter;
+			};
+			name = Release;
+		};
+		8422E5B53527228BA9963915 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PDFPrinter.app/PDFPrinter";
+			};
+			name = Debug;
+		};
+		9D35C1030AA8206CAD5D20B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "PDF Printer";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to scan paper documents into PDFs.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.widgetpreneur.pdfprinter;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A8243C722B2B34320E597B9C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D98F3DBDC05712C53DF801AC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "PDF Printer";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to scan paper documents into PDFs.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.widgetpreneur.pdfprinter;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		DFA8DE9EBC0B1EBC1D068D7D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = PDFPrinter;
+			};
+			name = Debug;
+		};
+		F45C9778E242491A923D9422 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PDFPrinter.app/PDFPrinter";
+			};
+			name = Release;
+		};
+		FFE25D9531620794657CE05B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		33829C803C940D4440F5D229 /* Build configuration list for PBXNativeTarget "PDFPrinter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D35C1030AA8206CAD5D20B1 /* Debug */,
+				D98F3DBDC05712C53DF801AC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6782305F5388B5F2615C6151 /* Build configuration list for PBXProject "PDFPrinter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A8243C722B2B34320E597B9C /* Debug */,
+				FFE25D9531620794657CE05B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		82904B2F1543CE3C97B9CE7E /* Build configuration list for PBXNativeTarget "PDFPrinterTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8422E5B53527228BA9963915 /* Debug */,
+				F45C9778E242491A923D9422 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B830700D5BF516B807963A8E /* Build configuration list for PBXNativeTarget "PDFPrinterUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DFA8DE9EBC0B1EBC1D068D7D /* Debug */,
+				1A54DA845BEA7C64C18F294B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 80BEF3BDE8F03D55523901AE /* Project object */;
+}

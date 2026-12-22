@@ -1,0 +1,300 @@
+package com.widgetpreneur.pdfprinter
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationText
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
+import com.tom_roush.pdfbox.util.Matrix
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
+
+enum class MarkupColor(val label: String, val rgb: Int) {
+    YELLOW("Yellow", 0xFFCF35), MINT("Mint", 0x41C9A1), PINK("Pink", 0xF879A7),
+    INDIGO("Indigo", 0x4838C9), BLACK("Black", 0x222238), BLUE("Blue", 0x206FCE),
+}
+
+sealed interface PdfMarkup {
+    val page: Int
+    val id: String
+    data class Highlight(override val page: Int, val regions: List<PageRegion>, val color: MarkupColor,
+                         override val id: String = UUID.randomUUID().toString()) : PdfMarkup
+    data class Ink(override val page: Int, val points: List<PagePoint>, val color: MarkupColor,
+                   override val id: String = UUID.randomUUID().toString()) : PdfMarkup
+    data class Comment(override val page: Int, val anchor: PagePoint, val text: String,
+                       override val id: String = UUID.randomUUID().toString()) : PdfMarkup
+}
+
+class MarkupSession(initial: List<PdfMarkup>, val base: File, val scratch: File?) {
+    private val initial = initial.toList()
+    private var undo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
+    private var redo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
+    var marks by mutableStateOf(initial)
+        private set
+    var page by mutableIntStateOf(0)
+    val dirty get() = initial != marks
+    val canUndo get() = undo.isNotEmpty()
+    val canRedo get() = redo.isNotEmpty()
+
+    fun change(next: List<PdfMarkup>) {
+        if (next == marks) return
+        undo = (undo + listOf(marks)).takeLast(50)
+        redo = emptyList()
+        marks = next
+    }
+
+    fun undo() {
+        val previous = undo.lastOrNull() ?: return
+        redo = redo + listOf(marks)
+        undo = undo.dropLast(1)
+        marks = previous
+    }
+
+    fun redo() {
+        val next = redo.lastOrNull() ?: return
+        undo = undo + listOf(marks)
+        redo = redo.dropLast(1)
+        marks = next
+    }
+}
+
+private val markupData = COSName.getPDFName("PDFPrinterMarkup")
+internal fun PDAnnotation.appMarkup() = cosObject.getString(markupData) != null
+
+internal suspend fun PdfEngine.openMarkup(source: File, scratch: File): MarkupSession = load(source).use { pdf ->
+    if (!pdf.currentAccessPermission.canModifyAnnotations()) throw FileProblem("This PDF doesn’t allow markup changes.")
+    val marks = mutableListOf<PdfMarkup>()
+    for ((index, page) in pdf.pages.withIndex()) {
+        coroutineContext.ensureActive()
+        val current = PdfPageLayout(page).rotation
+        val existing = page.annotations
+        val editable = existing.mapNotNull { annotation ->
+            annotation.readMarkup(index, current)?.let { annotation to it }
+        }
+        marks += editable.map { it.second }
+        if (editable.isNotEmpty()) {
+            val edited = editable.map { it.first.cosObject }.toSet()
+            page.annotations = existing.filterNot { it.cosObject in edited }
+        }
+    }
+    if (marks.isEmpty()) {
+        scratch.deleteRecursively()
+        MarkupSession(marks, source, null)
+    } else {
+        val base = File(scratch, "markup-preview.pdf")
+        pdf.save(base)
+        MarkupSession(marks, base, scratch)
+    }
+}
+
+internal suspend fun PdfEngine.saveMarkup(source: File, output: File, marks: List<PdfMarkup>): File =
+    load(source).use { pdf ->
+        if (!pdf.currentAccessPermission.canModifyAnnotations()) throw FileProblem("This PDF doesn’t allow markup changes.")
+        val byPage = marks.groupBy { it.page }
+        for ((index, page) in pdf.pages.withIndex()) {
+            coroutineContext.ensureActive()
+            val layout = PdfPageLayout(page)
+            val prior = page.annotations
+            val retained = prior.filter { it.readMarkup(index, layout.rotation) == null }
+            val edits = byPage[index].orEmpty().map { mark -> markupAnnotation(pdf, page, layout, mark) }
+            if (retained.size != prior.size || edits.isNotEmpty()) page.annotations = retained + edits
+        }
+        coroutineContext.ensureActive()
+        pdf.save(output)
+        check(output, FileKind.PDF)
+        output
+    }
+
+private fun markupAnnotation(pdf: PDDocument, page: PDPage, layout: PdfPageLayout, mark: PdfMarkup): PDAnnotation {
+    val rgb = when (mark) {
+        is PdfMarkup.Highlight -> mark.color.rgb
+        is PdfMarkup.Ink -> mark.color.rgb
+        is PdfMarkup.Comment -> MarkupColor.INDIGO.rgb
+    }
+    val paint = pdfColor(rgb)
+    val strokeWidth = minOf(layout.width, layout.height) * .0048f
+    val radius = minOf(layout.width, layout.height) * .016f
+    val pad = when (mark) {
+        is PdfMarkup.Highlight -> .4f
+        is PdfMarkup.Ink -> strokeWidth
+        is PdfMarkup.Comment -> radius
+    }
+    val points = when (mark) {
+        is PdfMarkup.Highlight -> mark.regions.flatMap { it.corners }
+        is PdfMarkup.Ink -> mark.points
+        is PdfMarkup.Comment -> listOf(mark.anchor)
+    }.map(layout::toPdf)
+    val bounds = PageRegion.around(points)
+    val left = bounds.left - pad
+    val bottom = bounds.top - pad
+    val width = bounds.width + 2 * pad
+    val height = bounds.height + 2 * pad
+    val annotation = when (mark) {
+        is PdfMarkup.Highlight -> PDAnnotationTextMarkup(PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT).apply {
+            quadPoints = points.flatMap { listOf(it.x, it.y) }.toFloatArray()
+        }
+        is PdfMarkup.Ink -> PDAnnotationMarkup().apply {
+            cosObject.setName(COSName.SUBTYPE, PDAnnotationMarkup.SUB_TYPE_INK)
+            inkList = arrayOf(points.flatMap { listOf(it.x, it.y) }.toFloatArray())
+        }
+        is PdfMarkup.Comment -> PDAnnotationText().apply {
+            name = "Comment"
+            contents = mark.text
+            titlePopup = "PDF Printer"
+        }
+    }
+
+    annotation.apply {
+        rectangle = PDRectangle(left, bottom, width, height)
+        isPrinted = true
+        color = paint
+        annotationName = "PDFPrinterMarkup-" + mark.id
+        setPage(page)
+        cosObject.setString(markupData, mark.serialize(layout.rotation))
+    }
+
+    val appearance = PDAppearanceStream(pdf).apply {
+        resources = PDResources()
+        bBox = PDRectangle(width, height)
+    }
+    PDPageContentStream(pdf, appearance).use { content ->
+        when (mark) {
+            is PdfMarkup.Highlight -> {
+                content.setGraphicsStateParameters(PDExtendedGraphicsState().apply {
+                    nonStrokingAlphaConstant = .46f
+                    blendMode = BlendMode.MULTIPLY
+                })
+                content.setNonStrokingColor(paint)
+                points.chunked(4).forEach { quad ->
+                    val rect = PageRegion.around(quad)
+                    content.addRect(rect.left - left, rect.top - bottom, rect.width, rect.height)
+                    content.fill()
+                }
+            }
+            is PdfMarkup.Ink -> {
+                content.setStrokingColor(paint)
+                content.setLineWidth(strokeWidth)
+                content.setLineCapStyle(1)
+                content.setLineJoinStyle(1)
+                val start = points.first()
+                content.moveTo(start.x - left, start.y - bottom)
+                points.drop(1).forEach { content.lineTo(it.x - left, it.y - bottom) }
+                content.stroke()
+            }
+            is PdfMarkup.Comment -> {
+                content.setNonStrokingColor(paint)
+                drawPin(content, radius)
+            }
+        }
+    }
+    annotation.appearance = PDAppearanceDictionary().apply { setNormalAppearance(appearance) }
+    return annotation
+}
+
+private fun drawPin(content: PDPageContentStream, radius: Float) {
+    val inner = radius * .552285f
+    val diameter = radius * 2f
+    content.moveTo(diameter, radius)
+    content.curveTo(diameter, radius + inner, radius + inner, diameter, radius, diameter)
+    content.curveTo(radius - inner, diameter, 0f, radius + inner, 0f, radius)
+    content.curveTo(0f, radius - inner, radius - inner, 0f, radius, 0f)
+    content.curveTo(radius + inner, 0f, diameter, radius - inner, diameter, radius)
+    content.fill()
+    content.setNonStrokingColor(1f, 1f, 1f)
+    content.addRect(radius * .49f, radius * 1.09f, radius * 1.02f, radius * .17f)
+    content.addRect(radius * .49f, radius * .72f, radius * .72f, radius * .17f)
+    content.fill()
+}
+
+private fun pdfColor(rgb: Int) = PDColor(floatArrayOf(((rgb shr 16) and 255) / 255f,
+    ((rgb shr 8) and 255) / 255f, (rgb and 255) / 255f), PDDeviceRGB.INSTANCE)
+
+private fun PdfMarkup.serialize(rotation: Int): String = JSONObject().apply {
+    put("id", id)
+    put("rotation", rotation)
+    when (val mark = this@serialize) {
+        is PdfMarkup.Highlight -> {
+            put("kind", "highlight")
+            put("color", mark.color.name)
+            put("regions", JSONArray().apply {
+                mark.regions.forEach { box -> put(JSONArray(listOf(box.left, box.top, box.right, box.bottom))) }
+            })
+        }
+        is PdfMarkup.Ink -> {
+            put("kind", "ink")
+            put("color", mark.color.name)
+            put("points", JSONArray().apply { mark.points.forEach { put(JSONArray(listOf(it.x, it.y))) } })
+        }
+        is PdfMarkup.Comment -> {
+            put("kind", "comment")
+            put("anchor", JSONArray(listOf(mark.anchor.x, mark.anchor.y)))
+        }
+    }
+}.toString()
+
+private fun PDAnnotation.readMarkup(page: Int, rotation: Int): PdfMarkup? {
+    val stored = cosObject.getString(markupData) ?: return null
+    return runCatching {
+        val data = JSONObject(stored)
+        val id = data.getString("id")
+        val turn = (rotation - data.getInt("rotation") + 360) % 360
+        fun JSONArray.position() = PagePoint(getDouble(0).toFloat().coerceIn(0f, 1f),
+            getDouble(1).toFloat().coerceIn(0f, 1f)).turned(turn)
+        fun color() = MarkupColor.valueOf(data.getString("color"))
+        when (data.getString("kind")) {
+            "highlight" -> {
+                val regions = data.getJSONArray("regions")
+                val boxes = List(regions.length().coerceAtMost(2_000)) { index ->
+                    val box = regions.getJSONArray(index)
+                    PageRegion(box.getDouble(0).toFloat(), box.getDouble(1).toFloat(),
+                        box.getDouble(2).toFloat(), box.getDouble(3).toFloat()).bounded().turned(turn)
+                }.filter { it.width > 0f && it.height > 0f }
+                boxes.takeIf { it.isNotEmpty() }?.let { PdfMarkup.Highlight(page, it, color(), id) }
+            }
+            "ink" -> {
+                val points = data.getJSONArray("points")
+                val path = List(points.length().coerceAtMost(4_000)) { points.getJSONArray(it).position() }
+                path.takeIf { it.size >= 2 }?.let { PdfMarkup.Ink(page, it, color(), id) }
+            }
+            "comment" -> PdfMarkup.Comment(page, data.getJSONArray("anchor").position(), contents.orEmpty(), id)
+            else -> null
+        }
+    }.getOrNull()
+}
+
+internal fun flattenMarkup(pdf: PDDocument, page: PDPage) {
+    val visible = page.annotations.filter { it.appMarkup() && it.getNormalAppearanceStream() != null }
+    if (visible.isEmpty()) return
+    PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
+        visible.forEach { annotation ->
+            val appearance = annotation.getNormalAppearanceStream()
+            val box = annotation.rectangle
+            content.saveGraphicsState()
+            content.transform(Matrix.getTranslateInstance(box.lowerLeftX, box.lowerLeftY))
+            content.drawForm(PDFormXObject(appearance.cosObject))
+            content.restoreGraphicsState()
+        }
+    }
+    val rendered = visible.map { it.cosObject }.toSet()
+    page.annotations = page.annotations.filterNot { it.cosObject in rendered }
+}

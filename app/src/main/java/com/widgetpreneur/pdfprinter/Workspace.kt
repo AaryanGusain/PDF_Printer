@@ -1,0 +1,585 @@
+package com.widgetpreneur.pdfprinter
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.HideSource
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.io.File
+
+@Composable
+internal fun PdfPrinterApp(
+    model: WorkspaceModel, browse: (SourceMode) -> Unit, photos: (SourceMode) -> Unit,
+    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
+    openExternal: (File) -> Unit, purchase: (BillingPeriod) -> Unit, manageSubscription: () -> Unit,
+) {
+    val background = if (model.phase == SessionPhase.OFFER) Modifier.entryBackground()
+        else Modifier.background(MaterialTheme.colorScheme.background)
+    Box(Modifier.fillMaxSize().then(background),
+        contentAlignment = Alignment.TopCenter) {
+        when (model.phase) {
+            SessionPhase.ONBOARDING -> OnboardingScreen(onFinish = model::finishOnboarding)
+            SessionPhase.CHECKING_SUBSCRIPTION -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    CircularProgressIndicator(Modifier.size(30.dp))
+                    Text("Checking subscription…")
+                    TextButton(onClick = model::openSavedFiles) { Text("Open My Files") }
+                }
+            }
+            SessionPhase.OFFER -> Box(Modifier.safeDrawingPadding().widthIn(max = 580.dp)) {
+                OfferScreen(model, purchase, manageSubscription, printSettings)
+            }
+            SessionPhase.WORKSPACE -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles,
+                openExternal, manageSubscription)
+            SessionPhase.FILES_ONLY -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles,
+                openExternal, manageSubscription, filesOnly = true)
+        }
+    }
+    model.subscriptions.message?.let { message ->
+        AlertDialog(onDismissRequest = model.subscriptions::dismissMessage, title = { Text("Google Play subscription") },
+            text = { Text(message) }, confirmButton = {
+                TextButton(onClick = model.subscriptions::dismissMessage) { Text("OK") }
+            })
+    }
+    model.busy?.let { message ->
+        AlertDialog(onDismissRequest = model::cancel, title = { Text(message) },
+            text = { CircularProgressIndicator(Modifier.size(28.dp)) },
+            confirmButton = { TextButton(onClick = model::cancel) { Text("Cancel") } })
+    }
+    model.error?.let { message ->
+        AlertDialog(onDismissRequest = model::dismissError, title = { Text("Couldn’t complete this action") },
+            text = { Text(message) }, confirmButton = { TextButton(onClick = model::dismissError) { Text("OK") } })
+    }
+    model.notice?.let { message ->
+        AlertDialog(onDismissRequest = model::dismissNotice, title = { Text("No smaller copy created") },
+            text = { Text(message) }, confirmButton = { TextButton(onClick = model::dismissNotice) { Text("OK") } })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Workspace(
+    model: WorkspaceModel, browse: (SourceMode) -> Unit, photos: (SourceMode) -> Unit,
+    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
+    openExternal: (File) -> Unit, manageSubscription: () -> Unit, filesOnly: Boolean = false,
+) {
+    val route = model.route?.takeIf { !filesOnly || it.availableInMyFiles() }
+    val snackbarHost = remember { SnackbarHostState() }
+    LaunchedEffect(model.saveConfirmation) {
+        if (model.saveConfirmation > 0L) {
+            snackbarHost.showSnackbar(model.saveConfirmationMessage)
+            model.saveConfirmation = 0L
+        }
+    }
+    var confirmBack by remember { mutableStateOf(false) }
+    fun back() {
+        if ((route is Route.Edit && route.session.dirty) || (route is Route.Fill && route.session.dirty) ||
+            (route is Route.Markup && route.session.dirty) || (route is Route.ContentEdit && route.session.dirty) ||
+            (route is Route.RedactPdf && route.session.count > 0) || (route is Route.PreparePrint && route.setup.packet?.changed == true)) {
+            confirmBack = true
+        } else model.pop()
+    }
+    BackHandler(route != null) { back() }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHost) },
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            val title = route?.title() ?: if (filesOnly) Tab.FILES.title else model.tab.title.takeUnless { model.tab == Tab.HOME }
+            if (title != null) {
+                TopAppBar(
+                    title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    navigationIcon = {
+                        if (route != null) IconButton(onClick = { back() }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                        }
+                    },
+                    actions = {
+                        if (filesOnly && route == null) TextButton(onClick = model::closeSavedFiles) { Text("See plans") }
+                        if (!filesOnly && route == null && model.tab == Tab.FILES) IconButton(
+                            onClick = model::openLibraryImporter
+                        ) { Icon(Icons.Rounded.Add, "Import") }
+                        if (route is Route.Detail) DocumentActions(route.document, model, saveToFiles, filesOnly)
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (route == null && !filesOnly) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab.entries.forEach { tab ->
+                        val icon = when (tab) {
+                            Tab.HOME -> Icons.Rounded.Home
+                            Tab.FILES -> Icons.Rounded.Folder
+                            Tab.TOOLS -> Icons.Rounded.Apps
+                        }
+                        NavigationBarItem(
+                            selected = model.tab == tab, onClick = { Analytics.tap("navigation", tab.name.lowercase()); model.tab = tab },
+                            icon = { Icon(icon, null) }, label = { Text(tab.title) },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 820.dp).fillMaxSize()) {
+                when (route) {
+                    null -> when (if (filesOnly) Tab.FILES else model.tab) {
+                        Tab.HOME -> Home(model, scan, { browse(SourceMode.PRINT) }, manageSubscription)
+                        Tab.FILES -> FilesScreen(model, share, saveToFiles, filesOnly)
+                        Tab.TOOLS -> ToolsTab(model::chooseTool,
+                            create = { model.push(Route.CreateTextPdf(TextPdfDraft())) },
+                            web = { model.push(Route.WebPrint()) },
+                            history = { model.push(Route.ConversionHistory) })
+                    }
+                    is Route.Sources -> SourceScreen(
+                        mode = route.mode,
+                        saved = { model.push(Route.SavedSource(route.mode)) },
+                        browse = { browse(route.mode) },
+                        photos = { photos(route.mode) },
+                        scan = { model.startPrintJob(); scan() }, setup = { model.push(Route.Printer) },
+                        history = { model.push(Route.PrintHistory) },
+                        printPhotos = { model.push(Route.Sources(SourceMode.PRINT_PHOTOS)) },
+                        printText = { model.push(Route.CreateTextPdf(TextPdfDraft(initialName = "Print text", print = true))) },
+                        printLabels = { model.push(Route.CreateTextPdf(TextPdfDraft(initialName = "Labels", print = true, labels = true))) },
+                        printWeb = { model.push(Route.WebPrint()) }, startPrintJob = model::startPrintJob,
+                    )
+                    is Route.SavedSource -> SavedSourceScreen(route.mode, model.items) { model.useSaved(it, route.mode) }
+                    is Route.ImageOrder -> ConversionSetupScreen(route.draft, model.engine,
+                        addPhotos = { photos(SourceMode.ADD_IMAGES) }, browse = { browse(SourceMode.ADD_IMAGES) },
+                        myFiles = { model.push(Route.SavedSource(SourceMode.ADD_IMAGES)) }) { model.convertImages(route.draft) }
+                    is Route.Merge -> MergePdfScreen(
+                        route.draft,
+                        saved = { model.push(Route.SavedSource(SourceMode.MERGE)) },
+                        browse = { browse(SourceMode.MERGE) },
+                        merge = { model.merge(route.draft) }
+                    )
+                    is Route.Extract -> ExtractPagesScreen(route.document, model.engine) { model.extract(route.document, it) }
+                    is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.reduction, route.officeNotes, filesOnly)
+                    is Route.UnlockPdf -> UnlockPdfScreen(route) { model.unlockPdf(route, it) }
+                    is Route.ProtectPdf -> ProtectPdfScreen(route.document) { model.protectPdf(route.document, it) }
+                    is Route.RedactPdf -> RedactPdfScreen(route.document, route.session, model.engine) { model.redactPdf(route.document, route.session) }
+                    is Route.Edit -> EditorScreen(route.document, route.session, model)
+                    is Route.ContentEdit -> ContentEditorScreen(route.document, route.session, model)
+                    is Route.Fill -> FillSignScreen(route.document, route.session, model)
+                    is Route.Markup -> MarkupScreen(route.document, route.session, model)
+                    is Route.Find -> FindPdfScreen(route.document, route.session, model)
+                    is Route.EditableFormats -> EditableFormatScreen(route.document) { model.exportEditable(route.document, it) }
+                    is Route.EditableResult -> EditableResultScreen(route.item, route.recognizedPages, route.sourceMode,
+                        share = { share(listOf(route.item.file)) }, save = { saveToFiles(route.item.file) },
+                        open = { openExternal(route.item.file) }, allowConversion = !filesOnly,
+                        convert = { title -> model.officeToPdf(route.item, title) })
+                    is Route.Exported -> ExportResults(route.files, model::open, share)
+                    Route.Scan -> ScanScreen(model.scannerStarting, model.scannerMessage, scan, photos, browse)
+                    Route.Printer -> PrinterConnectionScreen(model.printHistory.size, printSettings, model::previewPrinter,
+                        history = { model.push(Route.PrintHistory) }, devices = { model.push(Route.NetworkDevices) })
+                    Route.NetworkDevices -> PrinterDevicesScreen(model)
+                    is Route.NetworkDevice -> PrinterDeviceScreen(route.device, route.reading, model)
+                    Route.PrintHistory -> PrintHistoryScreen(model.printHistory, model::reprint, model::managePrint, model::clearPrintHistory)
+                    is Route.PreparePrint -> {
+                        val packet = route.setup.packet
+                        if (packet == null) PrintSetupScreen(route.setup, model)
+                        else key(packet) {
+                            PrintPacketScreen(route.setup, packet, model, scan,
+                                saved = { model.push(Route.SavedSource(SourceMode.PRINT_JOB_FILES)) },
+                                browse = { browse(SourceMode.PRINT_JOB_FILES) }, photos = { photos(SourceMode.PRINT_JOB_FILES) })
+                        }
+                    }
+                    is Route.CreateTextPdf -> CreateTextPdfScreen(route.draft) { model.createTextPdf(route.draft) }
+                    is Route.WebPrint -> WebPrintScreen(route.address, model)
+                    Route.ConversionHistory -> ConversionHistoryScreen(model.conversions, model::open)
+                }
+            }
+        }
+    }
+    if (confirmBack) {
+        AlertDialog(onDismissRequest = { confirmBack = false }, title = { Text("Discard unsaved changes?") },
+            confirmButton = { TextButton(onClick = { confirmBack = false; model.pop() }) { Text("Discard changes") } },
+            dismissButton = { TextButton(onClick = { confirmBack = false }) { Text("Keep editing") } })
+    }
+}
+
+private fun Route.title(): String = when (this) {
+    is Route.Sources -> mode.title
+    is Route.SavedSource -> "My Files"
+    is Route.ImageOrder -> "Create a PDF"
+    is Route.Merge -> "Merge PDFs"
+    is Route.Extract -> "Extract Pages"
+    is Route.Detail -> if (document.id == null) "Review scan" else document.title
+    is Route.Edit -> "Edit PDF"
+    is Route.ContentEdit -> "Edit PDF content"
+    is Route.UnlockPdf -> if (owner) "Owner access" else "Unlock protected PDF"
+    is Route.ProtectPdf -> "Protect PDF"
+    is Route.RedactPdf -> "Redact PDF"
+    is Route.Fill -> "Fill & Sign"
+    is Route.Markup -> "Markup"
+    is Route.Find -> "Find in PDF"
+    is Route.EditableFormats -> "Export editable file"
+    is Route.EditableResult -> when (sourceMode) {
+        SourceMode.PRINT, SourceMode.OFFICE_TO_PDF -> "Convert to PDF"
+        else -> "Editable document"
+    }
+    is Route.Exported -> "Exported Images"
+    Route.Scan -> "Scan"
+    Route.Printer -> "Set Up Printer"
+    Route.NetworkDevices -> "Printers and scanners"
+    is Route.NetworkDevice -> device.name
+    Route.PrintHistory -> "Print History"
+    is Route.PreparePrint -> "Prepare print"
+    is Route.WebPrint -> "Print a web page"
+    is Route.CreateTextPdf -> if (draft.labels) "Print labels" else if (draft.print) "Print text or email" else "Create a PDF"
+    Route.ConversionHistory -> "Conversion History"
+}
+
+@Composable
+private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveToFiles: (File) -> Unit, filesOnly: Boolean) {
+    if (document.kind == FileKind.IMAGE) {
+        if (!filesOnly) IconButton(onClick = { model.convert(document) }) {
+            Icon(Icons.Rounded.Description, "Convert to PDF")
+        }
+    } else {
+        if (document.security?.canFind != false) IconButton(onClick = { model.push(Route.Find(document)) }) {
+            Icon(Icons.Rounded.Search, "Find in PDF")
+        }
+        if (!filesOnly && document.security == null) {
+            IconButton(onClick = { model.markup(document) }) { Icon(Icons.Rounded.Highlight, "Markup") }
+            IconButton(onClick = { model.fill(document) }) { Icon(Icons.Rounded.Draw, "Fill & Sign") }
+        }
+    }
+
+    var expanded by remember(document.file) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Rounded.MoreVert, if (document.kind == FileKind.PDF) "PDF actions" else "File actions")
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Save to Files") },
+                leadingIcon = { IconBox(Icons.Rounded.Save, 33.dp, ActionTone.VIOLET) }, onClick = {
+                    expanded = false
+                    saveToFiles(document.file)
+                })
+            if (!filesOnly && document.kind == FileKind.PDF) {
+                if (document.security?.canPrepareSecureCopy != false) {
+                    DropdownMenuItem(text = { Text(if (document.security == null) "Protect with password" else "Change password") },
+                        leadingIcon = { IconBox(Icons.Rounded.Lock, 33.dp, ActionTone.VIOLET) }, onClick = {
+                            expanded = false
+                            model.push(Route.ProtectPdf(document))
+                        })
+                    DropdownMenuItem(text = { Text("Redact permanently") },
+                        leadingIcon = { IconBox(Icons.Rounded.HideSource, 33.dp, ActionTone.ROSE) }, onClick = {
+                            expanded = false
+                            model.push(Route.RedactPdf(document))
+                        })
+                } else {
+                    DropdownMenuItem(text = { Text("Unlock as owner") }, onClick = {
+                        expanded = false
+                        model.unlockAsOwner(document)
+                    })
+                }
+            }
+            if (!filesOnly && document.kind == FileKind.PDF && document.security == null) {
+                DropdownMenuItem(text = { Text("Edit existing content") },
+                    leadingIcon = { IconBox(Icons.Rounded.EditNote, 33.dp, ActionTone.APRICOT) }, onClick = {
+                        expanded = false
+                        model.editContent(document)
+                    })
+                DropdownMenuItem(text = { Text("Export editable file") },
+                    leadingIcon = { IconBox(PdfTool.EXPORT_EDITABLE.icon, 33.dp, ActionTone.INDIGO) }, onClick = {
+                        expanded = false
+                        model.push(Route.EditableFormats(document))
+                    })
+                DropdownMenuItem(text = { Text("Extract Pages") },
+                    leadingIcon = { IconBox(PdfTool.EXTRACT.icon, 33.dp, PdfTool.EXTRACT.tone) }, onClick = {
+                        expanded = false
+                        model.selectPages(document)
+                    })
+                DropdownMenuItem(text = { Text("Compress PDF") },
+                    leadingIcon = { IconBox(PdfTool.COMPRESS.icon, 33.dp, PdfTool.COMPRESS.tone) }, onClick = {
+                        expanded = false
+                        model.compress(document)
+                    })
+                DropdownMenuItem(text = { Text("Export to Images") },
+                    leadingIcon = { IconBox(PdfTool.PDF_TO_IMAGES.icon, 33.dp, PdfTool.PDF_TO_IMAGES.tone) }, onClick = {
+                        expanded = false
+                        model.convert(document)
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit, manageSubscription: () -> Unit) {
+    val largeText = LocalDensity.current.fontScale >= 1.45f
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(17.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            IconBox(Icons.Rounded.Description, 35.dp, ActionTone.VIOLET)
+            Text("PDF Printer", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val uriHandler = LocalUriHandler.current
+            var settingsOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { settingsOpen = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+                DropdownMenu(settingsOpen, onDismissRequest = { settingsOpen = false }) {
+                    if (model.subscriptions.configured) DropdownMenuItem({ Text("Manage subscription") }, {
+                        settingsOpen = false
+                        manageSubscription()
+                    })
+                    for ((label, url) in helpLinks) DropdownMenuItem({ Text(label) }, {
+                        settingsOpen = false
+                        runCatching { uriHandler.openUri(url) }.onFailure { model.error = "Couldn’t open the browser." }
+                    })
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min = 164.dp).clip(RoundedCornerShape(25.dp))
+            .background(Color(0xFF0B102E)).clickable(role = Role.Button, onClick = { Analytics.tap("home", "print_file"); printFile() }),
+            contentAlignment = Alignment.CenterStart) {
+            if (!largeText) {
+                StudioArtwork(R.drawable.product_print_studio, Modifier.matchParentSize())
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(colorStops = arrayOf(
+                    0f to Color(0xD90B102E), .41f to Color(0xC70B102E), .72f to Color.Transparent))))
+            }
+            Column(Modifier.fillMaxWidth(if (largeText) 1f else .59f).padding(17.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Print a file", color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall)
+                Text("Choose a document and preview the pages.", color = Color(0xFFE4EAFF), style = MaterialTheme.typography.bodyMedium)
+                Box(Modifier.size(36.dp).background(Color(0xFFE7EDFF), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp), tint = Color(0xFF272A88))
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Quick tools")
+                TextButton(onClick = { model.push(Route.Sources(SourceMode.PRINT)) }) { Text("More print options") }
+            }
+            val scanDocument = { Analytics.tap("home", "scan"); scan() }
+            val scanIcon = ImageVector.vectorResource(R.drawable.scan_camera)
+            val editIcon = ImageVector.vectorResource(R.drawable.edit_document)
+            val shortcuts = listOf(
+                PdfTool.FILL to "Fill & sign",
+                PdfTool.EDIT to "Edit PDF",
+            )
+            if (largeText) {
+                ActionRow("Scan document", "Capture paper with your camera", scanIcon, tone = ActionTone.MINT, onClick = scanDocument)
+                ActionRow("Open file", "Choose a document", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT) {
+                    Analytics.tap("home", "open_file")
+                    model.push(Route.Sources(SourceMode.OPEN))
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickAction("Scan document", scanIcon, ActionTone.MINT, Modifier.weight(1f), scanDocument)
+                    QuickAction("Open file", Icons.Rounded.FolderOpen, ActionTone.APRICOT, Modifier.weight(1f)) {
+                        Analytics.tap("home", "open_file")
+                    model.push(Route.Sources(SourceMode.OPEN))
+                    }
+                }
+            }
+            if (largeText) {
+                shortcuts.forEach { (tool, label) ->
+                    ActionRow(label, tool.summary, if (tool == PdfTool.EDIT) editIcon else tool.icon, tone = tool.tone) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shortcuts.forEach { (tool, label) ->
+                        QuickAction(label, if (tool == PdfTool.EDIT) editIcon else tool.icon, tool.tone, Modifier.weight(1f)) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
+                    }
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Recent files")
+                if (model.recent.isNotEmpty()) TextButton(onClick = { model.tab = Tab.FILES }) { Text("See all") }
+            }
+            if (model.recent.isEmpty()) EmptyCard("No recent files", "Scan a document or open a file to get started.")
+            else model.recent.forEach { item -> FileRow(item, previewEngine = model.engine, onOpen = { model.open(item) }) }
+        }
+    }
+}
+
+@Composable
+private fun QuickAction(label: String, icon: ImageVector, tone: ActionTone, modifier: Modifier, action: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val colors = tone.colors()
+    Row(modifier.clip(shape).background(colors.container)
+        .clickable(role = Role.Button, onClick = action).heightIn(min = 62.dp).padding(horizontal = 13.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(24.dp), tint = colors.ink)
+        Text(label, fontWeight = FontWeight.Bold)
+    }
+}
+
+private val filePreviewDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(2)
+
+@Composable
+fun FileRow(item: LibraryFile, onOpen: () -> Unit, favorite: Boolean = false, selected: Boolean? = null,
+            detail: String? = null, previewEngine: PdfEngine? = null, menu: (@Composable (() -> Unit) -> Unit)? = null) {
+    var expanded by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(15.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        verticalAlignment = Alignment.CenterVertically) {
+        val activate = if (selected == null) Modifier.clickable(role = Role.Button, onClick = onOpen)
+            else Modifier.toggleable(selected, role = Role.Checkbox, onValueChange = { onOpen() })
+        Row(Modifier.weight(1f).then(activate).padding(11.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (selected != null) Checkbox(checked = selected, onCheckedChange = null)
+            val thumbnail = if (previewEngine != null && item.kind == FileKind.PDF) {
+                key(item.file, item.file.lastModified(), item.file.length()) {
+                    loadPreview(item.file, dispatcher = filePreviewDispatcher) {
+                        previewEngine.firstPageThumbnail(item.file)
+                    }.image
+                }
+            } else null
+            Box(if (previewEngine != null && item.kind == FileKind.PDF) Modifier.size(40.dp, 48.dp) else Modifier.size(37.dp), contentAlignment = Alignment.Center) {
+                if (thumbnail != null) {
+                    Image(thumbnail.asImageBitmap(), null, Modifier.fillMaxSize()
+                        .clip(RoundedCornerShape(4.dp)).background(Color.White)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)))
+                } else {
+                    IconBox(if (item.kind == FileKind.IMAGE) Icons.Rounded.Image else Icons.Rounded.Description, 37.dp,
+                        when (item.kind) { FileKind.PDF -> ActionTone.ROSE; FileKind.IMAGE -> ActionTone.MINT; FileKind.EDITABLE -> ActionTone.INDIGO })
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val date = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                    .format(java.util.Date(item.file.lastModified()))
+                val format = ExportFormat.forFile(item.file)?.extension?.uppercase() ?: item.kind.label
+                Text(format + " · " + (detail ?: date), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (favorite) Icon(Icons.Rounded.Star, "Favorite", modifier = Modifier.padding(end = 5.dp).size(18.dp),
+            tint = MaterialTheme.colorScheme.primary)
+        if (menu != null) Box {
+            IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreVert, "Actions for " + item.title) }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                menu { expanded = false }
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionLabel(label: String) {
+    Text(label, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+fun EmptyCard(title: String, description: String) {
+    val shape = RoundedCornerShape(17.dp)
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, shape)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun FlowColumn(body: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) { body() }
+}

@@ -76,6 +76,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,6 +160,7 @@ private fun Workspace(
         }
     }
     var confirmBack by remember { mutableStateOf(false) }
+    val tabStates = rememberSaveableStateHolder()
     fun back() {
         if (route?.unsaved == true) confirmBack = true else model.pop()
     }
@@ -217,13 +219,23 @@ private fun Workspace(
         Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 820.dp).fillMaxSize()) {
                 when (route) {
-                    null -> when (if (filesOnly) Tab.FILES else model.tab) {
-                        Tab.HOME -> Home(model, scan, { browse(SourceMode.PRINT) }, manageSubscription)
-                        Tab.FILES -> FilesScreen(model, share, saveToFiles, filesOnly)
-                        Tab.TOOLS -> ToolsTab(model::chooseTool,
-                            create = { model.push(Route.CreateTextPdf(TextPdfDraft())) },
-                            web = { model.push(Route.WebPrint()) },
-                            history = { model.push(Route.ConversionHistory) })
+                    null -> {
+                        val tab = if (filesOnly) Tab.FILES else model.tab
+                        // Keeps the search, filter and scroll position while a file from the list is open.
+                        tabStates.SaveableStateProvider(tab.name) {
+                            when (tab) {
+                                Tab.HOME -> Home(model, scan, { browse(SourceMode.PRINT) }, manageSubscription, seeAll = {
+                                    tabStates.removeState(Tab.FILES.name)
+                                    model.currentFolder = null
+                                    model.tab = Tab.FILES
+                                })
+                                Tab.FILES -> FilesScreen(model, share, saveToFiles, filesOnly)
+                                Tab.TOOLS -> ToolsTab(model::chooseTool,
+                                    create = { model.push(Route.CreateTextPdf(TextPdfDraft())) },
+                                    web = { model.push(Route.WebPrint()) },
+                                    history = { model.push(Route.ConversionHistory) })
+                            }
+                        }
                     }
                     is Route.Sources -> SourceScreen(
                         mode = route.mode,
@@ -402,7 +414,7 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
 }
 
 @Composable
-private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit, manageSubscription: () -> Unit) {
+private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit, manageSubscription: () -> Unit, seeAll: () -> Unit) {
     val largeText = LocalDensity.current.fontScale >= 1.45f
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
@@ -487,7 +499,7 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel("Recent files")
-                if (model.recent.isNotEmpty()) TextButton(onClick = { model.tab = Tab.FILES }) { Text("See all") }
+                if (model.recent.isNotEmpty()) TextButton(onClick = seeAll) { Text("See all") }
             }
             if (model.recent.isEmpty()) EmptyCard("No recent files", "Scan a document or open a file to get started.")
             else model.recent.forEach { item -> FileRow(item, previewEngine = model.engine, onOpen = { model.open(item) }) }

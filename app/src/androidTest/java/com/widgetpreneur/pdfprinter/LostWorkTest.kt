@@ -249,6 +249,22 @@ class LostWorkTest {
         }
     }
 
+    @Test fun searchTextSurvivesOpeningAResult() {
+        val stored = runBlocking { library.add(listOf(makeTextPdf(work.resolve("$tag.pdf")))).single() }
+        home { model ->
+            onUi { model().tab = Tab.FILES }
+            compose.onNode(hasSetTextAction()).performTextInput(tag)
+            compose.onNode(hasText(tag) and hasSetTextAction().not()).performClick()
+            compose.waitUntil(15_000) { (model().route as? Route.Detail)?.document?.id == stored.id }
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitForIdle()
+            compose.onNode(hasSetTextAction()).assertTextContains(tag)
+            onUi { model().tab = Tab.HOME }
+            visible("See all").performScrollTo().performClick()
+            compose.onAllNodesWithText(tag).filter(hasSetTextAction()).assertCountEquals(0)
+        }
+    }
+
     private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(description).performTouchInput(gesture)

@@ -197,6 +197,19 @@ class OfficeFidelityTest {
         for (expected in listOf("123 Main St", "Springfield", "Wrapped cell", "Total due \$480", "Works cited")) assertTrue("$expected in $text", expected in text)
     }
 
+    // PowerPoint
+
+    @Test fun secondContentPlaceholderDoesNotInheritTheDateStyle() {
+        val pdf = convert(slides(
+            layout = """<p:sp><p:nvPr><p:ph sz="half" idx="1"/></p:nvPr><p:spPr>${frame(20, 100)}</p:spPr></p:sp>
+                <p:sp><p:nvPr><p:ph sz="half" idx="2"/></p:nvPr><p:spPr>${frame(20, 260)}</p:spPr></p:sp>""",
+            slide = """<p:sp><p:nvPr><p:ph sz="half" idx="1"/></p:nvPr><p:spPr/><p:txBody><a:bodyPr/>${ap("Left")}</p:txBody></p:sp>
+                <p:sp><p:nvPr><p:ph sz="half" idx="2"/></p:nvPr><p:spPr/><p:txBody><a:bodyPr/>${ap("Right")}</p:txBody></p:sp>"""))
+        val sizes = glyphSizes(pdf)
+        assertEquals("Both columns use the body size", sizes.getValue('L'), sizes.getValue('R'), .5f)
+        assertEquals(28f, sizes.getValue('R'), 1f)
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

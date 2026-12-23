@@ -120,7 +120,7 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
         val prop = node.child("spPr")
         val ph = placeholder(node)
         val layout = ph?.let { matchPlaceholder(layoutTree, it) }
-        val inherited = ph?.let { matchPlaceholder(masterTree, placeholder(layout) ?: it) }
+        val inherited = ph?.let { masterPlaceholder(placeholder(layout) ?: it) }
         val resolvedTransform = prop?.child("xfrm") ?: node.child("xfrm") ?: layout?.child("spPr")?.child("xfrm")
             ?: inherited?.child("spPr")?.child("xfrm")
         val frame = frame(resolvedTransform) ?: if (ph == null) return else defaultFrame(ph)
@@ -395,6 +395,16 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
         return nodes.firstOrNull { (ph, _) -> ph["idx"].ifEmpty { "0" } == idx && query["type"] == ph["type"] }?.second
             ?: nodes.firstOrNull { (ph, _) -> ph["idx"].ifEmpty { "0" } == idx }?.second
             ?: query["type"].takeIf(String::isNotEmpty)?.let { type -> nodes.firstOrNull { it.first["type"] == type }?.second }
+    }
+
+    /** Masters are matched by type alone: their numbering is their own, so a layout's second column shares its index with the date. */
+    private fun masterPlaceholder(query: OfficeNode): OfficeNode? {
+        val type = when (val name = query["type"]) {
+            "ctrTitle" -> "title"
+            "title", "dt", "ftr", "sldNum", "hdr" -> name
+            else -> "body"
+        }
+        return masterTree?.children.orEmpty().firstOrNull { placeholder(it)?.get("type") == type }
     }
 
     private fun color(node: OfficeNode?): Int? {

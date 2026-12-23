@@ -60,9 +60,12 @@ enum class SourceMode(val title: String, val prompt: String) {
     fun mimeTypes(): Array<String> = buildList {
         if (accepts(FileKind.PDF)) add("application/pdf")
         if (accepts(FileKind.IMAGE)) add("image/*")
-        if (acceptsOffice) addAll(ExportFormat.entries.map { it.mime })
+        if (acceptsOffice) addAll(ExportFormat.entries.map { it.mime } + ANDROID_CSV)
     }.toTypedArray()
 }
+
+/** What Android calls a .csv file on the phone's own storage. Other apps use text/csv. */
+private const val ANDROID_CSV = "text/comma-separated-values"
 
 data class OpenDocument(val file: File, val kind: FileKind, val pages: Int, val id: String? = null, val security: PdfAccess? = null, val signed: Boolean = false) {
     val title get() = file.nameWithoutExtension

@@ -161,6 +161,16 @@ class LostWorkTest {
         }
     }
 
+    @Test fun csvFilesAreOfferedUnderAndroidsOwnType() {
+        val android = "text/comma-separated-values"
+        for (mode in listOf(SourceMode.OPEN, SourceMode.PRINT, SourceMode.OFFICE_TO_PDF)) assertTrue(mode.name, android in mode.mimeTypes())
+        assertFalse(android in SourceMode.MERGE.mimeTypes())
+        val file = Uri.parse("content://files/sales.csv")
+        for (intent in listOf(Intent(Intent.ACTION_VIEW).setDataAndType(file, android), Intent(Intent.ACTION_SEND).setType(android))) {
+            assertNotNull(intent.action, intent.setPackage(app.packageName).resolveActivity(app.packageManager))
+        }
+    }
+
     @Test fun aSecondWindowLeavesTheFirstWindowsShareAlone() {
         val photos = runBlocking { makeFixture(engine, work, "unused.pdf") }.let { listOf("Landscape.png", "Portrait.png") }
             .mapIndexed { index, name -> File(work, "$tag $index.png").also { check(File(work, name).renameTo(it)) } }

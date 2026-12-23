@@ -58,6 +58,56 @@ class PdfFidelityTest {
         }
     }
 
+    @Test fun formFieldsAcceptNamesOutsideTheFieldFont() = runBlocking {
+        val source = form { form, page ->
+            listOf("Name" to 680f, "City" to 640f).forEach { (name, y) ->
+                val field = PDTextField(form).apply { partialName = name }
+                form.fields.add(field)
+                field.widgets.first().apply { rectangle = PDRectangle(50f, y, 260f, 24f); this.page = page; page.annotations.add(this) }
+            }
+        }
+        val filled = engine.saveFill(source, work.resolve("Filled.pdf"), mapOf("Name" to "Łukasz Şahin", "City" to "Pune"), emptyList())
+        val text = read(filled)
+        assertTrue(text, "Łukasz Şahin" in text && "Pune" in text)
+        // Android draws what no embedded font can: other scripts, right-to-left text and emoji.
+        for (value in listOf("राम शर्मा", "山田太郎", "₹500", "שלום", "Yes 👍")) {
+            val page = engine.thumbnail(engine.saveFill(source, work.resolve("Filled.pdf"), mapOf("Name" to value), emptyList()), 0, 1600)
+            try {
+                val scale = page.width / 612f
+                val ink = (52..308).flatMap { x -> (90..110).map { y -> page.getPixel((x * scale).toInt(), (y * scale).toInt()) } }.count { it != Color.WHITE }
+                assertTrue("$value left $ink marks in its field", ink > 40)
+                val outside = (52..308).count { x -> page.getPixel((x * scale).toInt(), (130 * scale).toInt()) != Color.WHITE }
+                assertEquals("$value stays inside its field", 0, outside)
+            } finally { page.recycle() }
+        }
+    }
+
+    @Test fun typedLineBreaksAndRightAlignmentWorkInEveryAlphabet() = runBlocking {
+        fun ink(value: String, alignment: Int): android.graphics.Rect {
+            val source = form { form, page ->
+                val field = PDTextField(form).apply { partialName = "Name"; q = alignment }
+                form.fields.add(field)
+                field.widgets.first().apply { rectangle = PDRectangle(50f, 680f, 260f, 24f); this.page = page; page.annotations.add(this) }
+            }
+            val page = engine.thumbnail(runBlocking { engine.saveFill(source, work.resolve("Filled.pdf"), mapOf("Name" to value), emptyList()) }, 0, 1600)
+            return try {
+                val scale = page.width / 612f
+                android.graphics.Rect().apply {
+                    for (x in 52..308) for (y in 88..112) {
+                        if (Color.red(page.getPixel((x * scale).toInt(), (y * scale).toInt())) < 128) if (isEmpty) set(x, y, x + 1, y + 1) else union(x, y)
+                    }
+                }
+            } finally { page.recycle() }
+        }
+        val plain = ink("山田太郎", 0)
+        val broken = ink("山田太郎\n", 0)
+        assertTrue("Enter shrinks the text from ${plain.height()} to ${broken.height()} points", broken.height() >= plain.height() - 1)
+        for (value in listOf("שלום", "山田太郎")) {
+            assertTrue("$value on the left: ${ink(value, 0)}", ink(value, 0).right < 180)
+            assertTrue("$value on the right: ${ink(value, 2)}", ink(value, 2).left > 180)
+        }
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

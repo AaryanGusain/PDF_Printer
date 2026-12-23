@@ -5,22 +5,29 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
@@ -93,27 +100,97 @@ internal suspend fun PdfEngine.saveFill(
         val helvetica = COSName.getPDFName("Helv")
         if (form.defaultResources.getFont(helvetica) == null) form.defaultResources.put(helvetica, PDType1Font.HELVETICA)
         if (form.defaultAppearance.isNullOrBlank()) form.defaultAppearance = "/Helv 0 Tf 0 g"
+        // Values are drawn as they are set. The fields are flattened below, so nothing draws them again later.
+        form.setNeedAppearances(false)
+        val unicode by lazy {
+            PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
+                .use { form.defaultResources.add(PDType0Font.load(pdf, it, false)) }
+        }
         val filled = fields.map { (name, value) ->
             coroutineContext.ensureActive()
             val field = form.getField(name)
             if (field == null || field.isReadOnly) throw FileProblem("A form field is no longer available.")
             when (field) {
                 is PDCheckBox -> if (value == "yes") field.check() else field.unCheck()
-                is PDTextField -> field.value = value
-                is PDChoice -> field.setValue(value)
+                is PDTextField -> field.show(pdf, value, { unicode }) { field.value = it }
+                is PDChoice -> field.show(pdf, value, { unicode }) { field.setValue(it) }
                 is PDRadioButton -> field.value = value
                 else -> throw FileProblem("This PDF contains an unsupported field.")
             }
             field
         }
-        form.setNeedAppearances(false)
-        form.flatten(filled, true)
+        form.flatten(filled, false)
     }
     pdf.appendFillMarks(marks)
     coroutineContext.ensureActive()
     pdf.save(output)
     check(output, FileKind.PDF)
     output
+}
+
+/**
+ * Draws [text] in the field’s own font. Form fonts often cover English only, so other alphabets use an embedded font,
+ * and scripts that need shaping, right-to-left text and emoji are drawn by Android.
+ */
+private fun PDVariableText.show(pdf: PDDocument, text: String, unicode: () -> COSName, write: (String) -> Unit) {
+    val rightToLeft = text.any { Character.getDirectionality(it) in setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) }
+    if (!rightToLeft && runCatching { write(text) }.isSuccess) return
+    val font = Regex("""/\S+\s+(-?[\d.]+)\s+Tf""")
+    val points = font.find(defaultAppearance.orEmpty())?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+    fun String.withUnicodeFont() = if (font in this) replace(font) { "/" + unicode().name + " " + it.groupValues[1] + " Tf" }
+        else "/" + unicode().name + " 0 Tf 0 g"
+    defaultAppearance = defaultAppearance.orEmpty().withUnicodeFont()
+    for (widget in widgets.map { it.cosObject }) widget.getString(COSName.DA)?.let { widget.setString(COSName.DA, it.withUnicodeFont()) }
+    if (!rightToLeft && runCatching { write(text) }.isSuccess) return
+
+    write("") // Keeps the field’s border and background.
+    val multiline = (this as? PDTextField)?.isMultiline == true
+    val shown = if (multiline) text else text.lines().joinToString(" ") { it.trim() }.trim()
+    for (widget in widgets) {
+        val appearance = widget.normalAppearanceStream ?: throw FileProblem("Couldn’t fill in “" + partialName + "”.")
+        val box = appearance.bBox
+        val bitmap = fieldTextBitmap(shown, box.width, box.height, points, multiline, q)
+        val name = try {
+            if (appearance.resources == null) appearance.resources = PDResources()
+            appearance.resources.add(LosslessFactory.createFromImage(pdf, bitmap))
+        } finally { bitmap.recycle() }
+        val stream = appearance.cosObject
+        val background = stream.createInputStream().use { it.readBytes() }
+        stream.createOutputStream(COSName.FLATE_DECODE).use {
+            it.write(background)
+            it.write("\nq ${box.width} 0 0 ${box.height} ${box.lowerLeftX} ${box.lowerLeftY} cm /${name.name} Do Q\n".toByteArray())
+        }
+    }
+}
+
+private fun fieldTextBitmap(text: String, width: Float, height: Float, points: Float, multiline: Boolean, alignment: Int): Bitmap {
+    val scale = (2400f / maxOf(width, height, 1f)).coerceIn(1f, 4f)
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    // The field says left or right. Android counts from where the text starts, which is on the right in Hebrew.
+    val rightToLeft = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+    val start = Layout.Alignment.ALIGN_NORMAL
+    val end = Layout.Alignment.ALIGN_OPPOSITE
+    fun layout(size: Float): StaticLayout {
+        paint.textSize = size * scale
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, ((width - 4f) * scale).toInt().coerceAtLeast(1))
+            .setAlignment(when (alignment) {
+                PDVariableText.QUADDING_CENTERED -> Layout.Alignment.ALIGN_CENTER
+                PDVariableText.QUADDING_RIGHT -> if (rightToLeft) start else end
+                else -> if (rightToLeft) end else start
+            }).setTextDirection(if (rightToLeft) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR).setIncludePad(false).build()
+    }
+    var size = if (points > 0f) points else if (multiline) 12f else (height * .7f).coerceAtMost(14f)
+    var lines = layout(size)
+    while (size > 3f && (lines.height > height * scale || !multiline && lines.lineCount > 1)) {
+        size *= .92f
+        lines = layout(size)
+    }
+    return Bitmap.createBitmap((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
+        val canvas = Canvas(it)
+        canvas.translate(2f * scale, if (multiline) 2f * scale else (it.height - lines.height) / 2f)
+        lines.draw(canvas)
+    }
 }
 
 internal suspend fun PDDocument.appendFillMarks(marks: List<FillMark>) {

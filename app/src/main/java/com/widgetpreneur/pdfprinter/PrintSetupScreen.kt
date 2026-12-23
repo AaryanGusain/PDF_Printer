@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,30 +90,36 @@ fun PrintSetupScreen(setup: PrintSetup, model: WorkspaceModel) {
             catch (_: Exception) { PreviewBitmap(missing = true) }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(setup.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp), contentAlignment = Alignment.Center) {
-            val bitmap = preview.image
-            if (bitmap != null && pages.isNotEmpty()) FittedPdfPage(bitmap, "First print sheet") {}
-            else if (pages.isNotEmpty()) PreviewStatus(preview)
-            else Text("Enter a valid page range.", style = MaterialTheme.typography.bodyMedium)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ showOptions = true }, Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Settings, null, modifier = Modifier.padding(end = 5.dp))
-                Text("Print options")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Sideways or with large text there is no room left for the preview, so the screen scrolls instead.
+        val tight = maxHeight < 200.dp + 180.dp * LocalDensity.current.fontScale
+        val height = maxHeight
+        Column(Modifier.fillMaxSize().then(if (tight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(setup.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box((if (tight) Modifier.height((height * .8f).coerceAtLeast(180.dp)) else Modifier.weight(1f)).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp), contentAlignment = Alignment.Center) {
+                val bitmap = preview.image
+                if (bitmap != null && pages.isNotEmpty()) FittedPdfPage(bitmap, "First print sheet") {}
+                else if (pages.isNotEmpty()) PreviewStatus(preview)
+                else Text("Enter a valid page range.", style = MaterialTheme.typography.bodyMedium)
             }
-            if (setup.photos) OutlinedButton({ showPhoto = true }, Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Tune, null, modifier = Modifier.padding(end = 5.dp))
-                Text(if (setup.pages == 1) "Adjust photo" else "Adjust photos")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ showOptions = true }, Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Settings, null, modifier = Modifier.padding(end = 5.dp))
+                    Text("Print options")
+                }
+                if (setup.photos) OutlinedButton({ showPhoto = true }, Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Tune, null, modifier = Modifier.padding(end = 5.dp))
+                    Text(if (setup.pages == 1) "Adjust photo" else "Adjust photos")
+                }
             }
-        }
-        PrimaryAction("Choose printer", icon = Icons.Rounded.Print, enabled = pages.isNotEmpty() && preview.image != null) {
-            model.sendPrint(setup, pages)
+            PrimaryAction("Choose printer", icon = Icons.Rounded.Print, enabled = pages.isNotEmpty() && preview.image != null) {
+                model.sendPrint(setup, pages)
+            }
         }
     }
     if (showOptions) PrintOptionsDialog(setup, onClose = { showOptions = false })

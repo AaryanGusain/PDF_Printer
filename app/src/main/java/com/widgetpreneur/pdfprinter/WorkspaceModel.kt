@@ -297,6 +297,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     var printHistory by mutableStateOf(printStore.load())
         private set
     private var printPoll: Job? = null
+    private var onScreen = false
 
     init {
         viewModelScope.launch {
@@ -1136,17 +1137,30 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         startPrintPolling()
     }
 
-    fun startPrintPolling() {
+    fun resumePrintPolling() {
+        onScreen = true
+        startPrintPolling()
+    }
+
+    private fun startPrintPolling() {
         if (printPoll?.isActive == true) return
         printPoll = viewModelScope.launch {
-            while (printHistory.any { !it.finished }) {
+            while (printHistory.any { !it.finished || it.failed }) {
                 val states = withContext(Dispatchers.IO) {
                     runCatching { printer?.printJobs?.associate { it.id.toString() to it.info.state } }.getOrNull()
                 }
                 if (states != null) updatePrintHistory(refreshPrintHistory(printHistory, states, System.currentTimeMillis()))
                 if (printHistory.any { !it.finished }) delay(1500)
+                else if (onScreen && printHistory.any { it.failed && states?.containsKey(it.systemId) == true }) delay(5000)
+                else break
             }
         }
+    }
+
+    /** Active jobs are followed in the background. A failed one is only watched while the app is on screen. */
+    fun pausePrintPolling() {
+        onScreen = false
+        if (printHistory.all { it.finished }) printPoll?.cancel()
     }
 
     fun discardPrint(request: PrintRequest) {

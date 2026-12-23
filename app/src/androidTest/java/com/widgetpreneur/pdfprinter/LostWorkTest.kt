@@ -281,6 +281,12 @@ class LostWorkTest {
 
     // Messages and status
 
+    @Test fun aRestartedPrintJobLeavesFailed() {
+        val failed = PrintHistoryEntry("local", "system", "Test", 1, 100L, PrintJobInfo.STATE_FAILED)
+        assertEquals("Printing", refreshPrintHistory(listOf(failed), mapOf("system" to PrintJobInfo.STATE_STARTED), 60_000L).single().statusLabel)
+        assertEquals("Failed", refreshPrintHistory(listOf(failed), emptyMap(), 60_000L).single().statusLabel)
+    }
+
     @Test fun renamingWithAnExtensionDoesNotDoubleIt() = runBlocking {
         val stored = library.add(listOf(makeTextPdf(work.resolve("$tag.pdf")))).single()
         library.rename(stored.id, "$tag new.PDF")

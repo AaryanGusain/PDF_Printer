@@ -122,7 +122,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.reloadSavedState()
-        model.startPrintPolling()
+        model.resumePrintPolling()
+    }
+
+    override fun onStop() {
+        model.pausePrintPolling()
+        super.onStop()
     }
 
     override fun onPause() {

@@ -99,9 +99,10 @@ internal class PrintHistoryStore(context: Context) {
 
 internal fun refreshPrintHistory(entries: List<PrintHistoryEntry>, states: Map<String, Int>, now: Long): List<PrintHistoryEntry> =
     entries.map { entry ->
-        if (entry.finished) entry
+        // A failed job can be restarted from Android's notification, so it stays open to news.
+        if (entry.finished && !entry.failed) entry
         else {
-            val status = states[entry.systemId] ?: if (now - entry.time > 8_000L) STATUS_UNAVAILABLE else entry.status
+            val status = states[entry.systemId] ?: if (now - entry.time > 8_000L && !entry.failed) STATUS_UNAVAILABLE else entry.status
             if (status == entry.status) entry else entry.copy(status = status)
         }
     }

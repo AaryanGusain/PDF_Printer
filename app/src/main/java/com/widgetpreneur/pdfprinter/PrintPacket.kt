@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +23,9 @@ internal class PrintPacket(initial: List<PrintPacketPage> = emptyList()) {
     var pages by mutableStateOf(initial)
         private set
     val staged = mutableListOf<File>()
+    /** A finished signature that still needs its place, and the one being written. */
+    var pendingSignature by mutableStateOf<Bitmap?>(null)
+    var signatureDraft by mutableStateOf<SignatureDraft?>(null)
     val changed get() = pages != savedPages
 
     fun markSaved() { savedPages = pages }

@@ -9,6 +9,7 @@ import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -34,7 +35,26 @@ data class FillField(
 
 data class FillMark(val page: Int, val x: Float, val y: Float, val width: Float, val image: Bitmap, val label: String)
 
+/** Text, a date, a checkmark or a signature that still needs its place on the page. */
+internal data class PendingMark(val bitmap: Bitmap, val label: String, val width: Float)
+internal enum class FillDialog { TEXT, FIELDS, SIGNATURE }
+internal enum class SignatureMode(val label: String) { DRAW("Draw"), TYPE("Type"), IMAGE("Image") }
+
+/** A signature in progress. The screen that asked for it keeps it, because people turn the phone sideways to sign. */
+internal class SignatureDraft {
+    var mode by mutableStateOf(SignatureMode.DRAW)
+    var typed by mutableStateOf("")
+    var strokes by mutableStateOf<List<List<Offset>>>(emptyList())
+    var selected by mutableStateOf<Bitmap?>(null)
+    var reuse by mutableStateOf(false)
+}
+
 class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
+    internal var pending by mutableStateOf<PendingMark?>(null)
+    internal var dialog by mutableStateOf<FillDialog?>(null)
+    internal var typed by mutableStateOf("")
+    internal var entries by mutableStateOf<Map<String, String>>(emptyMap())
+    internal var signature by mutableStateOf(SignatureDraft())
     var values by mutableStateOf(fields.associate { it.name to it.value })
     var marks by mutableStateOf<List<FillMark>>(emptyList())
     var page by mutableStateOf(0)

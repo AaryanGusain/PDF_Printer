@@ -227,6 +227,40 @@ class LostWorkTest {
 
     // Rotation
 
+    @Test fun rotationKeepsFormEntriesTheWebAddressAndAPendingMark() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"), form = true)
+        val stored = runBlocking { library.add(listOf(source)).single() }
+        home { model ->
+            onUi { model().push(Route.Fill(OpenDocument(stored.file, FileKind.PDF, 2, stored.id), runBlocking { engine.readFill(stored.file) })) }
+            visible("Form fields").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Riley Parker")
+            recreate()
+            visible("Riley Parker").assertIsDisplayed()
+            visible("Apply fields").performClick()
+            visible("1 updated").assertIsDisplayed()
+            visible("Date").performClick()
+            visible("Tap the page to place date.").assertIsDisplayed()
+            recreate()
+            visible("Tap the page to place date.").assertIsDisplayed()
+            visible("Cancel placement").performClick()
+            visible("Sign").performClick()
+            compose.onNode(hasText("Draw your signature")).assertIsDisplayed()
+            visible("Type").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Riley P")
+            recreate()
+            visible("Riley P").assertIsDisplayed()
+            visible("Place signature").performClick()
+            recreate()
+            visible("Tap the page to place signature.").assertIsDisplayed()
+            visible("Cancel placement").performClick()
+            onUi { model().pop() }
+            onUi { model().push(Route.WebPrint()) }
+            compose.onNode(hasSetTextAction()).performTextInput("printer.invalid/$tag".replace(" ", "-"))
+            recreate()
+            visible("printer.invalid/" + tag.replace(" ", "-")).assertIsDisplayed()
+        }
+    }
+
     @Test fun aPickerStaysConnectedWhenThePhoneIsTurned() {
         home { model ->
             // Android recreates the app behind the open photo picker.
@@ -312,6 +346,24 @@ class LostWorkTest {
             val box = redaction.marks.getValue(0).single()
             assertEquals("The box starts under the finger", .3f, box.left, .01f)
             assertEquals(.4f, box.top, .01f)
+        }
+    }
+
+    @Test fun clearingTheSignatureWithAFingerOnThePadIsSafe() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"))
+        home { model ->
+            val form = FillSession(emptyList(), canPlaceMarks = true)
+            onUi { model().push(Route.Fill(OpenDocument(source, FileKind.PDF, 2), form)) }
+            visible("Sign").performClick()
+            val label = visible("Draw your signature").fetchSemanticsNode().boundsInRoot
+            val pad = compose.onNode(isRoot() and hasAnyDescendant(hasText("Draw your signature")))
+            pad.performTouchInput { down(0, Offset(label.center.x, label.top - label.height * 3)); advanceEventTime(60) }
+            visible("Clear").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            pad.performTouchInput { moveTo(0, Offset(label.center.x + 40f, label.top - label.height * 3)); up(0) }
+            compose.waitForIdle()
+            assertEquals("A finger resting on the pad while Clear is tapped", 0, form.signature.strokes.size)
+            visible("Cancel").performClick()
+            onUi { model().pop() }
         }
     }
 

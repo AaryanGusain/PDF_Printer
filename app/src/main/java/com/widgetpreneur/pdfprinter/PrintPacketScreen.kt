@@ -42,9 +42,8 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                                scan: () -> Unit, saved: () -> Unit, browse: () -> Unit, photos: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
-    var showSignature by remember { mutableStateOf(false) }
     var editingOrder by rememberSaveable { mutableStateOf(false) }
-    var signature by remember { mutableStateOf<Bitmap?>(null) }
+    val signature = packet.pendingSignature
     var focusedPage by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetIndex by rememberSaveable { mutableIntStateOf(0) }
     val pages = packet.pages
@@ -75,10 +74,10 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
         if (next >= 0) sheetIndex = next
     }
     fun placeSignature(x: Float, y: Float) {
-        val ink = signature ?: return
+        val ink = packet.pendingSignature ?: return
         val target = page ?: return
         packet.sign(target, FillMark(target.sourcePage, x, y, .27f, ink, "Signature"))
-        signature = null
+        packet.pendingSignature = null
         showSheetForPage()
     }
 
@@ -102,7 +101,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                 TextButton(onClick = scan, enabled = !model.scannerStarting) {
                     Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(18.dp)); Text("Scan")
                 }
-                TextButton(enabled = page != null, onClick = { focus(pageIndex); showSignature = true }) {
+                TextButton(enabled = page != null, onClick = { focus(pageIndex); packet.signatureDraft = SignatureDraft() }) {
                     Icon(Icons.Rounded.Draw, null, Modifier.size(18.dp)); Text("Sign")
                 }
                 TextButton(enabled = page != null && signature == null, onClick = {
@@ -153,7 +152,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                         else -> PreviewStatus(preview)
                     }
                 }
-                if (signature != null) TextButton(onClick = { signature = null }) { Text("Cancel placement") }
+                if (signature != null) TextButton(onClick = { packet.pendingSignature = null }) { Text("Cancel placement") }
                 if (editingOrder && signature == null && page != null) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(enabled = pageIndex > 0, onClick = { focus(pageIndex); packet.move(pageIndex, -1) }) {
@@ -183,9 +182,11 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
         }
     }
     if (showOptions) PrintOptionsDialog(setup, onClose = { showOptions = false })
-    if (showSignature) SignatureDialog(onDismiss = { showSignature = false }) { ink ->
-        showSignature = false
-        signature = ink
+    packet.signatureDraft?.let { draft ->
+        SignatureDialog(draft, onDismiss = { packet.signatureDraft = null }) { ink ->
+            packet.signatureDraft = null
+            packet.pendingSignature = ink
+        }
     }
 }
 

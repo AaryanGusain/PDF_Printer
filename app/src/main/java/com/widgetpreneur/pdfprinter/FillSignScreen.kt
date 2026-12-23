@@ -262,7 +262,8 @@ internal fun SignatureDialog(onDismiss: () -> Unit, onUse: (Bitmap) -> Unit) {
                 when (mode) {
                     SignatureMode.DRAW -> {
                         Canvas(Modifier.fillMaxWidth().height(125.dp).clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surface).pointerInput(Unit) {
+                            // The ink is dark because it goes on paper, so the pad stays white in dark mode too.
+                            .background(Color.White).pointerInput(Unit) {
                                 fun normalize(p: Offset) = Offset((p.x / size.width).coerceIn(0f, 1f),
                                     (p.y / size.height).coerceIn(0f, 1f))
                                 detectDragGestures(onDragStart = { strokes = strokes + listOf(listOf(normalize(it))) }) { change, _ ->

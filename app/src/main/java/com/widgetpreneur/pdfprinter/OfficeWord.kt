@@ -39,6 +39,24 @@ internal fun renderWord(office: OfficePackage, pages: OfficePages, paper: PdfPap
     flow.finish()
 }
 
+/** The runs of this paragraph alone: a text box anchored in it has paragraphs, and runs, of its own. */
+private fun OfficeNode.runs(): Sequence<OfficeNode> = children.asSequence().flatMap { node ->
+    when (node.name) {
+        "r" -> sequenceOf(node) + node.children("ruby").asSequence().flatMap { it.child("rubyBase")?.runs().orEmpty() }
+        "moveFrom" -> emptySequence()
+        else -> node.runs()
+    }
+}
+
+/** Word stores newer drawings twice, once for current and once for older versions. */
+private fun OfficeNode.graphic(): OfficeNode = if (name != "AlternateContent") this
+    else listOfNotNull(child("Choice"), child("Fallback")).let { versions ->
+        versions.firstOrNull { it.textBoxes().isNotEmpty() || it.descendants("blip").any() } ?: versions.firstOrNull() ?: this
+    }
+
+private fun OfficeNode.textBoxes(): List<OfficeNode> =
+    if (name == "txbxContent") listOf(this) else children.flatMap { it.textBoxes() }
+
 private class WordLayout(private val office: OfficePackage, private val flow: OfficeFlow, styles: OfficeNode?,
                          private val targets: Map<String, String>, private val notes: MutableSet<String>) {
     private val defaultRun = styles?.child("docDefaults")?.child("rPrDefault")?.child("rPr")
@@ -74,7 +92,8 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
             text.clear()
             used = true
         }
-        for (run in node.descendants("r")) {
+        val boxes = mutableListOf<OfficeNode>()
+        for (run in node.runs()) {
             val formatting = runDefaults + chain(styleById[run.child("rPr")?.child("rStyle")?.get("val")]).mapNotNull {
                 it.child("rPr")
             } + listOfNotNull(run.child("rPr"))
@@ -91,16 +110,24 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
                         } else text.add(appearance.copy(text = "\n"))
                     }
                     "noBreakHyphen" -> text.add(appearance.copy(text = "‑"))
-                    "drawing", "pict" -> {
-                        drawText()
-                        image(item, start, flow.width - start - end)
-                        used = true
+                    "drawing", "pict", "AlternateContent" -> {
+                        val graphic = item.graphic()
+                        val inside = graphic.textBoxes()
+                        if (inside.isNotEmpty()) boxes.addAll(inside)
+                        else {
+                            drawText()
+                            image(graphic, start, flow.width - start - end)
+                            used = true
+                        }
                     }
                 }
             }
         }
         drawText()
-        if (!used) flow.space(appearance(runDefaults).size)
+        if (boxes.isNotEmpty()) {
+            notes.add("Text boxes were placed after the paragraph they belong to.")
+            for (box in boxes) box.children.forEach { if (it.name == "p") paragraph(it) else if (it.name == "tbl") table(it) }
+        } else if (!used) flow.space(appearance(runDefaults).size)
         flow.space((spacing?.number("after")?.div(20f) ?: 5f).coerceIn(0f, 100f))
     }
 
@@ -118,10 +145,12 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
                 val length = span(cell).coerceAtMost(widths.size - index)
                 val width = widths.subList(index, index + length).sum() * scale
                 val shade = officeColor(cell.child("tcPr")?.child("shd")?.get("fill").orEmpty())
-                val content = cell.children("p").map { paragraph ->
+                val content = cell.children("p").flatMap { paragraph ->
+                    listOf(paragraph) + paragraph.runs().flatMap { run -> run.children }.flatMap { it.graphic().textBoxes() }.flatMap { it.children("p") }
+                }.map { paragraph ->
                     val props = listOfNotNull(defaultRun)
-                    val runs = paragraph.descendants("r").map { run ->
-                        val text = run.descendants("t").joinToString("") { it.text }
+                    val runs = paragraph.runs().map { run ->
+                        val text = run.children("t").joinToString("") { it.text }
                         appearance(props + listOfNotNull(run.child("rPr"))).copy(text = text)
                     }.toList()
                     officeLayout(runs, (width - 9f).coerceAtLeast(1f),

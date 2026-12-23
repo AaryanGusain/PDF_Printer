@@ -136,6 +136,18 @@ class OfficeFidelityTest {
         assertEquals("The last line break added a page", 1, pages("x\n".repeat(full)))
     }
 
+    // Word
+
+    @Test fun wordTextBoxesPrintOnceAndKeepTheirLines() {
+        val box = "<w:txbxContent>${p("Call us")}${p("555-0100")}</w:txbxContent>"
+        val text = text(word("""<w:p><w:r><w:t>Before</w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>$box</w:drawing></mc:Choice>
+            <mc:Fallback><w:pict>$box</w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"""))
+        val lines = text.lines().map(String::trim)
+        assertEquals(text, 1, lines.count { it == "Call us" })
+        assertEquals(text, 1, lines.count { it == "555-0100" })
+        assertTrue(text, "Before" in lines)
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

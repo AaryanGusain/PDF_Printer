@@ -164,6 +164,9 @@ class EditorState(source: EditSource) {
     var pages by mutableStateOf(source.pages)
     var selectedSource by mutableStateOf(source.pages.first().source)
     var lastSaved by mutableStateOf(source.pages)
+    /** Text that is being typed, and text that still needs its place on the page. */
+    internal var dialog by mutableStateOf<Draft<PdfNote?>?>(null)
+    internal var placement by mutableStateOf<Placement?>(null)
     val currentIndex get() = pages.indexOfFirst { it.source == selectedSource }.coerceAtLeast(0)
     val current get() = pages[currentIndex]
     val dirty get() = pages != lastSaved

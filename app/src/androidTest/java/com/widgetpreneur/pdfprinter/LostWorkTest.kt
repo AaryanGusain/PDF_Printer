@@ -261,6 +261,34 @@ class LostWorkTest {
         }
     }
 
+    @Test fun rotationKeepsHalfTypedCommentsAndTextBoxes() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"))
+        home { model ->
+            val editor = EditorState(engine.readEdits(source))
+            onUi { model().push(Route.Edit(OpenDocument(source, FileKind.PDF, 2), editor)) }
+            visible("Add Text").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Received in good order")
+            recreate()
+            visible("Received in good order").assertIsDisplayed()
+            visible("Place").performClick()
+            recreate()
+            visible("Tap the page to place your text.").assertIsDisplayed()
+            visible("Place in center").performClick()
+            compose.waitForIdle()
+            assertEquals("Received in good order", editor.current.notes.single().text)
+            onUi { model().pop() }
+            val markup = MarkupSession(emptyList(), source, null)
+            onUi { model().push(Route.Markup(OpenDocument(source, FileKind.PDF, 2), markup)) }
+            onUi { markup.editing = Draft(PdfMarkup.Comment(0, PagePoint(.5f, .5f), "")) }
+            compose.onNode(hasSetTextAction()).performTextInput("Ask Sam about this")
+            recreate()
+            visible("Ask Sam about this").assertIsDisplayed()
+            visible("Save comment").performClick()
+            compose.waitForIdle()
+            assertEquals("Ask Sam about this", (markup.marks.single() as PdfMarkup.Comment).text)
+        }
+    }
+
     @Test fun aPickerStaysConnectedWhenThePhoneIsTurned() {
         home { model ->
             // Android recreates the app behind the open photo picker.

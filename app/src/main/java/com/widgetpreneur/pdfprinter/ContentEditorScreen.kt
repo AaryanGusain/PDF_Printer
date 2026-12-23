@@ -58,6 +58,13 @@ class PdfContentSession(val scratch: File) {
     internal var changes by mutableStateOf<Map<ContentLocation, ContentChange>>(emptyMap())
         private set
     val dirty get() = changes.isNotEmpty()
+    /** The part whose replacement is being typed or picked. */
+    internal var editing by mutableStateOf<Draft<PdfContentItem>?>(null)
+    internal var pickingImage by mutableStateOf<PdfContentItem.Image?>(null)
+
+    internal fun edit(item: PdfContentItem?) {
+        editing = item?.let { Draft(it, (changes[it.location] as? ContentChange.Text)?.value ?: (it as? PdfContentItem.Text)?.text.orEmpty()) }
+    }
 
     internal fun set(location: ContentLocation, change: ContentChange?) {
         changes = if (change == null) changes - location else changes + (location to change)
@@ -69,13 +76,11 @@ private data class ContentPage(val items: List<PdfContentItem>? = null, val erro
 @Composable
 fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, model: WorkspaceModel) {
     val page = session.page
-    var editing by remember { mutableStateOf<PdfContentItem?>(null) }
-    var pickingImage by remember { mutableStateOf<PdfContentItem.Image?>(null) }
     var showList by remember { mutableStateOf(false) }
     var images by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val target = pickingImage
-        pickingImage = null
+        val target = session.pickingImage
+        session.pickingImage = null
         if (uri != null && target != null) model.replaceContentImage(session, target.location, uri)
     }
     val state by produceState(ContentPage(), document.file, page) {
@@ -136,11 +141,11 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
                     detectTapGestures { point ->
                         val x = point.x / size.width
                         val y = point.y / size.height
-                        editing = current.filter { entry ->
+                        session.edit(current.filter { entry ->
                             val bounds = entry.bounds
                             x in (bounds.left - .014f)..(bounds.right + .014f) &&
                                 y in (bounds.top - .012f)..(bounds.bottom + .012f)
-                        }.minByOrNull { it.bounds.width * it.bounds.height }
+                        }.minByOrNull { it.bounds.width * it.bounds.height })
                     }
                 }) {
                     for (entry in editable) {
@@ -166,50 +171,50 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
         }
     }
 
-    when (val item = editing) {
+    val draft = session.editing
+    when (val item = draft?.subject) {
         is PdfContentItem.Text -> {
             val saved = session.changes[item.location] as? ContentChange.Text
-            var text by remember(item.location) { mutableStateOf(saved?.value ?: item.text) }
-            AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit existing text") },
+            AlertDialog(onDismissRequest = { session.editing = null }, properties = keepOpen, title = { Text("Edit existing text") },
                 text = {
                     Column {
-                        OutlinedTextField(text, { text = it.take(2000) }, label = { Text("Replacement text") },
+                        OutlinedTextField(draft.text, { draft.text = it.take(2000) }, label = { Text("Replacement text") },
                             singleLine = true, modifier = Modifier.fillMaxWidth())
                         TextButton(onClick = {
                             session.set(item.location, ContentChange.Text(""))
-                            editing = null
+                            session.editing = null
                         }) { Text("Remove text") }
                         if (saved != null) TextButton(onClick = {
                             session.set(item.location, null)
-                            editing = null
+                            session.editing = null
                         }) { Text("Restore original") }
                     }
                 },
                 confirmButton = { TextButton(onClick = {
-                    session.set(item.location, if (text == item.text) null else ContentChange.Text(text))
-                    editing = null
+                    session.set(item.location, if (draft.text == item.text) null else ContentChange.Text(draft.text))
+                    session.editing = null
                 }) { Text("Apply") } },
-                dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+                dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } })
         }
-        is PdfContentItem.Image -> AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit existing image") },
+        is PdfContentItem.Image -> AlertDialog(onDismissRequest = { session.editing = null }, title = { Text("Edit existing image") },
             text = {
                 Column {
                     TextButton(onClick = {
                         session.set(item.location, ContentChange.RemoveImage)
-                        editing = null
+                        session.editing = null
                     }) { Text("Remove image") }
                     if (item.location in session.changes) TextButton(onClick = {
                         session.set(item.location, null)
-                        editing = null
+                        session.editing = null
                     }) { Text("Restore original") }
                 }
             },
             confirmButton = { TextButton(onClick = {
-                editing = null
-                pickingImage = item
+                session.editing = null
+                session.pickingImage = item
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }) { Text("Replace image") } },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } })
         null -> Unit
     }
     if (showList) {
@@ -222,7 +227,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
                             is PdfContentItem.Text -> (session.changes[item.location] as? ContentChange.Text)?.value
                                 ?.ifBlank { "Removed text" } ?: item.text
                         }
-                        Text(text, Modifier.fillMaxWidth().clickable { showList = false; editing = item }.padding(vertical = 12.dp),
+                        Text(text, Modifier.fillMaxWidth().clickable { showList = false; session.edit(item) }.padding(vertical = 12.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }

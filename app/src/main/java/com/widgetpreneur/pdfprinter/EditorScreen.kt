@@ -41,14 +41,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class Placement(val text: String, val existing: PdfNote?)
-private data class TextDialog(val existing: PdfNote?)
+internal data class Placement(val text: String, val existing: PdfNote?)
 
 @Composable
 fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceModel) {
     var pagesOpen by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf<TextDialog?>(null) }
-    var placement by remember { mutableStateOf<Placement?>(null) }
+    val placement = session.placement
     var menuOpen by remember { mutableStateOf(false) }
     val page = session.current
     val initial = session.initial.first { it.source == page.source }
@@ -56,10 +54,10 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
     val largeText = LocalDensity.current.fontScale >= 1.45f
 
     fun place(x: Float, y: Float) {
-        val pending = placement ?: return
+        val pending = session.placement ?: return
         val note = pending.existing
         session.putNote(if (note == null) page.noteAt(pending.text, x, y) else page.noteAt(pending.text, x, y, note.id))
-        placement = null
+        session.placement = null
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -68,7 +66,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y ->
                 if (session.canAnnotate) {
                     if (placement != null) place(x, y)
-                    else page.notes.lastOrNull { page.placement(it).contains(x, y) }?.let { draft = TextDialog(it) }
+                    else page.notes.lastOrNull { page.placement(it).contains(x, y) }?.let { session.dialog = Draft(it, it.text) }
                 }
             } else PreviewStatus(preview)
         }
@@ -77,7 +75,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             if (placement != null) {
                 Text("Tap the page to place your text.", fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { placement = null }) { Text("Cancel") }
+                    TextButton(onClick = { session.placement = null }) { Text("Cancel") }
                     TextButton(onClick = { place(.5f, .5f) }) { Text("Place in center") }
                 }
             } else {
@@ -91,7 +89,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                     }
                 }
                 val actions = @Composable {
-                    OutlinedButton(enabled = session.canAnnotate, onClick = { draft = TextDialog(null) }) {
+                    OutlinedButton(enabled = session.canAnnotate, onClick = { session.dialog = Draft(null) }) {
                         Icon(Icons.Rounded.TextFields, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(4.dp))
                         Text("Add Text")
@@ -109,7 +107,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                                 onClick = { session.update(page.copy(rotation = (page.rotation + 90) % 360)); menuOpen = false })
                             page.notes.forEach { note ->
                                 DropdownMenuItem(enabled = session.canAnnotate, text = { Text(note.text.take(45)) },
-                                    onClick = { menuOpen = false; draft = TextDialog(note) })
+                                    onClick = { menuOpen = false; session.dialog = Draft(note, note.text) })
                             }
                         }
                     }
@@ -121,21 +119,21 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
         }
     }
     if (pagesOpen) PageOrganizer(session) { pagesOpen = false }
-    draft?.let { dialog ->
-        val existing = dialog.existing
-        TextNoteDialog(existing, onDismiss = { draft = null },
+    session.dialog?.let { typing ->
+        val existing = typing.subject
+        TextNoteDialog(typing, onDismiss = { session.dialog = null },
             save = { text ->
-                if (existing == null) placement = Placement(text, null)
+                if (existing == null) session.placement = Placement(text, null)
                 else {
                     val bounds = page.placement(existing)
                     session.putNote(page.noteAt(text, bounds.centerX(), bounds.centerY(), existing.id))
                 }
-                draft = null
+                session.dialog = null
             },
-            onMove = { text -> placement = Placement(text, existing); draft = null },
+            onMove = { text -> session.placement = Placement(text, existing); session.dialog = null },
             onRemove = {
                 session.update(page.copy(notes = page.notes.filterNot { it.id == existing?.id }))
-                draft = null
+                session.dialog = null
             }
         )
     }
@@ -205,13 +203,14 @@ private fun PageOrganizer(session: EditorState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun TextNoteDialog(existing: PdfNote?, onDismiss: () -> Unit, save: (String) -> Unit,
+private fun TextNoteDialog(typing: Draft<PdfNote?>, onDismiss: () -> Unit, save: (String) -> Unit,
                            onMove: (String) -> Unit, onRemove: () -> Unit) {
-    var draft by remember(existing?.id) { mutableStateOf(existing?.text.orEmpty()) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "Add Text" else "Edit Text") },
+    val existing = typing.subject
+    val draft = typing.text
+    AlertDialog(onDismissRequest = onDismiss, properties = keepOpen, title = { Text(if (existing == null) "Add Text" else "Edit Text") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                OutlinedTextField(draft, { draft = it.take(320) }, label = { Text("Text") }, minLines = 3, maxLines = 6)
+                OutlinedTextField(draft, { typing.text = it.take(320) }, label = { Text("Text") }, minLines = 3, maxLines = 6)
                 if (existing != null) {
                     TextButton(enabled = draft.isNotBlank(), onClick = { onMove(draft.trim()) }) { Text("Move text box") }
                     TextButton(onClick = onRemove) { Text("Remove text box", color = MaterialTheme.colorScheme.error) }

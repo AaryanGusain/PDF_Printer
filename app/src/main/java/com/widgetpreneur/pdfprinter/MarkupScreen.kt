@@ -79,7 +79,6 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
     var highlightColor by remember(session) { mutableStateOf(MarkupColor.YELLOW) }
     var inkColor by remember(session) { mutableStateOf(MarkupColor.INDIGO) }
     var textPages by remember(session) { mutableStateOf<List<PdfTextPage>>(emptyList()) }
-    var editing by remember(session) { mutableStateOf<PdfMarkup.Comment?>(null) }
     var showComments by remember(session) { mutableStateOf(false) }
     val page = session.page
     val preview = loadPreview(session.base, page) { model.engine.thumbnail(session.base, page, 1500) }
@@ -139,7 +138,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
                             comment.page == page && Offset(comment.anchor.x - point.x,
                                 comment.anchor.y - point.y).getDistance() <= .042f
                         }
-                        editing = nearby ?: PdfMarkup.Comment(page, point, "")
+                        session.editing = Draft(nearby ?: PdfMarkup.Comment(page, point, ""), nearby?.text.orEmpty())
                     },
                 )
             }
@@ -156,7 +155,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
                     listOf(MarkupColor.INDIGO, MarkupColor.BLACK, MarkupColor.BLUE), inkColor, "ink"
                 ) { inkColor = it }
                 MarkupTool.COMMENT -> TextButton(enabled = preview.image != null, onClick = {
-                    editing = PdfMarkup.Comment(page, PagePoint(.5f, .5f), "")
+                    session.editing = Draft(PdfMarkup.Comment(page, PagePoint(.5f, .5f), ""))
                 }) { Text("Add at center") }
             }
         }
@@ -165,15 +164,16 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
         }
     }
 
-    editing?.let { comment ->
+    session.editing?.let { draft ->
+        val comment = draft.subject
         val saved = comments.any { it.id == comment.id }
-        MarkupCommentDialog(comment, saved, onDismiss = { editing = null }, onSave = { text ->
+        MarkupCommentDialog(draft, saved, onDismiss = { session.editing = null }, onSave = { text ->
             session.change(if (saved) session.marks.map { if (it.id == comment.id) comment.copy(text = text) else it }
                 else session.marks + comment.copy(text = text))
-            editing = null
+            session.editing = null
         }, onDelete = {
             session.change(session.marks.filterNot { it.id == comment.id })
-            editing = null
+            session.editing = null
         })
     }
     if (showComments) {
@@ -185,7 +185,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
                         Column(Modifier.fillMaxWidth().clickable {
                             session.page = comment.page
                             showComments = false
-                            editing = comment
+                            session.editing = Draft(comment, comment.text)
                         }.padding(vertical = 10.dp)) {
                             Text("Page " + (comment.page + 1), fontWeight = FontWeight.Bold)
                             Text(comment.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -210,22 +210,22 @@ private fun ColorChoices(colors: List<MarkupColor>, current: MarkupColor, kind: 
 }
 
 @Composable
-private fun MarkupCommentDialog(comment: PdfMarkup.Comment, saved: Boolean, onDismiss: () -> Unit,
+private fun MarkupCommentDialog(draft: Draft<PdfMarkup.Comment>, saved: Boolean, onDismiss: () -> Unit,
                                 onSave: (String) -> Unit, onDelete: () -> Unit) {
-    var text by remember(comment.id) { mutableStateOf(comment.text) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = keepOpen,
         title = { Text(if (saved) "Edit comment" else "Add comment") },
         text = {
             Column {
-                OutlinedTextField(text, { text = it.take(1000) }, label = { Text("Comment text") },
+                OutlinedTextField(draft.text, { draft.text = it.take(1000) }, label = { Text("Comment text") },
                     minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
                 if (saved) TextButton(onClick = onDelete) {
                     Text("Delete comment", color = MaterialTheme.colorScheme.error)
                 }
             }
         },
-        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onSave(text.trim()) }) { Text("Save comment") } },
+        confirmButton = { TextButton(enabled = draft.text.isNotBlank(), onClick = { onSave(draft.text.trim()) }) { Text("Save comment") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

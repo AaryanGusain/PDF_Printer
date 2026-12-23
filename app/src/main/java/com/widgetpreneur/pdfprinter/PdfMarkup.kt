@@ -45,6 +45,11 @@ sealed interface PdfMarkup {
                        override val id: String = UUID.randomUUID().toString()) : PdfMarkup
 }
 
+/** Text that is being typed about [subject]. It belongs to the open document, so turning the phone keeps it. */
+internal class Draft<T>(val subject: T, text: String = "") {
+    var text by mutableStateOf(text)
+}
+
 class MarkupSession(initial: List<PdfMarkup>, val base: File, val scratch: File?) {
     private val initial = initial.toList()
     private var undo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
@@ -52,6 +57,7 @@ class MarkupSession(initial: List<PdfMarkup>, val base: File, val scratch: File?
     var marks by mutableStateOf(initial)
         private set
     var page by mutableIntStateOf(0)
+    internal var editing by mutableStateOf<Draft<PdfMarkup.Comment>?>(null)
     val dirty get() = initial != marks
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()

@@ -234,6 +234,8 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
             var x = frame.left
             var col = 0
             for (cell in row.children("tc")) {
+                // The cell that spans to the right has already taken the place of these.
+                if (cell.flag("hMerge")) continue
                 if (col >= grid.size) break
                 val span = (cell["gridSpan"].toIntOrNull() ?: 1).coerceIn(1, grid.size - col)
                 val cellWidth = grid.subList(col, col + span).sum() * scaleX

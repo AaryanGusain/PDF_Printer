@@ -199,6 +199,24 @@ class OfficeFidelityTest {
 
     // PowerPoint
 
+    @Test fun slideTextBoxesTablesAndSubtitlesHaveNoStrayBullets() {
+        val text = text(slides(
+            layout = """<p:sp><p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr><p:spPr>${frame(40, 40)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr marL="0"><a:buNone/></a:lvl1pPr></a:lstStyle></p:txBody></p:sp>""",
+            slide = """<p:sp><p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr><p:spPr/><p:txBody><a:bodyPr/>${ap("Q1 review")}</p:txBody></p:sp>
+                ${box("Revenue", 40, 130)}
+                <p:graphicFrame><p:nvPr/><p:xfrm><a:off x="${40 * 12700}" y="${220 * 12700}"/><a:ext cx="${400 * 12700}" cy="${60 * 12700}"/></p:xfrm>
+                <a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="100"/><a:gridCol w="100"/><a:gridCol w="100"/></a:tblGrid>
+                <a:tr h="100"><a:tc gridSpan="2"><a:txBody><a:bodyPr/>${ap("Item details")}</a:txBody></a:tc><a:tc hMerge="1"><a:txBody><a:bodyPr/>${ap("")}</a:txBody></a:tc>
+                <a:tc><a:txBody><a:bodyPr/>${ap("Total")}</a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+                <p:sp><p:nvPr><p:ph idx="7"/></p:nvPr><p:spPr>${frame(40, 300)}</p:spPr><p:txBody><a:bodyPr/>
+                ${ap("First step", """<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>""")}
+                ${ap("Second step", """<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>""")}${ap("Point")}</p:txBody></p:sp>"""))
+        val lines = text.lines().map { it.trim().replace(Regex("\\s+"), " ") }
+        assertTrue("Merged table row lost a cell: $lines", lines.any { "Total" in it })
+        for (expected in listOf("Q1 review", "Revenue", "1. First step", "2. Second step", "• Point")) assertTrue("$expected missing from $lines", expected in lines)
+        assertFalse(text, "• Item" in text.replace(Regex(" +"), " "))
+    }
+
     @Test fun secondContentPlaceholderDoesNotInheritTheDateStyle() {
         val pdf = convert(slides(
             layout = """<p:sp><p:nvPr><p:ph sz="half" idx="1"/></p:nvPr><p:spPr>${frame(20, 100)}</p:spPr></p:sp>

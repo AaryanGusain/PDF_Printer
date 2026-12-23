@@ -1,5 +1,13 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +36,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
 
 enum class MarkupColor(val label: String, val rgb: Int) {
     YELLOW("Yellow", 0xFFCF35), MINT("Mint", 0x41C9A1), PINK("Pink", 0xF879A7),
@@ -286,6 +295,66 @@ private fun PDAnnotation.readMarkup(page: Int, rotation: Int): PdfMarkup? {
             else -> null
         }
     }.getOrNull()
+}
+
+internal fun PDAnnotation.isHighlight() = subtype == PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT
+
+/** A shape to paint on a page image, in page coordinates from 0 to 1. */
+internal class PaintedMark(val mark: PdfMarkup, val rgb: Int)
+
+/** The app’s markup, and highlights from other apps, for [paintMarkup]. */
+internal fun PDPage.markupToPaint(index: Int, layout: PdfPageLayout): List<PaintedMark> = annotations.filter { it.isDrawn(printing = false) }.mapNotNull { annotation ->
+    when (val mark = annotation.readMarkup(index, layout.rotation)) {
+        is PdfMarkup.Highlight -> PaintedMark(mark, mark.color.rgb)
+        is PdfMarkup.Ink -> PaintedMark(mark, mark.color.rgb)
+        is PdfMarkup.Comment -> PaintedMark(mark, MarkupColor.INDIGO.rgb)
+        null -> {
+            val quads = (annotation as? PDAnnotationTextMarkup)?.takeIf { it.isHighlight() }?.quadPoints ?: return@mapNotNull null
+            val regions = (0..quads.size - 8 step 8).map { start ->
+                PageRegion.around((0 until 8 step 2).map { layout.toDisplay(PointF(quads[start + it], quads[start + it + 1])) })
+            }
+            PaintedMark(PdfMarkup.Highlight(index, regions, MarkupColor.YELLOW), runCatching { annotation.color?.toRGB() }.getOrNull() ?: MarkupColor.YELLOW.rgb)
+        }
+    }
+}
+
+internal fun paintMarkup(bitmap: Bitmap, marks: List<PaintedMark>) {
+    val canvas = Canvas(bitmap)
+    val width = bitmap.width.toFloat()
+    val height = bitmap.height.toFloat()
+    val side = minOf(width, height)
+    for ((mark, rgb) in marks.map { it.mark to it.rgb }) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() or rgb }
+        when (mark) {
+            is PdfMarkup.Highlight -> {
+                // Multiplying with 46% of the color over white gives the same result as the saved highlight.
+                fun tint(channel: Int) = (255 * .54f + channel * .46f).roundToInt()
+                paint.color = Color.rgb(tint(Color.red(rgb)), tint(Color.green(rgb)), tint(Color.blue(rgb)))
+                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                mark.regions.forEach { canvas.drawRect(it.left * width, it.top * height, it.right * width, it.bottom * height, paint) }
+            }
+            is PdfMarkup.Ink -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = side * .0048f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                canvas.drawPath(Path().apply {
+                    mark.points.forEachIndexed { index, point ->
+                        if (index == 0) moveTo(point.x * width, point.y * height) else lineTo(point.x * width, point.y * height)
+                    }
+                }, paint)
+            }
+            is PdfMarkup.Comment -> {
+                val radius = side * .016f
+                val x = mark.anchor.x * width
+                val y = mark.anchor.y * height
+                canvas.drawCircle(x, y, radius, paint)
+                paint.color = Color.WHITE
+                canvas.drawRect(x - radius * .51f, y - radius * .26f, x + radius * .51f, y - radius * .09f, paint)
+                canvas.drawRect(x - radius * .51f, y + radius * .11f, x + radius * .21f, y + radius * .28f, paint)
+            }
+        }
+    }
 }
 
 /**

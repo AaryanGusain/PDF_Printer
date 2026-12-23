@@ -200,6 +200,23 @@ class PdfFidelityTest {
         assertTrue(pixel(damaged, PagePoint(.5f, .3f)) != Color.WHITE)
     }
 
+    @Test fun markupStaysVisibleAfterPasswordProtection() = runBlocking {
+        val source = makeTextPdf(work.resolve("Source.pdf"))
+        val area = PageRegion(.4f, .4f, .6f, .6f)
+        val line = PdfMarkup.Ink(0, listOf(PagePoint(.2f, .3f), PagePoint(.8f, .3f)), MarkupColor.BLUE)
+        val marked = engine.saveMarkup(source, work.resolve("Marked.pdf"), listOf(PdfMarkup.Highlight(0, listOf(area), MarkupColor.PINK), line,
+            PdfMarkup.Comment(0, PagePoint(.2f, .9f), "Check this")))
+        val page = engine.readEdits(marked).pages.first()
+        val noted = engine.saveEdit(marked, listOf(page.copy(notes = listOf(page.noteAt("Reviewed", .5f, .75f)))) + engine.readEdits(marked).pages.drop(1),
+            work.resolve("Noted.pdf"))
+        val secure = engine.saveProtectedCopy(noted, work.resolve("Secure.pdf"), "open sesame")
+        engine.rememberPassword(secure, "open sesame")
+        assertClose("highlight", pixel(noted, area.center), pixel(secure, area.center), 12)
+        assertClose("line", pixel(noted, PagePoint(.5f, .3f)), pixel(secure, PagePoint(.5f, .3f)), 12)
+        assertClose("comment", pixel(noted, PagePoint(.191f, .9f)), pixel(secure, PagePoint(.191f, .9f)), 12)
+        assertClose("text box", pixel(noted, PagePoint(.6f, .75f)), pixel(secure, PagePoint(.6f, .75f)), 12)
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

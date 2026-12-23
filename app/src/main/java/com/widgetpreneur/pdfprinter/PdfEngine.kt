@@ -166,7 +166,7 @@ class PdfEngine(context: Context) {
         if (fileKind(file) == FileKind.IMAGE) decodeImage(file, maximum)
         else {
             val info = try { previewInfo(file) } catch (_: FileProblem) { null }
-            if (info?.protected == true) renderProtected(file, page, maximum)
+            if (info?.protected == true) renderProtected(file, page, maximum, info)
             else previewRenderer(file, info, forOutput = forOutput).use { renderPage(it, page, maximum, info?.pages?.getOrNull(page)) }
         }
 
@@ -178,20 +178,28 @@ class PdfEngine(context: Context) {
 
     internal fun ocrThumbnail(file: File, page: Int): Bitmap {
         val info = previewInfo(file)
-        return if (info.protected) renderProtected(file, page, 2300)
+        return if (info.protected) renderProtected(file, page, 2300, info, showMarkup = false)
         else previewRenderer(file, info, showMarkup = false).use { renderPage(it, page, 2300) }
     }
 
-    private fun renderProtected(file: File, index: Int, maximum: Int): Bitmap {
-        val password = passwordFor(file).orEmpty()
-        if (android.os.Build.VERSION.SDK_INT >= 35) {
-            val native = try { openRenderer(file, password) } catch (_: FileProblem) { null }
-            if (native != null) return native.use { renderPage(it, index, maximum) }
+    private fun renderProtected(file: File, index: Int, maximum: Int, info: PreviewInfo, showMarkup: Boolean = true): Bitmap {
+        val edits = info.pages.getOrNull(index)?.takeIf { showMarkup }
+        // Files that only restrict changes open without a password on every Android version.
+        if (passwordFor(file).isNullOrEmpty() || android.os.Build.VERSION.SDK_INT >= 35) {
+            val native = try { previewRenderer(file, info, showMarkup) } catch (_: Exception) { null }
+            if (native != null) return native.use { renderPage(it, index, maximum, edits) }
         }
-        return load(file, password).use { pdf ->
-            val page = PdfPageLayout(pdf.getPage(index))
+        return load(file).use { pdf ->
+            val source = pdf.getPage(index)
+            val page = PdfPageLayout(source)
             val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1f))
-            com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale)
+            // PDFBox draws every highlight opaque, which hides the words under it. Those are painted here instead.
+            val highlights = if (showMarkup) source.markupToPaint(index, page) else emptyList()
+            source.annotations = if (showMarkup) source.annotations.filterNot { it.isTextBox() || it.appMarkup() || it.isHighlight() } else emptyList()
+            com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale).also { bitmap ->
+                paintMarkup(bitmap, highlights)
+                if (edits != null) drawNotePreviews(bitmap, edits)
+            }
         }
     }
 
@@ -208,11 +216,12 @@ class PdfEngine(context: Context) {
     }
 
     private fun previewRenderer(file: File, info: PreviewInfo?, showMarkup: Boolean = true, forOutput: Boolean = false): PdfRenderer {
-        if (info == null || !(if (showMarkup) info.hasAnnotations else info.hasMarkup)) return openRenderer(file)
+        val password = passwordFor(file)?.takeIf(String::isNotEmpty)
+        if (info == null || !(if (showMarkup) info.hasAnnotations else info.hasMarkup)) return openRenderer(file, password)
         return synchronized(markupPreviews) {
             val key = previewKey(file) + ":" + showMarkup
             val ready = markupPreviews.get(key)?.takeIf { it.isFile }
-            if (ready != null) openRenderer(ready)
+            if (ready != null) openRenderer(ready, password)
             else {
                 val folder = library.scratch()
                 try {
@@ -224,14 +233,18 @@ class PdfEngine(context: Context) {
                             if (showMarkup) flattenAnnotations(document, page, printing = false)
                             else page.annotations = page.annotations.filterNot { it.appMarkup() }
                         }
+                        // The rendering copy of a file with a password gets the same password.
+                        if (document.isEncrypted) {
+                            if (password == null) document.isAllSecurityToBeRemoved = true else applyPdfPassword(document, password)
+                        }
                         document.save(preview)
                     }
-                    openRenderer(preview).also { markupPreviews.put(key, preview) }
+                    openRenderer(preview, password).also { markupPreviews.put(key, preview) }
                 } catch (failure: Exception) {
                     folder.deleteRecursively()
                     if (forOutput || info.protected) throw failure
                     // Without room for the copy the pages can still be read. Only the annotations are missing, which a saved file must not hide.
-                    openRenderer(file)
+                    openRenderer(file, password)
                 }
             }
         }

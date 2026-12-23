@@ -119,6 +119,15 @@ class PdfFidelityTest {
         assertTrue(text, "United States" in text)
     }
 
+    @Test fun exportedImagesIncludeMarkup() = runBlocking {
+        val source = makeTextPdf(work.resolve("Source.pdf"))
+        val area = PageRegion(.4f, .4f, .6f, .6f)
+        val marked = engine.saveMarkup(source, work.resolve("Marked.pdf"), listOf(PdfMarkup.Highlight(0, listOf(area), MarkupColor.PINK)))
+        val expected = pixel(marked, area.center)
+        assertNotEquals(Color.WHITE, expected)
+        assertClose("JPEG of the marked page", expected, pixel(engine.pdfToImages(marked, work).first(), area.center))
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

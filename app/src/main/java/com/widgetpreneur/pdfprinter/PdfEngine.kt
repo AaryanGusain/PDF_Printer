@@ -274,16 +274,16 @@ class PdfEngine(context: Context) {
     }
 
     suspend fun pdfToImages(file: File, folder: File): List<File> {
-        val overlays = load(file).use { document ->
+        load(file).use { document ->
             if (!document.currentAccessPermission.canExtractContent()) throw FileProblem("This PDF doesn’t allow exporting its pages.")
-            document.pages.mapIndexed { index, page -> page.editable(index) }
         }
-        return openRenderer(file).use { renderer ->
+        val info = previewInfo(file)
+        return previewRenderer(file, info).use { renderer ->
             val width = max(2, renderer.pageCount.toString().length)
             val prefix = cleanName(file.nameWithoutExtension, 150)
             (0 until renderer.pageCount).map { index ->
                 coroutineContext.ensureActive()
-                val image = renderPage(renderer, index, 2200, overlays.getOrNull(index))
+                val image = renderPage(renderer, index, 2200, info.pages.getOrNull(index))
                 val suffix = (index + 1).toString().padStart(width, '0')
                 val output = File(folder, "$prefix - page $suffix.jpg")
                 try {

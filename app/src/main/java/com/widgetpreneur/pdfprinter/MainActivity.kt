@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
             model.pendingMode = savedInstanceState?.getString("picker_mode")
                 ?.let { name -> SourceMode.entries.firstOrNull { it.name == name } }
         }
-        if (savedInstanceState == null) receiveSharedFiles(intent)
+        // Recents starts the activity with the share it was first opened with.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) receiveSharedFiles(intent)
         setContent {
             PrinterTheme {
                 val entry = model.phase == SessionPhase.ONBOARDING || model.phase == SessionPhase.OFFER

@@ -214,6 +214,17 @@ class LostWorkTest {
         }
     }
 
+    @Test fun reopeningFromRecentsDoesNotImportTheFileAgain() {
+        val document = makeTextPdf(work.resolve("$tag.pdf"))
+        val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setDataAndType(uri(document), "application/pdf")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        ActivityScenario.launch<MainActivity>(open).use {
+            visible("Scan document").assertIsDisplayed()
+            Thread.sleep(1_500)
+            assertEquals(previousIds, runBlocking { library.files().map { it.id }.toSet() })
+        }
+    }
+
     // Rotation
 
     @Test fun filesSavedByAnotherWindowAppearOnReturn() {

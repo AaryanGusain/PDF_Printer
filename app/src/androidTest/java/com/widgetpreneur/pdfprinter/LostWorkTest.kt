@@ -171,6 +171,20 @@ class LostWorkTest {
         }
     }
 
+    @Test fun sharedTextWinsOverItsPreviewThumbnail() {
+        val thumbnail = Uri.parse("content://browser/preview.png")
+        val link = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.com/story")
+        link.clipData = ClipData.newRawUri("", thumbnail)
+        assertEquals(emptyList<Uri>(), link.sharedStreams())
+        val document = Uri.parse("content://files/notes.txt")
+        val file = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, document)
+        file.clipData = ClipData.newRawUri("", document)
+        assertEquals(listOf(document), file.sharedStreams())
+        val clipOnly = Intent(Intent.ACTION_SEND).setType("application/pdf")
+        clipOnly.clipData = ClipData.newRawUri("", document)
+        assertEquals(listOf(document), clipOnly.sharedStreams())
+    }
+
     @Test fun aSecondWindowLeavesTheFirstWindowsShareAlone() {
         val photos = runBlocking { makeFixture(engine, work, "unused.pdf") }.let { listOf("Landscape.png", "Portrait.png") }
             .mapIndexed { index, name -> File(work, "$tag $index.png").also { check(File(work, name).renameTo(it)) } }

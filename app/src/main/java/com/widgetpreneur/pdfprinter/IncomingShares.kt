@@ -20,10 +20,10 @@ internal fun Intent.sharedStreams(): List<Uri>? {
             IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         else -> return null
     }
-    val clip = clipData?.let { data ->
-        (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri }
-    }.orEmpty()
-    return (streams + clip).distinct()
+    if (streams.isNotEmpty()) return streams.distinct()
+    // With shared text, the clip only holds a picture for the share sheet's preview.
+    if (action == Intent.ACTION_SEND && type == "text/plain" && hasExtra(Intent.EXTRA_TEXT)) return emptyList()
+    return clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri } }.orEmpty().distinct()
 }
 
 internal data class SharedBatch(val directory: File, val files: List<File>) {

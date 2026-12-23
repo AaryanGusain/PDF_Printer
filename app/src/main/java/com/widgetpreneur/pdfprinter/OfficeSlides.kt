@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.text.StaticLayout
+import androidx.core.graphics.ColorUtils
 import kotlin.math.roundToInt
 
 internal fun renderSlides(office: OfficePackage, pages: OfficePages, notes: MutableSet<String>) {
@@ -427,11 +428,22 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
                 officeColor(theme?.get("lastClr").orEmpty().ifEmpty { theme?.get("val").orEmpty() }) ?: defaultPalette[code]
             }
         } ?: return null
-        val alpha = (value.child("alpha")?.number("val") ?: 100_000f) / 100_000f
-        val tint = (value.child("tint")?.number("val") ?: 0f) / 100_000f
-        val shade = (value.child("shade")?.number("val") ?: 100_000f) / 100_000f
-        fun channel(component: Int) = (component * shade + (255 - component) * tint).roundToInt().coerceIn(0, 255)
-        return Color.argb((alpha * 255).roundToInt().coerceIn(0, 255),
-            channel(Color.red(baseColor)), channel(Color.green(baseColor)), channel(Color.blue(baseColor)))
+        var alpha = 1f
+        var color = baseColor
+        // Changes apply in the order they are written.
+        for (change in value.children) {
+            val amount = (change.number("val") ?: continue) / 100_000f
+            fun mix(target: Int) = Color.rgb((Color.red(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255),
+                (Color.green(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255),
+                (Color.blue(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255))
+            when (change.name) {
+                "alpha" -> alpha = amount.coerceIn(0f, 1f)
+                "lumMod" -> color = officeLuminance(color) { it * amount }
+                "lumOff" -> color = officeLuminance(color) { it + amount }
+                "tint" -> color = mix(255)
+                "shade" -> color = mix(0)
+            }
+        }
+        return ColorUtils.setAlphaComponent(color, (alpha * 255).roundToInt())
     }
 }

@@ -228,6 +228,16 @@ class OfficeFidelityTest {
         assertEquals(28f, sizes.getValue('R'), 1f)
     }
 
+    @Test fun lighterAndDarkerThemeColoursAreApplied() {
+        val pdf = convert(slides(slide = """<p:sp><p:nvPr/><p:spPr>${frame(40, 40)}<a:prstGeom prst="rect"/><a:solidFill><a:schemeClr val="accent1">
+            <a:lumMod val="20000"/><a:lumOff val="80000"/></a:schemeClr></a:solidFill></p:spPr></p:sp>
+            <p:sp><p:nvPr/><p:spPr>${frame(40, 200)}<a:prstGeom prst="rect"/><a:solidFill><a:schemeClr val="bg1"><a:lumMod val="50000"/></a:schemeClr></a:solidFill></p:spPr></p:sp>
+            <p:sp><p:nvPr/><p:spPr>${frame(40, 320)}<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="4472C4"><a:tint val="20000"/></a:srgbClr></a:solidFill></p:spPr></p:sp>"""))
+        assertColor("Accent 1, lighter 80%", 0xFFDAE3F3.toInt(), pixel(pdf, 200f, 60f), 6)
+        assertColor("White, darker 50%", 0xFF7F7F7F.toInt(), pixel(pdf, 200f, 220f), 4)
+        assertColor("20% tint is nearly white", 0xFFDAE3F3.toInt(), pixel(pdf, 200f, 340f), 6)
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

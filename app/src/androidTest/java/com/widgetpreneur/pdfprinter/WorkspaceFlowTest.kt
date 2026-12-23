@@ -361,7 +361,7 @@ class WorkspaceFlowTest {
                 visible(name).assertIsDisplayed()
                 check(runBlocking { library.files().any { it.file.name == "$name.pdf" } })
                 repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
-                visible("Conversion History").performClick()
+                visible("Conversion History").performScrollTo().performClick()
                 visible(name).assertIsDisplayed()
             }
         } finally {

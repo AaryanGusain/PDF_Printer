@@ -2,7 +2,6 @@ package com.widgetpreneur.pdfprinter
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -138,15 +137,14 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
             else FittedPdfPage(bitmap, "Redaction page " + (page + 1)) {
                 Canvas(Modifier.fillMaxSize().pointerInput(page) {
                     fun Offset.point() = PagePoint((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
-                    detectDragGestures(onDragStart = { start = it.point() }, onDrag = { change, _ ->
-                        start?.let { drag = PageRegion.around(listOf(it, change.position.point())) }
-                        change.consume()
-                    }, onDragEnd = {
+                    detectStrokes(onStart = { start = it.point() }, onMove = { position ->
+                        start?.let { drag = PageRegion.around(listOf(it, position.point())) }
+                    }, onEnd = {
                         val marked = drag
                         if (marked != null && marked.width >= .007f && marked.height >= .005f) session.add(page, marked)
                         drag = null
                         start = null
-                    }, onDragCancel = { drag = null; start = null })
+                    }, onCancel = { drag = null; start = null })
                 }) {
                     for (region in regions + listOfNotNull(drag)) {
                         paintRegion(region, overlay.copy(alpha = .86f))

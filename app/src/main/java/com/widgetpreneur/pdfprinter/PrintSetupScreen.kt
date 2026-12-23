@@ -3,7 +3,6 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -220,17 +219,14 @@ private fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, editing: Boolean,
         FittedPdfPage(bitmap, "Photo crop preview") {
             val gesture = if (!editing) Modifier else Modifier.pointerInput(bitmap) {
                 fun Offset.point() = PagePoint((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
-                detectDragGestures(
-                    onDragStart = { start = it.point() },
-                    onDrag = { pointer, _ ->
-                        start?.let { drag = PageRegion.around(listOf(it, pointer.position.point())) }
-                        pointer.consume()
-                    },
-                    onDragEnd = {
+                detectStrokes(
+                    onStart = { start = it.point() },
+                    onMove = { position -> start?.let { drag = PageRegion.around(listOf(it, position.point())) } },
+                    onEnd = {
                         drag?.takeIf { it.width >= .06f && it.height >= .06f }?.let(change)
                         start = null; drag = null
                     },
-                    onDragCancel = { start = null; drag = null },
+                    onCancel = { start = null; drag = null },
                 )
             }
             Canvas(Modifier.fillMaxSize().then(gesture)) {

@@ -285,6 +285,36 @@ class LostWorkTest {
         }
     }
 
+    // Drawing
+
+    @Test fun drawingStartsWhereTheFingerLandsAndATapLeavesADot() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"))
+        home { model ->
+            val markup = MarkupSession(emptyList(), source, null)
+            onUi { model().push(Route.Markup(OpenDocument(source, FileKind.PDF, 2), markup)) }
+            touchPage("Markup page 1") { tapAt(.5f, .5f) }
+            assertEquals("A tap is not a highlight", 0, markup.marks.size)
+            visible("Draw").performClick()
+            touchPage("Markup page 1") { dragAcross(.3f, .6f, .8f) }
+            touchPage("Markup page 1") { tapAt(.5f, .5f) }
+            val (line, dot) = markup.marks.map { it as PdfMarkup.Ink }
+            assertEquals("The line starts under the finger", .3f, line.points.first().x, .01f)
+            assertEquals(.5f, dot.points.first().x, .01f)
+            val saved = runBlocking { engine.saveMarkup(source, work.resolve("$tag dot.pdf"), listOf(dot)) }
+            val page = engine.thumbnail(saved, 0, 1200)
+            try { assertTrue("The dot is on the saved page", android.graphics.Color.red(page.getPixel(page.width / 2, page.height / 2)) < 150) }
+            finally { page.recycle() }
+            onUi { model().pop() }
+
+            val redaction = RedactionSession()
+            onUi { model().push(Route.RedactPdf(OpenDocument(source, FileKind.PDF, 2), redaction)) }
+            touchPage("Redaction page 1") { dragAcross(.3f, .6f, .4f, bottom = .5f) }
+            val box = redaction.marks.getValue(0).single()
+            assertEquals("The box starts under the finger", .3f, box.left, .01f)
+            assertEquals(.4f, box.top, .01f)
+        }
+    }
+
     private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(description).performTouchInput(gesture)

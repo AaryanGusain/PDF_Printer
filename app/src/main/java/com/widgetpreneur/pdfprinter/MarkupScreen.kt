@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -240,11 +239,13 @@ private fun MarkupCanvas(session: MarkupSession, tool: MarkupTool, page: Int, hi
     val input = if (tool == MarkupTool.COMMENT) Modifier.pointerInput(page) {
         detectTapGestures { currentComment(it.normalized(size)) }
     } else Modifier.pointerInput(page, tool, highlight, ink) {
-        detectDragGestures(
-            onDragStart = { points.clear(); points.add(it.normalized(size)) },
-            onDragCancel = { points.clear() },
-            onDragEnd = {
-                if (points.size > 1) {
+        detectStrokes(
+            onStart = { points.clear(); points.add(it.normalized(size)) },
+            onCancel = { points.clear() },
+            onEnd = { moved ->
+                // A dot is a line too short to see, with round ends. Highlighting needs a real drag.
+                if (points.size == 1) points.add(points.single().let { it.copy(x = if (it.x < .5f) it.x + .0005f else it.x - .0005f) })
+                if (moved || tool == MarkupTool.DRAW) {
                     val mark = if (tool == MarkupTool.HIGHLIGHT) {
                         PdfMarkup.Highlight(page, highlightRegions(points, currentLines), highlight)
                     } else {
@@ -254,12 +255,11 @@ private fun MarkupCanvas(session: MarkupSession, tool: MarkupTool, page: Int, hi
                 }
                 points.clear()
             },
-            onDrag = { change, _ ->
-                val point = change.position.normalized(size)
+            onMove = { position ->
+                val point = position.normalized(size)
                 if (points.lastOrNull() != point) {
                     if (points.size < 4000) points.add(point) else points[points.lastIndex] = point
                 }
-                change.consume()
             },
         )
     }

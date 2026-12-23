@@ -10,7 +10,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -267,12 +266,14 @@ internal fun SignatureDialog(onDismiss: () -> Unit, onUse: (Bitmap) -> Unit) {
                             .background(Color.White).pointerInput(Unit) {
                                 fun normalize(p: Offset) = Offset((p.x / size.width).coerceIn(0f, 1f),
                                     (p.y / size.height).coerceIn(0f, 1f))
-                                detectDragGestures(onDragStart = { strokes = strokes + listOf(listOf(normalize(it))) }) { change, _ ->
-                                    change.consume()
-                                    strokes = strokes.dropLast(1) + listOf(strokes.last() + normalize(change.position))
-                                }
+                                detectStrokes(onStart = { strokes = strokes + listOf(listOf(normalize(it))) },
+                                    // Clear can be tapped while another finger still rests on the pad.
+                                    onMove = { point -> strokes.lastOrNull()?.let { strokes = strokes.dropLast(1) + listOf(it + normalize(point)) } },
+                                    onEnd = {}, onCancel = {})
                             }) {
                             strokes.forEach { line ->
+                                if (line.size == 1) drawCircle(Color(0xFF171D36), 1.25.dp.toPx(),
+                                    Offset(line.single().x * size.width, line.single().y * size.height))
                                 line.zipWithNext().forEach { (a,b) ->
                                     drawLine(Color(0xFF171D36), Offset(a.x * size.width, a.y * size.height),
                                         Offset(b.x * size.width, b.y * size.height), 2.5.dp.toPx(), StrokeCap.Round)
@@ -337,6 +338,7 @@ private fun drawnSignature(strokes: List<List<Offset>>): Bitmap {
         strokeCap = Paint.Cap.ROUND
     }
     strokes.forEach { line ->
+        if (line.size == 1) canvas.drawCircle(line.single().x * width - left, line.single().y * height - top, pen.strokeWidth / 2, pen)
         line.zipWithNext().forEach { (a,b) ->
             canvas.drawLine(a.x * width - left, a.y * height - top, b.x * width - left, b.y * height - top, pen)
         }

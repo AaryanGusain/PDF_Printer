@@ -129,8 +129,9 @@ private suspend fun PdfEngine.layoutPhotosForPrint(sources: List<File>, output: 
                                                    selected: List<Int>) {
     val pdf = PdfDocument()
     try {
-        val paper = options.paper ?: PdfPaper.LETTER
-        val sheet = sheetSize(options.copy(paper = paper), paper.width, paper.height)
+        val settings = options.copy(paper = options.paper ?: PdfPaper.LETTER,
+            orientation = if (options.orientation == PrintRotation.AUTO) photoOrientation(sources, selected.first(), options) else options.orientation)
+        val sheet = sheetSize(settings, 0f, 0f)
         val slots = printSlots(sheet, options)
         for ((index, group) in selected.chunked(options.perSheet).withIndex()) {
             coroutineContext.ensureActive()
@@ -152,6 +153,26 @@ private suspend fun PdfEngine.layoutPhotosForPrint(sources: List<File>, output: 
     } finally { pdf.close() }
 }
 
+/** Auto turns the paper the way that prints the first photo larger. Every sheet of a job has the same size. */
+private fun PdfEngine.photoOrientation(sources: List<File>, first: Int, options: PrintLayout): PrintRotation {
+    val bitmap = thumbnail(sources.getOrNull(first) ?: throw FileProblem("A selected image is unavailable."), maximum = 400)
+    val (width, height) = try {
+        turnedSize(options.photo.crop.width * bitmap.width, options.photo.crop.height * bitmap.height, options.photo.angle)
+    } finally { bitmap.recycle() }
+    fun printed(orientation: PrintRotation): Float {
+        val slot = printSlots(sheetSize(options.copy(paper = options.paper ?: PdfPaper.LETTER, orientation = orientation), 0f, 0f), options).first()
+        return minOf(slot.width() / width, slot.height() / height)
+    }
+    return if (printed(PrintRotation.LANDSCAPE) > printed(PrintRotation.PORTRAIT)) PrintRotation.LANDSCAPE else PrintRotation.PORTRAIT
+}
+
+/** The upright box around a picture turned by [degrees]. */
+private fun turnedSize(width: Float, height: Float, degrees: Float): Pair<Float, Float> {
+    val radians = Math.toRadians(degrees.toDouble())
+    return (abs(cos(radians)) * width + abs(sin(radians)) * height).toFloat() to
+        (abs(cos(radians)) * height + abs(sin(radians)) * width).toFloat()
+}
+
 private fun renderPhoto(canvas: Canvas, slot: RectF, bitmap: Bitmap, options: PrintLayout) {
     val crop = options.photo.crop.bounded()
     val x1 = (crop.left * bitmap.width).roundToInt().coerceIn(0, bitmap.width - 1)
@@ -160,11 +181,9 @@ private fun renderPhoto(canvas: Canvas, slot: RectF, bitmap: Bitmap, options: Pr
     val y2 = (crop.bottom * bitmap.height).roundToInt().coerceIn(y1 + 1, bitmap.height)
     val source = Rect(x1, y1, x2, y2)
     val degrees = options.photo.angle.coerceIn(-360f, 360f)
-    val radians = Math.toRadians(degrees.toDouble())
     val width = source.width().toFloat()
     val height = source.height().toFloat()
-    val unrotatedWidth = (abs(cos(radians)) * width + abs(sin(radians)) * height).toFloat()
-    val unrotatedHeight = (abs(cos(radians)) * height + abs(sin(radians)) * width).toFloat()
+    val (unrotatedWidth, unrotatedHeight) = turnedSize(width, height, degrees)
     val target = place(slot, unrotatedWidth, unrotatedHeight, options.fit)
     val scale = target.width() / unrotatedWidth
     val drawWidth = width * scale

@@ -118,8 +118,7 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
     var drag by remember(page) { mutableStateOf<PageRegion?>(null) }
     val overlay = Color(0xFF251A37)
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 15.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    PageWorkspace(Modifier.padding(horizontal = 15.dp, vertical = 9.dp), spacing = 9.dp, above = {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { session.page-- }, enabled = page > 0) {
@@ -130,7 +129,8 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    }, page = { room ->
+        Box(room.clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
@@ -154,6 +154,7 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
                 }
             }
         }
+    }, below = {
         Text(if (session.count == 0) "Drag a box over each area to remove."
             else if (session.count == 1) "1 area marked" else session.count.toString() + " areas marked",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -162,7 +163,7 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
             TextButton(enabled = regions.isNotEmpty(), onClick = { session.clear(page) }) { Text("Clear page") }
         }
         PrimaryAction("Save redacted copy", enabled = session.count > 0 && preview.image != null) { confirm = true }
-    }
+    })
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Apply permanent redaction?") },
         text = { Text("The new PDF contains only page images with the marked areas removed. Searchable text, links, form fields, and hidden document data are removed from the copy.") },
         confirmButton = { TextButton(onClick = { confirm = false; save() }) { Text("Apply and save") } },

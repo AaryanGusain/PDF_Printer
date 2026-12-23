@@ -63,8 +63,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
         session.pending = null
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 15.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    PageWorkspace(Modifier.padding(horizontal = 15.dp, vertical = 8.dp), above = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Page ${currentPage + 1} of ${document.pages}", fontWeight = FontWeight.Bold)
@@ -79,7 +78,8 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)
+    }, page = { room ->
+        BoxWithConstraints(room
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(8.dp),
             contentAlignment = Alignment.Center) {
             val image = preview.image
@@ -109,6 +109,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                 }
             }
         }
+    }, below = {
         if (pending != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
@@ -150,7 +151,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             }
         }
         PrimaryAction("Save filled copy", enabled = session.dirty && pending == null) { model.saveFill(document, session) }
-    }
+    })
     val close = { session.dialog = null }
     when (session.dialog) {
         FillDialog.TEXT -> FillTextDialog(session, close) { value ->

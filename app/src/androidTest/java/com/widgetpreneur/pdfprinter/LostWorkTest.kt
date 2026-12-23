@@ -302,6 +302,30 @@ class LostWorkTest {
         }
     }
 
+    @Test fun thePageStaysLargeEnoughToWorkOnWhenThePhoneIsSideways() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"), form = true)
+        val document = OpenDocument(source, FileKind.PDF, 2)
+        home { model ->
+            scenario?.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode().size.let { it.width > it.height } }
+            val density = app.resources.displayMetrics.density
+            for ((page, route) in listOf(
+                "Markup page 1" to Route.Markup(document, MarkupSession(emptyList(), source, null)),
+                "Redaction page 1" to Route.RedactPdf(document, RedactionSession()),
+                "Form page 1" to Route.Fill(document, runBlocking { engine.readFill(source) }),
+                "Page 1 preview" to Route.Edit(document, EditorState(engine.readEdits(source))),
+                "Edit content page 1" to Route.ContentEdit(document, PdfContentSession(work)),
+            )) {
+                onUi { model().push(route) }
+                compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
+                val height = compose.onNodeWithContentDescription(page).fetchSemanticsNode().size.height / density
+                assertTrue("$page is only $height dp high", height > 180)
+                onUi { while (model().route != null) model().pop() }
+            }
+            scenario?.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+
     @Test fun formTextKeepsOneSizeWhateverItsLength() {
         val source = makeTextPdf(work.resolve("$tag.pdf"))
         home { model ->

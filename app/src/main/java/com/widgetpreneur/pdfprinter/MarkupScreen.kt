@@ -94,7 +94,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    PageWorkspace(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), above = {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { session.page-- }, enabled = page > 0) {
@@ -126,7 +126,8 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    }, page = { room ->
+        Box(room.clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
@@ -144,6 +145,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
             }
         }
 
+    }, below = {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tool.instruction, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -162,7 +164,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
         PrimaryAction("Save marked-up copy", icon = Icons.Rounded.Save, enabled = session.dirty) {
             model.saveMarkup(document, session)
         }
-    }
+    })
 
     session.editing?.let { draft ->
         val comment = draft.subject

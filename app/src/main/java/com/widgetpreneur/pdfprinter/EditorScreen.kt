@@ -60,8 +60,8 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
         session.placement = null
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+    PageWorkspace(spacing = 0.dp, page = { room ->
+        Box(room.padding(12.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y ->
                 if (session.canAnnotate) {
@@ -70,6 +70,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                 }
             } else PreviewStatus(preview)
         }
+    }, below = {
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(11.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (placement != null) {
@@ -117,7 +118,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                 PrimaryAction("Save a Copy", icon = Icons.Rounded.Save, enabled = session.dirty) { model.saveEdit(document, session) }
             }
         }
-    }
+    })
     if (pagesOpen) PageOrganizer(session) { pagesOpen = false }
     session.dialog?.let { typing ->
         val existing = typing.subject

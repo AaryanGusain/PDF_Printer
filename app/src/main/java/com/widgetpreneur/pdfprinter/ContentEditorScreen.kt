@@ -113,7 +113,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
     val editable = state.items.orEmpty().filter { if (images) it is PdfContentItem.Image else it is PdfContentItem.Text }
     val current by rememberUpdatedState(editable)
     val accent = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    PageWorkspace(Modifier.padding(14.dp), above = {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { session.page-- }, enabled = page > 0) {
@@ -132,7 +132,8 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             FilterChip(images, onClick = { images = true }, label = { Text("Images") })
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    }, page = { room ->
+        Box(room.clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
@@ -157,6 +158,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
                 }
             }
         }
+    }, below = {
         val status = previewIssue ?: state.error ?: when {
             state.items == null -> "Finding editable objects…"
             editable.isEmpty() && images -> "There are no individually editable images on this page."
@@ -169,7 +171,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
         PrimaryAction("Save edited copy", icon = Icons.Rounded.Save, enabled = session.dirty && preview.image != null && previewIssue == null) {
             model.saveContent(document, session)
         }
-    }
+    })
 
     val draft = session.editing
     when (val item = draft?.subject) {

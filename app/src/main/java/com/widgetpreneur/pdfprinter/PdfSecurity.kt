@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import kotlinx.coroutines.ensureActive
 import java.io.File
@@ -81,7 +82,10 @@ internal suspend fun PdfEngine.saveRedactedCopy(
                 // annotations, metadata and attachments never become part of the new PDF.
                 val page = PDPage(PDRectangle(layout.width, layout.height))
                 clean.addPage(page)
-                val image = LosslessFactory.createFromImage(clean, bitmap)
+                bitmap.setHasAlpha(false)
+                // Lossless is smaller and sharper for typed pages, but many times larger for scanned paper.
+                val image = listOf(LosslessFactory.createFromImage(clean, bitmap), JPEGFactory.createFromImage(clean, bitmap, .88f))
+                    .minBy { it.cosObject.length }
                 PDPageContentStream(clean, page).use { it.drawImage(image, 0f, 0f, layout.width, layout.height) }
             } finally {
                 bitmap.recycle()

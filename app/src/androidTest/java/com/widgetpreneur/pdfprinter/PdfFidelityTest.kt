@@ -254,6 +254,26 @@ class PdfFidelityTest {
         engine.load(pair).use { val box = it.getPage(0).mediaBox; assertTrue("Two wide photos stack on tall paper", box.height > box.width) }
     }
 
+    @Test fun redactedScansStayCloseToTheirOriginalSize() = runBlocking {
+        val random = Random(4)
+        val scan = image("Scan.png", 1240, 1754) {
+            val paint = Paint()
+            for (y in 0 until 1754 step 2) for (x in 0 until 1240 step 2) {
+                val shade = 236 + random.nextInt(18)
+                paint.color = Color.rgb(shade, shade, shade - 4)
+                drawRect(x.toFloat(), y.toFloat(), x + 2f, y + 2f, paint)
+            }
+            drawText("Card 4471 9921", 200f, 400f, Paint().apply { textSize = 60f })
+        }
+        val source = engine.imagesToPdf(listOf(scan), work.resolve("Scan.pdf"), ImagePdfOptions(quality = ImagePdfQuality.BALANCED))
+        val mark = PageRegion(.1f, .15f, .9f, .3f)
+        val output = engine.saveRedactedCopy(source, work.resolve("Redacted.pdf"), mapOf(0 to listOf(mark)))
+        assertClose("The marked area is solid black", Color.BLACK, pixel(output, mark.center), 4)
+        assertTrue("Redacted copy is ${output.length() / 1024} KB for a ${source.length() / 1024} KB scan", output.length() < source.length() * 5)
+        val text = engine.saveRedactedCopy(makeTextPdf(work.resolve("Text.pdf")), work.resolve("Text redacted.pdf"), mapOf(0 to listOf(mark)))
+        assertTrue("Plain text pages stay small: ${text.length() / 1024} KB", text.length() < 400 * 1024)
+    }
+
     private fun assertUprightText(file: File, placed: android.graphics.RectF) {
         val bitmap = engine.thumbnail(file, 0, 1600)
         try {

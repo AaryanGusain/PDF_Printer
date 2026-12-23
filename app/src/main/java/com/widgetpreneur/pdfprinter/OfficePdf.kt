@@ -24,6 +24,8 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.ArrayDeque
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -63,11 +65,9 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
             when (format) {
                 ExportFormat.TEXT -> {
                     val flow = OfficeFlow(outputPages, OfficeSheet(paper.width, paper.height, 48f, 48f, 48f, 48f))
-                    source.inputStream().limited(8 * 1024 * 1024).bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            job.ensureActive()
-                            flow.paragraph(officeLayout(listOf(OfficeRun(line.removePrefix("\uFEFF"))), flow.width))
-                        }
+                    readOfficeText(source, 8 * 1024 * 1024).removeSuffix("\n").removeSuffix("\r").lineSequence().forEach { line ->
+                        job.ensureActive()
+                        flow.paragraph(officeLayout(listOf(OfficeRun(line)), flow.width))
                     }
                     flow.finish()
                 }
@@ -92,6 +92,25 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
         check(output, FileKind.PDF)
         return OfficePdfResult(outputPages.count, notes.toList())
     } finally { pdf.close() }
+}
+
+/** Text files carry no encoding of their own: honour a byte order mark, then UTF-8, then the Windows code page. */
+internal fun readOfficeText(source: File, maximum: Int): String {
+    val bytes = source.inputStream().limited(maximum).use { it.readBytes() }
+    fun starts(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it] == mark[it].toByte() }
+    return when {
+        starts(0xEF, 0xBB, 0xBF) -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        starts(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        starts(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        else -> try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            // A cut-off or damaged UTF-8 file still has more good characters than bad ones.
+            val repaired = String(bytes, Charsets.UTF_8)
+            val broken = repaired.count { it == '\uFFFD' }
+            if (repaired.count { it.code > 127 } > 2 * broken) repaired else String(bytes, charset("windows-1252"))
+        }
+    }
 }
 
 internal data class OfficeNode(

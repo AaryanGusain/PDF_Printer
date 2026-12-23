@@ -113,6 +113,29 @@ class OfficeFidelityTest {
         assertTrue(sheet, "20250115" in sheet)
     }
 
+    @Test fun textAndCsvHonourTheirEncodingAndSeparator() {
+        val sentence = "Café menu – 5 €"
+        assertTrue(sentence in text(file("ansi.txt", sentence.toByteArray(charset("windows-1252")))))
+        assertTrue(sentence in text(file("utf8.txt", sentence.toByteArray())))
+        assertTrue(sentence in text(file("utf16.txt", byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + sentence.toByteArray(Charsets.UTF_16LE))))
+        val german = text(file("german.csv", "Name;City;Amount\r\nZoë;Köln;12,50\r\n".toByteArray(charset("windows-1252"))))
+        assertFalse(german, ';' in german)
+        assertTrue(german, listOf("Zoë", "Köln", "12,50").all { it in german })
+        val tabs = text(file("tabs.csv", "Name\tCity\nAnn\tPune, India\n".toByteArray()))
+        assertTrue(tabs, "Pune, India" in tabs)
+        val quoted = text(file("quoted.csv", "\"a;b\",\"c;d\"\n\"e;f\",g\n".toByteArray()))
+        assertTrue(quoted, "a;b" in quoted && "e;f" in quoted)
+        val lists = text(file("lists.csv", ("name,skills\n" + "Ann,excel;word;slides\n".repeat(3)).toByteArray()))
+        assertTrue(lists, "excel;word;slides" in lists && ',' !in lists)
+        val decimals = text(file("decimals.csv", ("a;b;c\n" + "1,5;2,5;3,5\n".repeat(20)).toByteArray()))
+        assertTrue(decimals, "2,5" in decimals && ';' !in decimals)
+        val cutOff = text(file("cut.txt", "Crème brûlée à la carte, déjà vu".toByteArray() + 0xC3.toByte()))
+        assertTrue(cutOff, "Crème brûlée à la carte, déjà vu" in cutOff)
+        fun pages(content: String) = engine.load(convert(file("lines.txt", content.toByteArray()))).use { it.numberOfPages }
+        val full = (1..200).last { pages("x\n".repeat(it - 1) + "x") == 1 }
+        assertEquals("The last line break added a page", 1, pages("x\n".repeat(full)))
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

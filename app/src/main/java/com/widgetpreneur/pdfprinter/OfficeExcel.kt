@@ -87,15 +87,16 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
 
 internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPaper) {
     val rows = mutableListOf<SpreadsheetRow>()
-    source.inputStream().limited(12 * 1024 * 1024).bufferedReader().use { buffer ->
-        val reader = PushbackReader(buffer)
+    val content = readOfficeText(source, 12 * 1024 * 1024)
+    val separator = csvSeparator(content)
+    PushbackReader(content.removePrefix("sep=$separator").reader()).use { reader ->
         val fields = mutableListOf<String>()
         val field = StringBuilder()
         var quoting = false
         var ordinal = 1
         fun finishField() {
             if (fields.size >= 16_384) throw FileProblem("This CSV has too many columns.")
-            fields.add(field.toString().removePrefix("\uFEFF"))
+            fields.add(field.toString())
             field.clear()
         }
         fun finishRow() {
@@ -121,7 +122,7 @@ internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPa
                 } else field.append(char)
             } else when {
                 char == '"' && field.isEmpty() -> quoting = true
-                char == ',' -> finishField()
+                char == separator -> finishField()
                 char == '\r' || char == '\n' -> {
                     if (char == '\r') {
                         val lookahead = reader.read()
@@ -141,6 +142,29 @@ internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPa
         }
     }
     SpreadsheetPages(pages, paper).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true)
+}
+
+/** Excel writes semicolons where the comma is the decimal separator, and tabs for "Unicode text". */
+private fun csvSeparator(content: String): Char {
+    if (content.startsWith("sep=")) content.getOrNull(4)?.let { return it }
+    val lines = mutableListOf(mutableMapOf<Char, Int>())
+    var quoted = false
+    var decimalCommas = true
+    for ((index, char) in content.withIndex()) {
+        if (char == '"') quoted = !quoted
+        else if (quoted) continue
+        else if (char == '\n' || char == '\r') { if (lines.size == 40) break else lines.add(mutableMapOf()) }
+        else if (char == ',' || char == ';' || char == '\t') {
+            lines.last().merge(char, 1, Int::plus)
+            if (char == ',' && !(content.getOrElse(index - 1) { ' ' }.isDigit() && content.getOrElse(index + 1) { ' ' }.isDigit())) decimalCommas = false
+        }
+    }
+    // The separator comes equally often on most lines. The commas of "1,50" and the semicolons of a list do not.
+    val candidates = if (decimalCommas) listOf('\t', ';', ',') else listOf('\t', ',', ';')
+    return candidates.maxWith(compareBy(
+        { mark -> lines.mapNotNull { it[mark] }.groupingBy { it }.eachCount().values.maxOrNull() ?: 0 },
+        { mark -> lines.count { mark in it } },
+    ))
 }
 
 private fun cellString(node: OfficeNode) = node.children.filter { it.name == "t" || it.name == "r" }

@@ -279,6 +279,16 @@ class LostWorkTest {
         up()
     }
 
+    // Messages and status
+
+    @Test fun renamingWithAnExtensionDoesNotDoubleIt() = runBlocking {
+        val stored = library.add(listOf(makeTextPdf(work.resolve("$tag.pdf")))).single()
+        library.rename(stored.id, "$tag new.PDF")
+        assertEquals("$tag new.pdf", library.files().single { it.id == stored.id }.file.name)
+        library.rename(stored.id, "$tag v1.2")
+        assertEquals("$tag v1.2.pdf", library.files().single { it.id == stored.id }.file.name)
+    }
+
     private var scenario: ActivityScenario<MainActivity>? = null
 
     private fun home(steps: (() -> WorkspaceModel) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { launched ->

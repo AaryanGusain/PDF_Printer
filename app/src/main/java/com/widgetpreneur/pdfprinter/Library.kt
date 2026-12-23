@@ -203,8 +203,9 @@ class DocumentLibrary(private val context: Context) {
     }
 
     suspend fun rename(id: String, proposed: String) = lock.withLock {
-        val base = cleanName(proposed).ifEmpty { throw FileProblem("Enter a file name.") }
         val item = list().firstOrNull { it.id == id } ?: throw FileProblem("This file is no longer in My Files.")
+        val typed = proposed.trim().let { if (it.endsWith("." + item.file.extension, ignoreCase = true)) it.dropLast(item.file.extension.length + 1) else it }
+        val base = cleanName(typed).ifEmpty { throw FileProblem("Enter a file name.") }
         val target = File(item.file.parentFile, "$base." + item.file.extension)
         if (item.file.name != target.name && !item.file.renameTo(target)) {
             throw FileProblem("Couldn’t rename this file.")

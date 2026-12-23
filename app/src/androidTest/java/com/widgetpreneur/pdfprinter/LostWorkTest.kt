@@ -214,6 +214,17 @@ class LostWorkTest {
         }
     }
 
+    // Rotation
+
+    @Test fun filesSavedByAnotherWindowAppearOnReturn() {
+        home { model ->
+            scenario?.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            val added = runBlocking { library.add(listOf(makeTextPdf(work.resolve("$tag.pdf")))).single() }
+            scenario?.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            compose.waitUntil(10_000) { model().libraryState.files.any { it.id == added.id } }
+        }
+    }
+
     private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(description).performTouchInput(gesture)

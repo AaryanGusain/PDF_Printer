@@ -196,10 +196,12 @@ class EditorState(source: EditSource) {
 
 class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("workspace", 0)
-    private val readingPositions = linkedMapOf<String, Int>().apply {
+    private val readingPositions = linkedMapOf<String, Int>().apply { putAll(storedPositions()) }
+    private fun storedPositions(): Map<String, Int> {
         val saved = runCatching { JSONObject(prefs.getString("pdf_reading_positions", "{}") ?: "{}") }.getOrNull()
-        saved?.keys()?.forEach { id -> put(id, saved.optInt(id)) }
+        return saved?.keys()?.asSequence().orEmpty().associateWith { id -> saved?.optInt(id) ?: 0 }
     }
+    private fun storedIds(key: String) = prefs.getString(key, "").orEmpty().split(',').filter(String::isNotEmpty)
     internal val subscriptions = Subscriptions(application, viewModelScope)
     internal val previewBilling = BuildConfig.DEBUG && !subscriptions.configured
     private val accessPrefs = application.getSharedPreferences("access", 0)
@@ -269,9 +271,9 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         private set
     val items get() = libraryState.files
     var currentFolder by mutableStateOf<String?>(null)
-    var opened by mutableStateOf(prefs.getString("recents", "").orEmpty().split(',').filter { it.isNotEmpty() })
+    var opened by mutableStateOf(storedIds("recents"))
         private set
-    private var conversionIds by mutableStateOf(prefs.getString("conversions", "").orEmpty().split(',').filter(String::isNotEmpty))
+    private var conversionIds by mutableStateOf(storedIds("conversions"))
     val conversions: List<LibraryFile> get() = items.associateBy { it.id }.let { indexed -> conversionIds.mapNotNull(indexed::get) }
     val recent: List<LibraryFile>
         get() {
@@ -326,6 +328,21 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             pending.forEach(::queueShare)
             inboxRestored = true
             deliverNextShare()
+        }
+    }
+
+    /** Another window of the app may have saved files or printed since this one was last on screen. */
+    fun reloadSavedState() {
+        if (job != null) return
+        opened = storedIds("recents")
+        conversionIds = storedIds("conversions")
+        readingPositions.clear()
+        readingPositions.putAll(storedPositions())
+        printHistory = printStore.load()
+        networkDevices = connections.load()
+        viewModelScope.launch {
+            val current = withContext(Dispatchers.IO) { library.snapshot() }
+            if (job == null) libraryState = current
         }
     }
 

@@ -240,6 +240,26 @@ class LostWorkTest {
         }
     }
 
+    @Test fun formTextKeepsOneSizeWhateverItsLength() {
+        val source = makeTextPdf(work.resolve("$tag.pdf"))
+        home { model ->
+            val session = runBlocking { engine.readFill(source) }
+            onUi { model().push(Route.Fill(OpenDocument(source, FileKind.PDF, 2), session)) }
+            for (value in listOf("X", "John Smith", "A note that needs a good deal more room on the page")) {
+                visible("Text").performClick()
+                compose.onNode(hasSetTextAction()).performTextInput(value)
+                visible("Place text").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasText("Place in center") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                visible("Place in center").performClick()
+                compose.waitForIdle()
+            }
+            val heights = session.marks.map { it.bounds(612f, 792f).height() }
+            assertEquals(3, heights.size)
+            assertTrue("Heights in points: $heights", heights.all { it in 14f..24f })
+            assertTrue("Heights in points: $heights", heights.max() - heights.min() < 2f)
+        }
+    }
+
     @Test fun filesSavedByAnotherWindowAppearOnReturn() {
         home { model ->
             scenario?.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)

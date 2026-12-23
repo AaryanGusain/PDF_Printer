@@ -50,6 +50,7 @@ import java.text.DateFormat
 import java.util.Date
 
 private data class PendingMark(val bitmap: Bitmap, val label: String, val width: Float)
+private fun textMark(value: String, label: String) = formTextBitmap(value).let { PendingMark(it, label, formTextWidth(it)) }
 private enum class SignatureMode(val label: String) { DRAW("Draw"), TYPE("Type"), IMAGE("Image") }
 
 @Composable
@@ -126,7 +127,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     FillTool("Text", Icons.Rounded.TextFields, ActionTone.INDIGO) { dialog = "Text" }
                     FillTool("Date", Icons.Rounded.DateRange, ActionTone.AQUA) {
-                        pending = PendingMark(formTextBitmap(DateFormat.getDateInstance(DateFormat.SHORT).format(Date())), "Date", .17f)
+                        pending = textMark(DateFormat.getDateInstance(DateFormat.SHORT).format(Date()), "Date")
                     }
                     FillTool("Check", Icons.Rounded.Check, ActionTone.MINT) {
                         pending = PendingMark(formTextBitmap("✓"), "Checkmark", .035f)
@@ -146,7 +147,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
     }
     when (dialog) {
         "Text" -> FillTextDialog(onDismiss = { dialog = null }) { value ->
-            pending = PendingMark(formTextBitmap(value), "Text", (value.length * .013f).coerceIn(.06f, .66f))
+            pending = textMark(value, "Text")
             dialog = null
         }
         "Fields" -> FillFieldsDialog(session) { dialog = null }

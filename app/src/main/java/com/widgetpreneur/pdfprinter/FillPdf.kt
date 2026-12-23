@@ -13,6 +13,7 @@ import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
@@ -127,10 +128,15 @@ internal fun FillMark.bounds(pageWidth: Float, pageHeight: Float): android.graph
     return android.graphics.RectF(left, top, left + w, top + h)
 }
 
+private const val FORM_TEXT_PIXELS = 76f
+
+/** Part of the page width that shows typed text at 14 points on a Letter page, whatever its length. */
+internal fun formTextWidth(text: Bitmap): Float = (text.width / FORM_TEXT_PIXELS * 14f / PDRectangle.LETTER.width).coerceAtMost(.94f)
+
 internal fun formTextBitmap(value: String, signature: Boolean = false): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(23, 29, 54)
-        textSize = 76f
+        textSize = FORM_TEXT_PIXELS
         typeface = if (signature) Typeface.create("cursive", Typeface.NORMAL) else Typeface.create("sans-serif", Typeface.NORMAL)
     }
     val space = 9f

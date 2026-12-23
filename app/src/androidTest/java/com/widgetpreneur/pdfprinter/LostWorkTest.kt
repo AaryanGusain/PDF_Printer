@@ -281,6 +281,14 @@ class LostWorkTest {
 
     // Messages and status
 
+    @Test fun anUnreachablePrinterIsNotReportedAsAFileProblem() {
+        home { model ->
+            onUi { model().connectNetworkDevice(NetworkDeviceKind.PRINTER, "printer.invalid") }
+            compose.waitUntil(40_000) { model().error != null }
+            assertTrue(model().error.orEmpty(), "reach this device" in model().error.orEmpty())
+        }
+    }
+
     @Test fun aRestartedPrintJobLeavesFailed() {
         val failed = PrintHistoryEntry("local", "system", "Test", 1, 100L, PrintJobInfo.STATE_FAILED)
         assertEquals("Printing", refreshPrintHistory(listOf(failed), mapOf("system" to PrintJobInfo.STATE_STARTED), 60_000L).single().statusLabel)

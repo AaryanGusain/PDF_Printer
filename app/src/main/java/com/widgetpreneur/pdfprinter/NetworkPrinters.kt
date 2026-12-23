@@ -12,10 +12,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.UUID
@@ -322,13 +324,13 @@ internal suspend fun scanFromDevice(address: URI, settings: ScanSource, fromFeed
                         }
                         val output = File(work, "Page " + (results.size + 1) + "." + extension)
                         http.inputStream.limited(64 * 1024 * 1024).use { input ->
-                            output.outputStream().use { destination ->
+                            storing { output.outputStream() }.use { destination ->
                                 val buffer = ByteArray(32 * 1024)
                                 while (true) {
                                     current.ensureActive()
                                     val read = input.read(buffer)
                                     if (read == -1) break
-                                    destination.write(buffer, 0, read)
+                                    storing { destination.write(buffer, 0, read) }
                                 }
                             }
                         }
@@ -352,6 +354,16 @@ internal suspend fun scanFromDevice(address: URI, settings: ScanSource, fromFeed
 
 internal fun newDevice(kind: NetworkDeviceKind, name: String, address: URI) =
     SavedNetworkDevice(UUID.randomUUID().toString(), name.take(150), address.toASCIIString(), kind)
+
+/** Whatever goes wrong on the wire is about the device or the Wi-Fi, never about a file. */
+internal inline fun <T> reachingDevice(use: () -> T): T = try { use() }
+    catch (problem: FileProblem) { throw problem }
+    catch (_: IOException) { throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.") }
+    catch (_: XmlPullParserException) { throw FileProblem("This device sent an answer the app can’t read.") }
+
+/** A full phone is not the scanner’s fault. */
+private inline fun <T> storing(use: () -> T): T = try { use() }
+    catch (_: IOException) { throw FileProblem("Couldn’t save the scanned page. Check available storage.") }
 
 private fun childAddress(root: URI, path: String) = URI(root.toASCIIString().trimEnd('/') + "/" + path)
 

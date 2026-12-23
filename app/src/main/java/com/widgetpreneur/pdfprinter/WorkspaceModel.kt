@@ -1211,7 +1211,10 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun connectNetworkDevice(manager: NsdManager, found: NearbyPrinter) {
-        connectNetworkDevice(found.kind) { kotlinx.coroutines.withTimeout(12_000) { resolveNearbyPrinter(manager, found) } }
+        connectNetworkDevice(found.kind) {
+            kotlinx.coroutines.withTimeoutOrNull(12_000) { resolveNearbyPrinter(manager, found) }
+                ?: throw FileProblem("Couldn’t reach this device. Try again on the same Wi-Fi.")
+        }
     }
 
     fun connectNetworkDevice(kind: NetworkDeviceKind, input: String) {
@@ -1252,20 +1255,16 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         if ((route as? Route.NetworkDevice)?.device?.id == device.id) pop()
     }
 
-    private fun readNetworkDevice(kind: NetworkDeviceKind, address: java.net.URI): DeviceReading = try {
+    private fun readNetworkDevice(kind: NetworkDeviceKind, address: java.net.URI): DeviceReading = reachingDevice {
         if (kind == NetworkDeviceKind.PRINTER) DeviceReading.Printer(printerStatus(address))
         else DeviceReading.Scanner(scannerOptions(address))
-    } catch (failure: java.net.SocketTimeoutException) {
-        throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.")
-    } catch (failure: java.net.ConnectException) {
-        throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.")
     }
 
     internal fun scanNetworkDevice(device: SavedNetworkDevice, options: ScanSource, feeder: Boolean) {
         perform("Scanning from " + device.name + "…", {
             val scratch = library.scratch()
             try {
-                val files = scanFromDevice(java.net.URI(device.address), options, feeder, scratch)
+                val files = reachingDevice { scanFromDevice(java.net.URI(device.address), options, feeder, scratch) }
                 val title = datedName("Scan")
                 val pdf = File(scratch, title + ".pdf")
                 if (files.all { fileKind(it) == FileKind.IMAGE }) engine.imagesToPdf(files, pdf)

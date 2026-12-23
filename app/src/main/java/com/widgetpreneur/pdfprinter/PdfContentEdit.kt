@@ -68,7 +68,8 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
         val cancellation = coroutineContext
         val replacementFont by lazy {
             val path = "com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf"
-            PDFBoxResourceLoader.getStream(path)?.use { PDType0Font.load(pdf, it, true) }
+            // The whole font goes in: this text is written directly, so PDFBox can’t tell which letters a subset would need.
+            PDFBoxResourceLoader.getStream(path)?.use { PDType0Font.load(pdf, it, false) }
                 ?: throw FileProblem("Couldn’t load a replacement font.")
         }
         for ((index, pageChanges) in changes.entries.groupBy { it.key.page }) {

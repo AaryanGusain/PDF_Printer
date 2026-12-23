@@ -40,6 +40,24 @@ class PdfFidelityTest {
 
     @After fun clean() { work.deleteRecursively() }
 
+    @Test fun replacementTextOutsideTheEmbeddedSubsetKeepsItsLetters() = runBlocking {
+        val source = work.resolve("Subset.pdf")
+        PDDocument().use { pdf ->
+            val page = PDPage(PDRectangle.LETTER).also(pdf::addPage)
+            val font = PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
+                .use { PDType0Font.load(pdf, it, true) }
+            PDPageContentStream(pdf, page).use { it.text(font, "Draft price", 72f, 700f) }
+            pdf.save(source)
+        }
+        val item = engine.contentItems(source, 0).filterIsInstance<PdfContentItem.Text>().single()
+        val edited = engine.saveContentChanges(source, work.resolve("Edited.pdf"), mapOf(item.location to ContentChange.Text("Quick zloty Łódź")))
+        assertTrue(read(edited), "Quick zloty Łódź" in read(edited))
+        engine.load(edited).use { pdf ->
+            val resources = pdf.getPage(0).resources
+            resources.fontNames.forEach { assertTrue("Font ${it.name} has no embedded program", resources.getFont(it).isEmbedded) }
+        }
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

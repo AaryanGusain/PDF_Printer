@@ -238,9 +238,10 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
         val used = rows.flatMapTo(sortedSetOf()) { it.cells.keys }
         val shown = (used.first()..used.last()).filterNot { id -> widths.any { id in it.range && it.hidden } }
         val preferred = shown.associateWith { column ->
-            widths.firstOrNull { column in it.range }?.width
+            val width = widths.firstOrNull { column in it.range }?.width
                 ?: ((rows.asSequence().mapNotNull { it.cells[column]?.text?.length }.take(500).maxOrNull() ?: 5) * 5.5f + 12f)
                     .coerceIn(45f, 185f)
+            maxOf(width, longestWord(column, rows, merges).coerceAtMost(185f))
         }
         val landscape = orientation == "landscape" || orientation != "portrait" && preferred.values.sum() > paper.width - 2 * margin
         val pageWidth = if (landscape) paper.height else paper.width
@@ -277,6 +278,14 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
             }
         }
         pages.finish()
+    }
+
+    /** The room a column needs so that no number or single word is broken across two lines. */
+    private fun longestWord(column: Int, rows: List<SpreadsheetRow>, merges: List<Pair<IntRange, IntRange>>): Float {
+        val merged = merges.filter { (_, columns) -> column in columns && columns.first != columns.last }.map { it.first }
+        val words = rows.asSequence().filter { row -> merged.none { row.number in it } }.mapNotNull { it.cells[column] }
+            .flatMap { cell -> cell.text.splitToSequence(' ', '\n', '\t').map { cell.style.run.copy(text = it) } }
+        return words.sortedByDescending { it.text.length * it.size }.take(12).maxOfOrNull { officeTextWidth(it) + 10f } ?: 0f
     }
 
     private fun start(width: Float, height: Float, name: String) = pages.start(width, height).apply {

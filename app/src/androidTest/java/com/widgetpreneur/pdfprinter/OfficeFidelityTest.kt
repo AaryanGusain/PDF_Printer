@@ -105,6 +105,14 @@ class OfficeFidelityTest {
         assertEquals(0xFF008000.toInt(), ExcelNumberFormat("[Color10]0;[Red]0").foreground("5"))
     }
 
+    @Test fun numbersAndHeadingsStayOnOneLine() {
+        val csv = text(file("orders.csv", "ITEM,AMOUNT,CUSTOMER\nPaper,12.50,Ann\n".toByteArray()))
+        assertTrue(csv, "AMOUNT" in csv && "CUSTOMER" in csv)
+        val sheet = text(sheet("", """<row r="1"><c r="A1"><v>20250115</v></c></row>""",
+            columns = """<cols><col min="1" max="1" width="9" customWidth="1"/></cols>"""))
+        assertTrue(sheet, "20250115" in sheet)
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

@@ -313,8 +313,7 @@ internal data class OfficeRun(
     val italic: Boolean = false, val underline: Boolean = false, val family: String = "sans-serif",
 )
 
-internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
-                         spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
+private fun officeText(runs: List<OfficeRun>): SpannableStringBuilder {
     val text = SpannableStringBuilder()
     for (run in runs) {
         if (run.text.isEmpty()) continue
@@ -328,6 +327,14 @@ internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout
         if (run.bold || run.italic) span(StyleSpan((if (run.bold) Typeface.BOLD else 0) or (if (run.italic) Typeface.ITALIC else 0)))
         if (run.underline) span(UnderlineSpan())
     }
+    return text
+}
+
+internal fun officeTextWidth(run: OfficeRun): Float = Layout.getDesiredWidth(officeText(listOf(run)), TextPaint(Paint.ANTI_ALIAS_FLAG))
+
+internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+                         spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
+    val text = officeText(runs)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fallbackSize; color = Color.BLACK }
     return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.roundToInt().coerceAtLeast(1))
         .setAlignment(alignment).setIncludePad(false).setLineSpacing(0f, spacing).build()

@@ -216,6 +216,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     private var sharedTextDraft: TextPdfDraft? = null
     private val knownShareIds = mutableSetOf<String>()
     private val intakeJobs = mutableStateListOf<Job>()
+    private val waitingResults = mutableListOf<() -> Unit>()
     private var inboxRestored = false
     private var job: Job? = null
     private var workMessage by mutableStateOf<String?>(null)
@@ -294,7 +295,12 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            snapshotFlow { phase }.collect { if (it == SessionPhase.WORKSPACE) deliverNextShare() }
+            snapshotFlow { phase }.collect {
+                if (it == SessionPhase.WORKSPACE) {
+                    waitingResults.toList().also { waitingResults.clear() }.forEach { result -> result() }
+                    deliverNextShare()
+                }
+            }
         }
         viewModelScope.launch {
             var hadAccess = hasPremiumAccess
@@ -476,28 +482,39 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             deliverNextShare()
             return
         }
-        if (!hasPremiumAccess) return
-        if (mode == SourceMode.PRINT_JOB_FILES) {
-            val packet = currentPrintPacket ?: return
-            appendToPrintPacket(packet) { library.importUris(uris, it) }
-            return
+        whenUnlocked {
+            if (mode == SourceMode.PRINT_JOB_FILES) appendToPrintPacket(openPrintPacket()) { library.importUris(uris, it) }
+            else {
+                val folder = (route as? Route.Sources)?.destinationFolder
+                perform("Preparing files…", { prepareImported(uris, mode, folder) }, ::complete)
+            }
         }
-        val folder = (route as? Route.Sources)?.destinationFolder
-        perform("Preparing files…", { prepareImported(uris, mode, folder) }, ::complete)
     }
 
-    fun acceptScan(uri: Uri) {
-        if (!hasPremiumAccess) return
-        val packet = currentPrintPacket
-        if (packet != null) {
-            appendToPrintPacket(packet) { folder ->
+    /**
+     * Android can remove the app from memory while a picker or the scanner is open. Its result then reaches a new
+     * model: the subscription may still be loading, and the screen that asked for the files has to be opened again.
+     */
+    private fun whenUnlocked(action: () -> Unit) {
+        if (hasPremiumAccess) action() else if (subscriptions.checkingAccess) waitingResults.add(action)
+    }
+
+    private fun openPrintPacket(): PrintPacket {
+        if (currentPrintPacket == null) startPrintJob()
+        return checkNotNull(currentPrintPacket)
+    }
+
+    fun acceptScan(uri: Uri, forPrintJob: Boolean = currentPrintPacket != null) = whenUnlocked {
+        if (forPrintJob) {
+            appendToPrintPacket(openPrintPacket()) { folder ->
                 val pdf = library.importUris(listOf(uri), folder).first()
                 val named = File(pdf.parentFile, datedName("Scan") + ".pdf")
                 if (!pdf.renameTo(named)) throw FileProblem("Couldn’t prepare this scan.")
                 listOf(named)
             }
-            return
+            return@whenUnlocked
         }
+        if (route !is Route.Scan) push(Route.Scan)
         perform("Preparing scan…", {
             val scratch = library.scratch()
             try {
@@ -1395,7 +1412,8 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
                 push(Route.Exported(outcome.files))
             }
             is Outcome.Ordered -> push(Route.ImageOrder(ImagePdfDraft(outcome.files, outcome.mode, outcome.shareId, outcome.staged)))
-            is Outcome.AppendImages -> (route as? Route.ImageOrder)?.draft?.add(outcome.files, outcome.staged)
+            is Outcome.AppendImages -> (route as? Route.ImageOrder ?: Route.ImageOrder(ImagePdfDraft(emptyList(), SourceMode.IMAGES_TO_PDF, null, null))
+                .also(::push)).draft.add(outcome.files, outcome.staged)
             is Outcome.ChooseFormat -> push(Route.EditableFormats(outcome.document))
             is Outcome.OfficeFile -> {
                 rememberOpened(outcome.item.id)
@@ -1413,7 +1431,8 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id, outcome.batch.files).apply {
                 staged.add(outcome.batch.directory)
             }))
-            is Outcome.MergeFiles -> (route as? Route.Merge)?.draft?.add(outcome.files, outcome.staged)
+            is Outcome.MergeFiles -> (route as? Route.Merge ?: Route.Merge(PdfMergeDraft()).also(::push))
+                .draft.add(outcome.files, outcome.staged)
             is Outcome.ChoosePages -> push(Route.Extract(outcome.document))
             is Outcome.Compressed -> {
                 rememberOpened(outcome.document.id)

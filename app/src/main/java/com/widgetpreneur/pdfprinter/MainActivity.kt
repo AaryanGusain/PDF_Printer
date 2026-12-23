@@ -52,14 +52,10 @@ class MainActivity : ComponentActivity() {
         model.scannerStarting = false
         val forPrintJob = scanForPrintJob
         scanForPrintJob = false
-        if (!model.hasPremiumAccess || (forPrintJob && model.currentPrintPacket == null)) return@registerForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
             val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
             if (pdf == null) model.scannerMessage = "Couldn’t read this scan. Try scanning again or choose photos."
-            else {
-                if (!forPrintJob && model.route !is Route.Scan) model.push(Route.Scan)
-                model.acceptScan(pdf.uri)
-            }
+            else model.acceptScan(pdf.uri, forPrintJob)
         }
     }
 

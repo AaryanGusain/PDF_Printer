@@ -125,6 +125,19 @@ class LostWorkTest {
         }
     }
 
+    // Results that arrive after Android removed the app from memory
+
+    @Test fun pickedFilesReopenTheirToolWhenTheAppWasRestarted() {
+        val files = listOf("A", "B").map { uri(makeTextPdf(work.resolve("$tag $it.pdf"))) }
+        home { model ->
+            onUi { model().pendingMode = SourceMode.MERGE; model().consumeUris(files) }
+            compose.waitUntil(20_000) { (model().route as? Route.Merge)?.draft?.files?.size == 2 }
+            onUi { model().pop() }
+            onUi { model().pendingMode = SourceMode.PRINT_JOB_FILES; model().consumeUris(files) }
+            compose.waitUntil(20_000) { (model().route as? Route.PreparePrint)?.setup?.packet?.pages?.size == 4 }
+        }
+    }
+
     private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(description).performTouchInput(gesture)

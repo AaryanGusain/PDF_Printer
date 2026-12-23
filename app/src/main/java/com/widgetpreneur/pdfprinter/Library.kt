@@ -232,11 +232,12 @@ class DocumentLibrary(private val context: Context) {
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
                 .orEmpty().substringAfterLast('/').substringAfterLast('\\')
+            // "Contract v2.1" has a dot but no file type: only a type this app opens counts as one.
             val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                .takeIf { it.matches(Regex("[a-z0-9]{1,7}")) }
+                .takeIf { it.matches(Regex("[a-z0-9]{1,7}")) && fileKind(File("file.$it")) != null }
             val mime = resolver.getType(uri)
             val fromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            val base = cleanName(name.substringBeforeLast('.', name)).ifEmpty { "Document " + (index + 1) }
+            val base = cleanName(if (extension == null) name else name.substringBeforeLast('.')).ifEmpty { "Document " + (index + 1) }
             val folder = File(scratch, index.toString()).apply { makeDirectory() }
             val output = File(folder, base + "." + (extension ?: fromMime ?: "dat"))
             resolver.openInputStream(uri)?.use { input ->

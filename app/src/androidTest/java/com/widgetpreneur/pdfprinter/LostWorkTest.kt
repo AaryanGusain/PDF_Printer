@@ -140,6 +140,27 @@ class LostWorkTest {
 
     // Files and shares
 
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun aDotInTheNameIsNotAFileType() = runBlocking {
+        val source = makeTextPdf(work.resolve("source.pdf"))
+        for ((shown, mime, expected) in listOf(
+            Triple("Contract v2.1", "application/pdf", "Contract v2.1.pdf"),
+            Triple("Mr. Smith lease", "application/pdf", "Mr. Smith lease.pdf"),
+            Triple("Invoice 12.03.2024", "application/pdf", "Invoice 12.03.2024.pdf"),
+            Triple("Report.PDF", "application/octet-stream", "Report.pdf"),
+            Triple("notes.txt", "application/octet-stream", "notes.txt"),
+            Triple("Plain", "application/pdf", "Plain.pdf"),
+        )) {
+            val provider = NamedFile(source, shown, mime).apply { attachInfo(app, ProviderInfo().apply { authority = "named" }) }
+            val context = object : ContextWrapper(app) {
+                override fun getContentResolver(): ContentResolver = ContentResolver.wrap(provider)
+            }
+            val file = DocumentLibrary(context).importUris(listOf(Uri.parse("content://named/file")), work.resolve(UUID.randomUUID().toString())).single()
+            assertEquals(shown, expected.lowercase(), file.name.lowercase())
+            assertNotNull(shown, fileKind(file))
+        }
+    }
+
     @Test fun aSecondWindowLeavesTheFirstWindowsShareAlone() {
         val photos = runBlocking { makeFixture(engine, work, "unused.pdf") }.let { listOf("Landscape.png", "Portrait.png") }
             .mapIndexed { index, name -> File(work, "$tag $index.png").also { check(File(work, name).renameTo(it)) } }

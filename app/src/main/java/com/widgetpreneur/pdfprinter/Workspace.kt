@@ -291,7 +291,7 @@ private fun Workspace(
                         }
                     }
                     is Route.CreateTextPdf -> CreateTextPdfScreen(route.draft) { model.createTextPdf(route.draft) }
-                    is Route.WebPrint -> WebPrintScreen(route.address, model)
+                    is Route.WebPrint -> WebPrintScreen(route.session, model)
                     Route.ConversionHistory -> ConversionHistoryScreen(model.conversions, model::open)
                 }
             }

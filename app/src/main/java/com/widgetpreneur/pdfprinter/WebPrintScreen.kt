@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,10 +45,16 @@ internal fun printableWebAddress(value: String): Uri? {
     return uri.takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() && it.userInfo.isNullOrEmpty() }
 }
 
+class WebPrintSession(address: String = "") {
+    var address by mutableStateOf(address)
+    /** The page on show. Following a link changes it, and rotating the phone opens it again. */
+    var page by mutableStateOf<String?>(null)
+}
+
 @Composable
-fun WebPrintScreen(initialAddress: String, model: WorkspaceModel) {
-    var address by remember { mutableStateOf(initialAddress) }
-    var requested by remember { mutableStateOf<Uri?>(null) }
+fun WebPrintScreen(session: WebPrintSession, model: WorkspaceModel) {
+    // Every load gets a view of its own, so that the page before it cannot report anything about it.
+    var request by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
@@ -56,30 +63,30 @@ fun WebPrintScreen(initialAddress: String, model: WorkspaceModel) {
     val activity = LocalActivity.current
 
     fun load() {
-        val target = printableWebAddress(address) ?: return
+        val target = printableWebAddress(session.address) ?: return
         focus.clearFocus()
         loaded = false
         failed = false
         loading = true
-        if (target == requested) view?.reload() else requested = target
+        session.page = target.toString()
+        request++
     }
 
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row {
-            OutlinedTextField(address, { address = it.take(1500) }, Modifier.weight(1f),
+            OutlinedTextField(session.address, { session.address = it.take(1500) }, Modifier.weight(1f),
                 label = { Text("Web address") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { load() }))
-            TextButton(onClick = { load() }, enabled = printableWebAddress(address) != null,
+            TextButton(onClick = { load() }, enabled = printableWebAddress(session.address) != null,
                 modifier = Modifier.padding(start = 6.dp, top = 5.dp)) { Text("Load") }
         }
-        if (requested == null) {
+        if (session.page == null) {
             Text("Open a web page to print it or save it as a PDF.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Text("Couldn’t load this page. Check the address or connection.", color = MaterialTheme.colorScheme.error)
-        val target = requested
-        if (target != null) key(target) {
+        if (session.page != null) key(request) {
             AndroidView(
                 factory = { context ->
                     WebView(context).apply {
@@ -94,6 +101,7 @@ fun WebPrintScreen(initialAddress: String, model: WorkspaceModel) {
                                 request.isForMainFrame && request.url.scheme !in setOf("http", "https")
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                if (printableWebAddress(url) != null) session.page = url
                                 loading = true
                                 failed = false
                                 loaded = false
@@ -113,7 +121,7 @@ fun WebPrintScreen(initialAddress: String, model: WorkspaceModel) {
                             }
                         }
                         view = this
-                        loadUrl(target.toString())
+                        session.page?.let(::loadUrl)
                     }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -133,8 +141,7 @@ fun WebPrintScreen(initialAddress: String, model: WorkspaceModel) {
             } else try {
                 val title = cleanName(webView.title.orEmpty(), 120).ifEmpty { "Web page" }
                 val job = manager.print(title, webView.createPrintDocumentAdapter(title), PrintAttributes.Builder().build())
-                val page = webView.url?.let(::printableWebAddress) ?: target
-                model.trackWebPrint(title, job, page?.toString())
+                model.trackWebPrint(title, job, webView.url?.let(::printableWebAddress)?.toString() ?: session.page)
             } catch (_: RuntimeException) {
                 model.error = "Couldn’t open Android’s print sheet."
             }

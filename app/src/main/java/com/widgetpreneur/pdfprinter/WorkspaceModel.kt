@@ -108,7 +108,7 @@ sealed interface Route {
     data object PrintHistory : Route
     data class PreparePrint(val setup: PrintSetup) : Route
     data class CreateTextPdf(val draft: TextPdfDraft) : Route
-    data class WebPrint(val address: String = "") : Route
+    data class WebPrint(val session: WebPrintSession = WebPrintSession()) : Route
     data object ConversionHistory : Route
 }
 
@@ -1172,7 +1172,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     fun reprint(entry: PrintHistoryEntry) {
         if (!entry.archived && entry.webAddress != null) {
-            push(Route.WebPrint(entry.webAddress))
+            push(Route.WebPrint(WebPrintSession(entry.webAddress)))
             return
         }
         perform("Preparing reprint…", {

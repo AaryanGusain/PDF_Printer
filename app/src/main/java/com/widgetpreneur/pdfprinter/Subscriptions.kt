@@ -74,7 +74,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
         }
     }
 
-    fun refreshAccess() {
+    fun refreshAccess(policy: CacheFetchPolicy = CacheFetchPolicy.NOT_STALE_CACHED_OR_CURRENT) {
         val purchases = sdk ?: return
         if (refreshJob?.isActive == true || action != null) return
         refreshJob = scope.launch {
@@ -86,7 +86,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
                         // A fresh install has no cached receipt to restore access from.
                     }
                 }
-                updateEntitlement(purchases.awaitCustomerInfo(CacheFetchPolicy.NOT_STALE_CACHED_OR_CURRENT))
+                updateEntitlement(purchases.awaitCustomerInfo(policy))
             } catch (_: PurchasesException) {
                 if (expiresAt?.let { it <= System.currentTimeMillis() } == true) entitled = false
             } finally {
@@ -176,8 +176,11 @@ internal class Subscriptions(application: Application, private val scope: Corout
         if (expiry != null) {
             expirationJob = scope.launch {
                 delay((expiry - now).coerceAtLeast(1))
-                entitled = false
-                refreshAccess()
+                // The usual reason for reaching this date is a renewal, so ask Google Play before closing anything.
+                refreshJob?.join()
+                refreshAccess(CacheFetchPolicy.FETCH_CURRENT)
+                refreshJob?.join()
+                if (expiresAt?.let { it > System.currentTimeMillis() } != true) entitled = false
             }
         }
     }

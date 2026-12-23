@@ -308,7 +308,10 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var hadAccess = hasPremiumAccess
             snapshotFlow { hasPremiumAccess }.collect { hasAccess ->
-                if (hadAccess && !hasAccess) openSavedFiles()
+                // Unsaved work stays where it is, behind the offer, until access returns or the person leaves it.
+                if (hadAccess && !hasAccess) {
+                    if (routes.none { it.unsaved }) openSavedFiles() else showingSavedFiles = false
+                }
                 hadAccess = hasAccess
             }
         }

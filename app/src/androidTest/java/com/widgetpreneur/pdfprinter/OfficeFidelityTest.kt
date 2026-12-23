@@ -164,6 +164,16 @@ class OfficeFidelityTest {
         }
     }
 
+    @Test fun wordTablesKeepContentControlsAndLineBreaks() {
+        val control = "<w:sdt><w:sdtContent>${p("Total due \$480")}</w:sdtContent></w:sdt>"
+        val cell = "<w:tc><w:p><w:r><w:t>123 Main St</w:t><w:br/><w:t>Springfield</w:t></w:r></w:p></w:tc>"
+        val nested = "<w:sdt><w:sdtContent><w:sdt><w:sdtContent>${p("Works cited")}</w:sdtContent></w:sdt></w:sdtContent></w:sdt>"
+        val text = text(word("""<w:tbl><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>
+            <w:tr>$cell<w:sdt><w:sdtContent><w:tc>${p("Wrapped cell")}</w:tc></w:sdtContent></w:sdt><w:tc>$control</w:tc></w:tr></w:tbl>$nested"""))
+        assertFalse(text, "StSpringfield" in text)
+        for (expected in listOf("123 Main St", "Springfield", "Wrapped cell", "Total due \$480", "Works cited")) assertTrue("$expected in $text", expected in text)
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

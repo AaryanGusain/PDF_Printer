@@ -22,14 +22,10 @@ internal fun renderWord(office: OfficePackage, pages: OfficePages, paper: PdfPap
     val styles = relations.firstOrNull { it.category == "styles" }?.let { office.xml(it.target) }
     val numbering = relations.firstOrNull { it.category == "numbering" }?.let { office.xml(it.target) }
     val renderer = WordLayout(office, flow, styles, numbering, relations.associate { it.id to it.target }, notes)
-    for (element in body.children) {
+    for (element in body.contents()) {
         when (element.name) {
             "p" -> renderer.paragraph(element)
             "tbl" -> renderer.table(element)
-            "sdt" -> element.child("sdtContent")?.children?.forEach {
-                if (it.name == "p") renderer.paragraph(it)
-                if (it.name == "tbl") renderer.table(it)
-            }
             "altChunk" -> notes.add("Embedded documents were skipped.")
         }
     }
@@ -40,6 +36,17 @@ internal fun renderWord(office: OfficePackage, pages: OfficePages, paper: PdfPap
     flow.finish()
 }
 
+/** Paragraphs, tables, rows and cells, including those wrapped in content controls at any depth. */
+private fun OfficeNode.contents(): List<OfficeNode> = children.flatMap { node ->
+    when (node.name) {
+        "sdt" -> node.child("sdtContent")?.contents().orEmpty()
+        "customXml", "sdtContent" -> node.contents()
+        else -> listOf(node)
+    }
+}
+
+private fun OfficeNode.contents(name: String) = contents().filter { it.name == name }
+
 /** The runs of this paragraph alone: a text box anchored in it has paragraphs, and runs, of its own. */
 private fun OfficeNode.runs(): Sequence<OfficeNode> = children.asSequence().flatMap { node ->
     when (node.name) {
@@ -47,6 +54,14 @@ private fun OfficeNode.runs(): Sequence<OfficeNode> = children.asSequence().flat
         "moveFrom" -> emptySequence()
         else -> node.runs()
     }
+}
+
+private fun OfficeNode.plainText(): String = when (name) {
+    "t" -> text
+    "tab" -> "    "
+    "br", "cr" -> "\n"
+    "noBreakHyphen" -> "‑"
+    else -> ""
 }
 
 /** Word stores newer drawings twice, once for current and once for older versions. */
@@ -158,16 +173,13 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
             val appearance = appearance(formatting)
             for (item in run.children) {
                 when (item.name) {
-                    "t" -> text.add(appearance.copy(text = item.text))
-                    "tab" -> text.add(appearance.copy(text = "    "))
-                    "br", "cr" -> {
+                    "br" -> {
                         if (item["type"] == "page") {
                             drawText()
                             flow.newPage()
                             used = true
                         } else text.add(appearance.copy(text = "\n"))
                     }
-                    "noBreakHyphen" -> text.add(appearance.copy(text = "‑"))
                     "drawing", "pict", "AlternateContent" -> {
                         val graphic = item.graphic()
                         val inside = graphic.textBoxes()
@@ -178,13 +190,14 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
                             used = true
                         }
                     }
+                    else -> item.plainText().let { if (it.isNotEmpty()) text.add(appearance.copy(text = it)) }
                 }
             }
         }
         drawText()
         if (boxes.isNotEmpty()) {
             notes.add("Text boxes were placed after the paragraph they belong to.")
-            for (box in boxes) box.children.forEach { if (it.name == "p") paragraph(it) else if (it.name == "tbl") table(it) }
+            for (box in boxes) box.contents().forEach { if (it.name == "p") paragraph(it) else if (it.name == "tbl") table(it) }
         } else if (!used) flow.space(appearance(runDefaults).size)
         flow.space((spacing?.number("after")?.div(20f) ?: 5f).coerceIn(0f, 100f))
     }
@@ -196,32 +209,32 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
     }
 
     fun table(node: OfficeNode) {
-        val rows = node.children("tr")
+        val rows = node.contents("tr")
         val grid = node.child("tblGrid")?.children("gridCol")?.map { (it.number("w") ?: 1200f).coerceAtLeast(20f) }.orEmpty()
-        val guessedColumns = rows.maxOfOrNull { row -> row.children("tc").sumOf(::span) } ?: return
+        val guessedColumns = rows.maxOfOrNull { row -> row.contents("tc").sumOf(::span) } ?: return
         val widths = if (grid.isEmpty()) List(guessedColumns.coerceIn(1, 128)) { 1f } else grid.take(128)
         val scale = flow.width / widths.sum()
         for (row in rows) {
             val entries = mutableListOf<WordTableCell>()
             var index = 0
-            for (cell in row.children("tc")) {
+            for (cell in row.contents("tc")) {
                 if (index >= widths.size) break
                 val length = span(cell).coerceAtMost(widths.size - index)
                 val width = widths.subList(index, index + length).sum() * scale
                 val shade = officeColor(cell.child("tcPr")?.child("shd")?.get("fill").orEmpty())
-                val content = cell.children("p").flatMap { paragraph ->
-                    listOf(paragraph) + paragraph.runs().flatMap { run -> run.children }.flatMap { it.graphic().textBoxes() }.flatMap { it.children("p") }
+                val content = cell.contents("p").flatMap { paragraph ->
+                    listOf(paragraph) + paragraph.runs().flatMap { run -> run.children }.flatMap { it.graphic().textBoxes() }.flatMap { it.contents("p") }
                 }.map { paragraph ->
                     val props = listOfNotNull(defaultRun)
                     val runs = paragraph.runs().map { run ->
-                        val text = run.children("t").joinToString("") { it.text }
+                        val text = run.children.joinToString("") { it.plainText() }
                         appearance(props + listOfNotNull(run.child("rPr"))).copy(text = text)
                     }.toList()
                     val marker = listItem(paragraph)?.let { appearance(props).copy(text = it.marker) }
                     officeLayout(listOfNotNull(marker) + runs, (width - 9f).coerceAtLeast(1f),
                         officeAlignment(paragraph.child("pPr")?.child("jc")?.get("val").orEmpty()))
                 }
-                if (cell.descendants("drawing").any() || cell.children("tbl").isNotEmpty()) {
+                if (cell.descendants("drawing").any() || cell.contents("tbl").isNotEmpty()) {
                     notes.add("Some embedded table content was skipped.")
                 }
                 entries.add(WordTableCell(width, shade, content))

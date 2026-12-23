@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private val model: WorkspaceModel by viewModels()
     private var pendingExport: File? = null
     private var scanForPrintJob = false
+    private var paused = false
     private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val source = pendingExport
         pendingExport = null
@@ -124,8 +125,17 @@ class MainActivity : ComponentActivity() {
         model.startPrintPolling()
     }
 
+    override fun onPause() {
+        paused = true
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        // Results arrive before this. A picker that never answered must not block the next one. A window that was
+        // recreated behind an open picker, for example by turning the phone, is still waiting for its answer.
+        if (paused) model.pendingMode = null
+        model.resumeSharedFiles()
         model.subscriptions.refreshAccess()
     }
 
@@ -160,6 +170,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun browse(mode: SourceMode) {
+        if (model.pendingMode != null) return
         model.pendingMode = mode
         safelyLaunch("Couldn’t open Android’s file picker.", onFailure = { model.pendingMode = null }) {
             if (mode.multiple) filesPicker.launch(mode.mimeTypes())
@@ -168,6 +179,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun photos(mode: SourceMode) {
+        if (model.pendingMode != null) return
         model.pendingMode = mode
         safelyLaunch("Couldn’t open Android’s photo picker.", onFailure = { model.pendingMode = null }) {
             val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

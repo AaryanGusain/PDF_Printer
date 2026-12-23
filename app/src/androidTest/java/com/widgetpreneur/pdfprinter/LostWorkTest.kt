@@ -227,6 +227,19 @@ class LostWorkTest {
 
     // Rotation
 
+    @Test fun aPickerStaysConnectedWhenThePhoneIsTurned() {
+        home { model ->
+            // Android recreates the app behind the open photo picker.
+            onUi { model().pendingMode = SourceMode.IMAGES_TO_PDF }
+            recreate()
+            assertEquals(SourceMode.IMAGES_TO_PDF, model().pendingMode)
+            scenario?.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+            scenario?.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertNull("A picker that never answered no longer blocks the next one", model().pendingMode)
+        }
+    }
+
     @Test fun filesSavedByAnotherWindowAppearOnReturn() {
         home { model ->
             scenario?.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)

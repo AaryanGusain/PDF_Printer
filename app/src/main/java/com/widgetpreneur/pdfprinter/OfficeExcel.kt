@@ -6,12 +6,6 @@ import android.graphics.Paint
 import android.text.StaticLayout
 import java.io.File
 import java.io.PushbackReader
-import java.math.BigDecimal
-import java.text.NumberFormat
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kotlin.math.roundToInt
 
 internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: PdfPaper, notes: MutableSet<String>) {
     val part = office.mainPart("xl/workbook.xml")
@@ -65,7 +59,9 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
                 }
                 if (text.isNotEmpty() || style.fill != null) {
                     val numeric = value.toBigDecimalOrNull() != null && type in setOf("", "n", "b")
-                    nextCells[column] = SpreadsheetCell(text.take(32_767), style, numeric)
+                    val foreground = if (numeric && type != "b") looks.foreground(value, style.numberFormat) else null
+                    val look = if (foreground == null) style else style.copy(run = style.run.copy(foreground = foreground))
+                    nextCells[column] = SpreadsheetCell(text.take(32_767), look, numeric)
                 }
             }
             if (nextCells.isNotEmpty()) rows.add(SpreadsheetRow(rowNumber, row.number("ht"), nextCells))
@@ -202,33 +198,14 @@ private class SpreadsheetStyles(node: OfficeNode?, private val date1904: Boolean
 
     fun get(index: Int?) = appearances.getOrNull(index ?: 0) ?: SpreadsheetLook()
 
-    fun format(raw: String, style: Int): String {
-        if (style == 0) return raw
-        val value = raw.toBigDecimalOrNull() ?: return raw
-        val code = numbers[style].orEmpty().substringBefore(';').lowercase(Locale.ROOT)
-        val datePattern = code.replace(Regex("\"[^\"]*\"|\\\\.|\\[[^]]*]"), "")
-        val date = style in (14..17) || style == 22 || ('y' in datePattern && 'd' in datePattern)
-        if (date && value >= BigDecimal.ZERO && value < BigDecimal("2958466")) {
-            val serial = value.toLong()
-            val base = if (date1904) LocalDate.of(1904, 1, 1) else LocalDate.of(1899, 12, 31)
-            val offset = if (!date1904 && serial >= 60) serial - 1 else serial
-            return base.plusDays(offset).format(DateTimeFormatter.ISO_LOCAL_DATE)
-        }
-        val fractionalDigits = when (style) {
-            2, 4, 10, 40 -> 2
-            1, 3, 9, 38 -> 0
-            else -> code.substringAfter('.', "").takeWhile { it in "0#" }.length
-        }.coerceAtMost(12)
-        val percent = style == 9 || style == 10 || '%' in code
-        val currency = code.firstOrNull { it in "$€£¥" && it != '$' } ?: if (code.contains('$')) '$' else null
-        val grouping = style in setOf(3, 4, 37, 38, 39, 40) || "#," in code
-        if (!(percent || currency != null || grouping || style in 1..4 || fractionalDigits > 0)) return raw
-        val formatter = if (percent) NumberFormat.getPercentInstance(Locale.ROOT) else NumberFormat.getNumberInstance(Locale.ROOT)
-        formatter.isGroupingUsed = grouping
-        formatter.minimumFractionDigits = fractionalDigits
-        formatter.maximumFractionDigits = fractionalDigits
-        return (currency?.toString() ?: "") + formatter.format(value)
+    private val formats = mutableMapOf<Int, ExcelNumberFormat>()
+
+    private fun numberFormat(style: Int) = formats.getOrPut(style) {
+        ExcelNumberFormat(numbers[style]?.takeIf(String::isNotBlank) ?: excelBuiltInFormats[style] ?: "General", date1904)
     }
+
+    fun format(raw: String, style: Int): String = numberFormat(style).format(raw)
+    fun foreground(raw: String, style: Int): Int? = numberFormat(style).foreground(raw)
 }
 
 private class SpreadsheetPages(private val pages: OfficePages, private val paper: PdfPaper) {

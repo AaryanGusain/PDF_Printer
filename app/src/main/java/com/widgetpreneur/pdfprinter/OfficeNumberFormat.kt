@@ -206,7 +206,8 @@ internal class ExcelNumberFormat(code: String, private val date1904: Boolean = f
         "yellow" -> Color.YELLOW
         "magenta" -> Color.MAGENTA
         "cyan" -> Color.CYAN
-        else -> null
+        // [Color1] is the ninth entry: the first eight repeat.
+        else -> name.drop(5).toIntOrNull()?.takeIf { it in 1..56 && name.startsWith("color", ignoreCase = true) }?.let { officeColor(excelPalette[it + 7]) }
     }
 
     private fun comparison(text: String): Condition? {

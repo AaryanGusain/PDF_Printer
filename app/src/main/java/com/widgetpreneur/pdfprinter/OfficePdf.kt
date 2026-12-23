@@ -18,6 +18,7 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import android.util.Xml
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
@@ -336,6 +337,14 @@ internal fun officeColor(hex: String): Int? {
     val value = hex.trim().removePrefix("#")
     if (value.length != 6 && value.length != 8) return null
     return value.takeLast(6).toIntOrNull(16)?.let { Color.BLACK or it }
+}
+
+/** Lighter and darker variants of a theme colour change its luminance and keep its hue. */
+internal fun officeLuminance(color: Int, change: (Float) -> Float): Int {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(color, hsl)
+    hsl[2] = change(hsl[2]).coerceIn(0f, 1f)
+    return ColorUtils.HSLToColor(hsl)
 }
 
 internal fun officeFamily(name: String, default: String = "sans-serif"): String {

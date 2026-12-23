@@ -17,7 +17,8 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
         office.xml(it.target)?.children("si")?.map(::cellString)
     }.orEmpty()
     val styles = relations.firstOrNull { it.category == "styles" }?.let { office.xml(it.target) }
-    val looks = SpreadsheetStyles(styles, book.child("workbookPr")?.flag("date1904") == true)
+    val theme = relations.firstOrNull { it.category == "theme" }?.let { office.xml(it.target) }?.descendants("clrScheme")?.firstOrNull()
+    val looks = SpreadsheetStyles(styles, theme, book.child("workbookPr")?.flag("date1904") == true)
     val allSheets = book.child("sheets")?.children("sheet").orEmpty()
     val printAreas = book.child("definedNames")?.children("definedName").orEmpty()
         .filter { it["name"] == "_xlnm.Print_Area" }.associateBy { it["localSheetId"] }
@@ -57,7 +58,8 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
                 if (cell.child("f") != null && (value.isBlank() || value == "0" && type == "str")) {
                     notes.add("Some formulas had no saved result.")
                 }
-                if (text.isNotEmpty() || style.fill != null) {
+                // Blank cells painted white only hide the grid lines. They must not add pages.
+                if (text.isNotEmpty() || style.fill != null && (style.fill != Color.WHITE || style.border)) {
                     val numeric = value.toBigDecimalOrNull() != null && type in setOf("", "n", "b")
                     val foreground = if (numeric && type != "b") looks.foreground(value, style.numberFormat) else null
                     val look = if (foreground == null) style else style.copy(run = style.run.copy(foreground = foreground))
@@ -168,11 +170,23 @@ private data class SpreadsheetLook(
     val horizontal: String = "", val numberFormat: Int = 0,
 )
 
-private class SpreadsheetStyles(node: OfficeNode?, private val date1904: Boolean) {
-    private val colors = listOf(Color.BLACK, Color.WHITE, Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW,
-        Color.MAGENTA, Color.CYAN)
-    private fun color(node: OfficeNode?): Int? = node?.let {
-        officeColor(it["rgb"]) ?: colors.getOrNull(it["indexed"].toIntOrNull()?.rem(8) ?: -1)
+// The 64 indexed colours every workbook can refer to. The first eight are repeated.
+internal val excelPalette = ("000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF " +
+    "800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF " +
+    "000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 " +
+    "3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333").split(' ')
+
+private class SpreadsheetStyles(node: OfficeNode?, theme: OfficeNode?, private val date1904: Boolean) {
+    private val palette = node?.child("colors")?.child("indexedColors")?.children("rgbColor")?.map { it["rgb"] }?.takeIf { it.isNotEmpty() }
+        ?: excelPalette
+    private val themeColors = listOf("lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink")
+        .map { name -> theme?.child(name)?.children?.firstOrNull()?.let { officeColor(it["lastClr"].ifEmpty { it["val"] }) } }
+    private fun color(node: OfficeNode?): Int? {
+        if (node == null) return null
+        val base = officeColor(node["rgb"]) ?: node["theme"].toIntOrNull()?.let(themeColors::getOrNull)
+            ?: node["indexed"].toIntOrNull()?.let(palette::getOrNull)?.let(::officeColor) ?: return null
+        val tint = node.number("tint")?.coerceIn(-1f, 1f) ?: return base
+        return officeLuminance(base) { if (tint < 0) it * (1 + tint) else it * (1 - tint) + tint }
     }
     private val fonts = node?.child("fonts")?.children("font").orEmpty().map { font ->
         OfficeRun("", size = (font.child("sz")?.number("val") ?: 10f).coerceIn(5f, 60f),
@@ -183,6 +197,8 @@ private class SpreadsheetStyles(node: OfficeNode?, private val date1904: Boolean
     }
     private val fills = node?.child("fills")?.children("fill").orEmpty().map { fill ->
         fill.child("patternFill")?.takeIf { it["patternType"] == "solid" }?.let { color(it.child("fgColor")) }
+            // One colour of the gradient keeps white headings readable.
+            ?: color(fill.child("gradientFill")?.child("stop")?.child("color"))
     }
     private val borders = node?.child("borders")?.children("border").orEmpty().map { border ->
         border.children.any { it["style"].isNotEmpty() }

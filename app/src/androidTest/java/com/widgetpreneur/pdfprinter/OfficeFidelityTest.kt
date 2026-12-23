@@ -74,6 +74,37 @@ class OfficeFidelityTest {
         assertTrue("The loss is not red", hasColor(red, Color.RED))
     }
 
+    @Test fun excelIndexedAndThemeColoursKeepTheirMeaning() {
+        val pdf = convert(sheet(
+            styles = """<fonts><font><sz val="11"/></font><font><color theme="0"/></font></fonts>
+                <fills><fill><patternFill patternType="none"/></fill>
+                <fill><patternFill patternType="solid"><fgColor indexed="22"/></patternFill></fill>
+                <fill><patternFill patternType="solid"><fgColor indexed="48"/></patternFill></fill>
+                <fill><patternFill patternType="solid"><fgColor theme="9" tint="0.79998168889431442"/></patternFill></fill></fills>
+                <cellXfs><xf fillId="0"/><xf fillId="1"/><xf fillId="2"/><xf fillId="3"/></cellXfs>""",
+            rows = (1..3).joinToString("") { """<row r="$it" ht="40"><c r="A$it" s="$it" t="str"><v>x</v></c></row>""" },
+            theme = """<a:theme xmlns:a="urn:a"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>
+                <a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+                <a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
+                <a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+                <a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme></a:themeElements></a:theme>"""))
+        assertColor("indexed 22 is 25% grey", 0xFFC0C0C0.toInt(), pixel(pdf, 74f, 105f))
+        assertColor("indexed 48 is light blue", 0xFF3366FF.toInt(), pixel(pdf, 74f, 145f))
+        assertColor("Accent 6, lighter 80%", 0xFFE2EFDA.toInt(), pixel(pdf, 74f, 185f))
+        val gradient = convert(sheet("""<fills><fill><gradientFill degree="90"><stop position="0"><color rgb="FF4472C4"/></stop><stop position="1"><color rgb="FF000000"/></stop></gradientFill></fill></fills>
+            <cellXfs><xf fillId="0"/></cellXfs>""", """<row r="1" ht="40"><c r="A1" s="0" t="str"><v>x</v></c></row>"""))
+        assertColor("first colour of the gradient", 0xFF4472C4.toInt(), pixel(gradient, 74f, 105f))
+        val painted = convert(sheet("""<fills><fill/><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill></fills>
+            <cellXfs><xf fillId="0"/><xf fillId="1"/></cellXfs>""", (1..200).joinToString("") { """<row r="$it"><c r="A$it" s="1"${if (it == 1) " t=\"str\"><v>x</v></c>" else "/>"}</row>""" }))
+        assertEquals("White blank cells added pages", 1, engine.load(painted).use { it.numberOfPages })
+        val boxes = convert(sheet("""<fills><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill></fills>
+            <borders><border><left style="thin"/></border></borders><cellXfs><xf fillId="0" borderId="0"/></cellXfs>""",
+            """<row r="1" ht="40"><c r="A1" s="0" t="str"><v>x</v></c></row><row r="2" ht="40"><c r="A2" s="0"/></row>"""))
+        val left = engine.thumbnail(boxes, 0, 792).let { page -> (115..145).count { y -> (30..38).any { x -> Color.red(page.getPixel(x, y)) < 200 } } }
+        assertTrue("The empty box to fill in is missing", left > 25)
+        assertEquals(0xFF008000.toInt(), ExcelNumberFormat("[Color10]0;[Red]0").foreground("5"))
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

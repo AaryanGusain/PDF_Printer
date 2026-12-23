@@ -20,7 +20,8 @@ internal fun renderWord(office: OfficePackage, pages: OfficePages, paper: PdfPap
     val flow = OfficeFlow(pages, OfficeSheet(width, height, marginPoints("left", width), marginPoints("top", height),
         marginPoints("right", width), marginPoints("bottom", height)))
     val styles = relations.firstOrNull { it.category == "styles" }?.let { office.xml(it.target) }
-    val renderer = WordLayout(office, flow, styles, relations.associate { it.id to it.target }, notes)
+    val numbering = relations.firstOrNull { it.category == "numbering" }?.let { office.xml(it.target) }
+    val renderer = WordLayout(office, flow, styles, numbering, relations.associate { it.id to it.target }, notes)
     for (element in body.children) {
         when (element.name) {
             "p" -> renderer.paragraph(element)
@@ -57,11 +58,64 @@ private fun OfficeNode.graphic(): OfficeNode = if (name != "AlternateContent") t
 private fun OfficeNode.textBoxes(): List<OfficeNode> =
     if (name == "txbxContent") listOf(this) else children.flatMap { it.textBoxes() }
 
-private class WordLayout(private val office: OfficePackage, private val flow: OfficeFlow, styles: OfficeNode?,
+private data class WordListItem(val marker: String, val indent: OfficeNode?)
+
+/** Counts numbered paragraphs the way numbering.xml describes them. */
+private class WordLists(numbering: OfficeNode?, private val styleById: Map<String, OfficeNode>) {
+    private val definitions = numbering?.children("abstractNum").orEmpty().associateBy { it["abstractNumId"] }
+    private val lists = numbering?.children("num").orEmpty().associateBy { it["numId"] }
+    private val counters = mutableMapOf<String, IntArray>()
+    private val restarted = mutableSetOf<String>()
+
+    fun next(properties: List<OfficeNode>, styleId: String): WordListItem? {
+        fun setting(name: String) = properties.asReversed().firstNotNullOfOrNull { it.child("numPr")?.child(name)?.get("val") }
+        val id = setting("numId") ?: return null
+        if (id == "0") return null
+        val list = lists[id]
+        var definition = definitions[list?.child("abstractNumId")?.get("val")]
+        definition?.child("numStyleLink")?.get("val")?.let { link ->
+            val linked = styleById[link]?.child("pPr")?.child("numPr")?.child("numId")?.get("val")
+            definition = definitions[lists[linked]?.child("abstractNumId")?.get("val")] ?: definition
+        }
+        val overrides = list?.children("lvlOverride").orEmpty().associateBy { it["ilvl"].toIntOrNull() }
+        val levels = definition?.children("lvl").orEmpty().associateBy { it["ilvl"].toIntOrNull() } +
+            overrides.mapNotNull { (level, change) -> change.child("lvl")?.let { level to it } }
+        val level = (setting("ilvl")?.toIntOrNull() ?: levels.entries.firstOrNull { it.value.child("pStyle")?.get("val") == styleId }?.key ?: 0)
+            .coerceIn(0, 8)
+        val shape = levels[level] ?: return WordListItem("•  ", null)
+
+        fun first(at: Int) = overrides[at]?.child("startOverride")?.get("val")?.toIntOrNull()
+            ?: levels[at]?.child("start")?.get("val")?.toIntOrNull() ?: 1
+        val counts = counters.getOrPut(definition?.get("abstractNumId") ?: id) { IntArray(9) { UNUSED } }
+        if (overrides.values.any { it.child("startOverride") != null } && restarted.add(id)) counts.fill(UNUSED)
+        for (parent in 0 until level) if (counts[parent] == UNUSED) counts[parent] = first(parent)
+        counts[level] = if (counts[level] == UNUSED) first(level) else counts[level] + 1
+        counts.fill(UNUSED, level + 1, counts.size)
+
+        val format = shape.child("numFmt")?.get("val").orEmpty()
+        val template = shape.child("lvlText")?.get("val").orEmpty()
+        val marker = when (format) {
+            "none" -> ""
+            // Bullets usually point into Symbol or Wingdings, which Android does not have.
+            "bullet" -> if (template.isEmpty()) "" else if (template == "o") "◦" else if (template[0] in '\uE000'..'\uF8FF') "•" else template
+            else -> template.replace(Regex("%([1-9])")) { match ->
+                val at = match.groupValues[1].toInt() - 1
+                val style = if (shape.child("isLgl")?.isOn() == true) "decimal" else levels[at]?.child("numFmt")?.get("val").orEmpty()
+                officeNumber(counts[at].coerceAtLeast(0), style)
+            }
+        }
+        return WordListItem(if (marker.isEmpty()) "" else "$marker  ", shape.child("pPr"))
+    }
+
+    private companion object { const val UNUSED = Int.MIN_VALUE }
+}
+
+private class WordLayout(private val office: OfficePackage, private val flow: OfficeFlow, styles: OfficeNode?, numbering: OfficeNode?,
                          private val targets: Map<String, String>, private val notes: MutableSet<String>) {
     private val defaultRun = styles?.child("docDefaults")?.child("rPrDefault")?.child("rPr")
     private val styleById = styles?.children("style").orEmpty().associateBy { it["styleId"] }
     private val defaultParagraph = styleById.values.firstOrNull { it["type"] == "paragraph" && it.flag("default") }
+    private val lists = WordLists(numbering, styleById)
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFADB5C5.toInt(); strokeWidth = .55f }
     private val fill = Paint()
 
@@ -69,7 +123,11 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
         val property = node.child("pPr")
         val chosenStyle = styleById[property?.child("pStyle")?.get("val")] ?: defaultParagraph
         val style = chain(chosenStyle)
-        val properties = style.mapNotNull { it.child("pPr") } + listOfNotNull(property)
+        val styled = style.mapNotNull { it.child("pPr") }
+        val listed = listItem(node)
+        // Direct formatting wins over the list level, and the list level wins over the style it was added to.
+        val properties = if (property?.child("numPr") != null) styled + listOfNotNull(listed?.indent, property)
+            else listOfNotNull(listed?.indent) + styled + listOfNotNull(property)
         val runDefaults = listOfNotNull(defaultRun) + style.mapNotNull { it.child("rPr") }
         fun p(name: String) = properties.asReversed().firstNotNullOfOrNull { it.child(name) }
         if (p("pageBreakBefore")?.isOn() == true) flow.newPage()
@@ -80,8 +138,8 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
         flow.space((spacing?.number("before") ?: 0f).div(20f).coerceIn(0f, 100f))
         val alignment = officeAlignment(p("jc")?.get("val").orEmpty())
         val text = mutableListOf<OfficeRun>()
-        val list = p("numPr")
-        if (list != null) text += OfficeRun("•  ")
+        if (listed != null) text += appearance(runDefaults).copy(text = listed.marker)
+        text.removeAll { it.text.isEmpty() }
         var used = false
         fun drawText() {
             if (text.isEmpty()) return
@@ -131,6 +189,12 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
         flow.space((spacing?.number("after")?.div(20f) ?: 5f).coerceIn(0f, 100f))
     }
 
+    private fun listItem(paragraph: OfficeNode): WordListItem? {
+        val property = paragraph.child("pPr")
+        val style = styleById[property?.child("pStyle")?.get("val")] ?: defaultParagraph
+        return lists.next(chain(style).mapNotNull { it.child("pPr") } + listOfNotNull(property), style?.get("styleId").orEmpty())
+    }
+
     fun table(node: OfficeNode) {
         val rows = node.children("tr")
         val grid = node.child("tblGrid")?.children("gridCol")?.map { (it.number("w") ?: 1200f).coerceAtLeast(20f) }.orEmpty()
@@ -153,7 +217,8 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
                         val text = run.children("t").joinToString("") { it.text }
                         appearance(props + listOfNotNull(run.child("rPr"))).copy(text = text)
                     }.toList()
-                    officeLayout(runs, (width - 9f).coerceAtLeast(1f),
+                    val marker = listItem(paragraph)?.let { appearance(props).copy(text = it.marker) }
+                    officeLayout(listOfNotNull(marker) + runs, (width - 9f).coerceAtLeast(1f),
                         officeAlignment(paragraph.child("pPr")?.child("jc")?.get("val").orEmpty()))
                 }
                 if (cell.descendants("drawing").any() || cell.children("tbl").isNotEmpty()) {

@@ -148,6 +148,22 @@ class OfficeFidelityTest {
         assertTrue(text, "Before" in lines)
     }
 
+    @Test fun wordNumberedListsKeepTheirNumbers() {
+        fun item(text: String, level: Int = 0, id: Int = 1) =
+            """<w:p><w:pPr><w:numPr><w:ilvl w:val="$level"/><w:numId w:val="$id"/></w:numPr></w:pPr><w:r><w:t>$text</w:t></w:r></w:p>"""
+        fun level(index: Int, format: String, text: String) = """<w:lvl w:ilvl="$index"><w:start w:val="1"/><w:numFmt w:val="$format"/>
+            <w:lvlText w:val="$text"/><w:pPr><w:ind w:left="${720 * (index + 1)}" w:hanging="360"/></w:pPr></w:lvl>"""
+        val numbering = """<w:numbering xmlns:w="urn:w"><w:abstractNum w:abstractNumId="4">${level(0, "decimal", "%1.")}${level(1, "lowerLetter", "%2)")}
+            ${level(2, "lowerRoman", "%1.%3")}</w:abstractNum><w:abstractNum w:abstractNumId="5">${level(0, "bullet", "\uF0B7")}</w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="4"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="5"/></w:num></w:numbering>"""
+        val text = text(word(item("Scope") + item("Payment") + item("Deposit", 1) + item("Balance", 1) + item("Termination") + item("Notice", 1) +
+            item("Deep", 2) + item("Dot", 0, 2) + item("Plain", 0, 0), numbering))
+        val lines = text.lines().map { it.trim().replace(Regex("\\s+"), " ") }
+        for (expected in listOf("1. Scope", "2. Payment", "a) Deposit", "b) Balance", "3. Termination", "a) Notice", "3.i Deep", "• Dot", "Plain")) {
+            assertTrue("$expected missing from $lines", expected in lines)
+        }
+    }
+
     // Fixtures
 
     private fun p(text: String) = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"

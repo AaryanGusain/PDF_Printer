@@ -383,6 +383,23 @@ internal fun officeFamily(name: String, default: String = "sans-serif"): String 
     }
 }
 
+/** A list number in Word's naming: decimal, lowerLetter, upperLetter, lowerRoman or upperRoman. */
+internal fun officeNumber(value: Int, format: String): String = when {
+    value < 1 -> value.toString()
+    format == "decimalZero" -> value.toString().padStart(2, '0')
+    format == "lowerLetter" || format == "upperLetter" -> {
+        // Lists run a to z, then aa, bb and so on.
+        val letter = 'a' + (value - 1) % 26
+        letter.toString().repeat(((value - 1) / 26 + 1).coerceAtMost(12))
+    }
+    format == "lowerRoman" || format == "upperRoman" -> {
+        var rest = value.coerceAtMost(3999)
+        listOf(1000 to "m", 900 to "cm", 500 to "d", 400 to "cd", 100 to "c", 90 to "xc", 50 to "l", 40 to "xl", 10 to "x", 9 to "ix",
+            5 to "v", 4 to "iv", 1 to "i").joinToString("") { (size, text) -> text.repeat(rest / size).also { rest %= size } }
+    }
+    else -> value.toString()
+}.let { if (format.startsWith("upper")) it.uppercase() else it }
+
 internal fun officeAlignment(value: String) = when (value) {
     "center", "ctr", "centerContinuous" -> Layout.Alignment.ALIGN_CENTER
     "right", "r", "end" -> Layout.Alignment.ALIGN_OPPOSITE

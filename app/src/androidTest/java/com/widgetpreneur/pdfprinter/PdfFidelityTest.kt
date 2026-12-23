@@ -108,6 +108,17 @@ class PdfFidelityTest {
         }
     }
 
+    @Test fun dropdownPrintsTheChosenLabel() = runBlocking {
+        val source = form { form, page ->
+            val field = PDComboBox(form).apply { partialName = "Country"; setOptions(listOf("US", "IN"), listOf("United States", "India")) }
+            form.fields.add(field)
+            field.widgets.first().apply { rectangle = PDRectangle(50f, 640f, 260f, 24f); this.page = page; page.annotations.add(this) }
+        }
+        assertEquals(listOf("US" to "United States", "IN" to "India"), engine.readFill(source).fields.single().options)
+        val text = read(engine.saveFill(source, work.resolve("Filled.pdf"), mapOf("Country" to "US"), emptyList()))
+        assertTrue(text, "United States" in text)
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

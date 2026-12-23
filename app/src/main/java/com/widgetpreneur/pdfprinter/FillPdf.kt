@@ -25,6 +25,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
@@ -80,7 +81,7 @@ internal fun PdfEngine.readFill(file: File): FillSession = load(file).use { pdf 
             is PDTextField -> FillField(name, label, value, maxLength = field.maxLen.coerceAtLeast(0))
             is PDCheckBox -> FillField(name, label, if (field.isChecked) "yes" else "no", check = true)
             is PDChoice -> if (field.isMultiSelect) null else FillField(name, label, field.value.firstOrNull().orEmpty(),
-                options = field.optionsExportValues.ifEmpty { field.options }.zip(field.optionsDisplayValues.ifEmpty { field.options }))
+                options = field.choices())
             is PDRadioButton -> FillField(name, label, value,
                 options = field.onValues.sorted().map { it to it })
             else -> null
@@ -88,6 +89,9 @@ internal fun PdfEngine.readFill(file: File): FillSession = load(file).use { pdf 
     }
     FillSession(fields, permission.canModify())
 }
+
+/** The stored code of each option with the label people see. */
+private fun PDChoice.choices() = optionsExportValues.ifEmpty { options }.zip(optionsDisplayValues.ifEmpty { options })
 
 internal suspend fun PdfEngine.saveFill(
     source: File, output: File, fields: Map<String, String>, marks: List<FillMark>,
@@ -113,6 +117,8 @@ internal suspend fun PdfEngine.saveFill(
             when (field) {
                 is PDCheckBox -> if (value == "yes") field.check() else field.unCheck()
                 is PDTextField -> field.show(pdf, value, { unicode }) { field.value = it }
+                // PDFBox draws whatever a dropdown is set to, so it gets the label. The code is not needed once the field is flattened.
+                is PDComboBox -> field.show(pdf, field.choices().firstOrNull { it.first == value }?.second ?: value, { unicode }) { field.setValue(it) }
                 is PDChoice -> field.show(pdf, value, { unicode }) { field.setValue(it) }
                 is PDRadioButton -> field.value = value
                 else -> throw FileProblem("This PDF contains an unsupported field.")

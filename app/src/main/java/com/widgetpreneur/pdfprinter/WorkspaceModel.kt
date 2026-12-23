@@ -117,10 +117,26 @@ internal fun Route.availableInMyFiles(): Boolean = when (this) {
     else -> false
 }
 
-class PdfMergeDraft(val shareId: String? = null) {
-    var files by mutableStateOf<List<File>>(emptyList())
+/** Work that exists nowhere else yet. Leaving one of these screens needs a confirmation. */
+internal val Route.unsaved: Boolean get() = when (this) {
+    is Route.Edit -> session.dirty
+    is Route.Fill -> session.dirty
+    is Route.Markup -> session.dirty
+    is Route.ContentEdit -> session.dirty
+    is Route.RedactPdf -> session.count > 0
+    is Route.PreparePrint -> setup.packet?.changed == true
+    is Route.Detail -> document.id == null
+    is Route.CreateTextPdf -> draft.changed
+    is Route.ImageOrder -> draft.changed
+    is Route.Merge -> draft.changed
+    else -> false
+}
+
+class PdfMergeDraft(val shareId: String? = null, private val initial: List<File> = emptyList()) {
+    var files by mutableStateOf(initial)
         private set
     val staged = mutableListOf<File>()
+    val changed get() = files != initial
 
     fun add(inputs: List<File>, folder: File? = null) {
         files = (files + inputs).distinct()
@@ -597,6 +613,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
                 OpenDocument(saved.file, saved.kind, pageCount, saved.id)
             } finally { scratch.deleteRecursively() }
         }) { document ->
+            draft.markSaved()
             rememberOpened(document.id)
             if (draft.print || labels) push(Route.PreparePrint(PrintSetup(listOf(document.file), document.pages, document.title)))
             else push(detail(document))
@@ -1393,8 +1410,8 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
                 if (!outcome.session.canPlaceMarks && outcome.session.fields.isEmpty()) error = "This PDF doesn’t allow form changes."
                 else push(Route.Fill(outcome.document, outcome.session))
             }
-            is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id).apply {
-                add(outcome.batch.files, outcome.batch.directory)
+            is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id, outcome.batch.files).apply {
+                staged.add(outcome.batch.directory)
             }))
             is Outcome.MergeFiles -> (route as? Route.Merge)?.draft?.add(outcome.files, outcome.staged)
             is Outcome.ChoosePages -> push(Route.Extract(outcome.document))

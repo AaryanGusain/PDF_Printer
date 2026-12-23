@@ -28,10 +28,14 @@ class TextPdfDraft(
     val print: Boolean = false,
     val labels: Boolean = false,
 ) {
+    private var saved by mutableStateOf(initial)
     var text by mutableStateOf(initial)
+    val changed get() = text != saved
     var name by mutableStateOf(initialName)
     var paper by mutableStateOf(PdfPaper.LETTER)
     val fileName get() = cleanName(name.trim().let { if (it.endsWith(".pdf", true)) it.dropLast(4) else it }, 155)
+
+    fun markSaved() { saved = text }
 }
 
 @Composable

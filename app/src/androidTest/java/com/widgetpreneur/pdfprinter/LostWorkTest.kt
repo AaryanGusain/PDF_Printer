@@ -1,0 +1,187 @@
+package com.widgetpreneur.pdfprinter
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.print.PrintJobInfo
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+/** Work that used to disappear, files that were refused, and state that did not survive a rotation. */
+@RunWith(AndroidJUnit4::class)
+class LostWorkTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val access = app.getSharedPreferences("access", 0)
+    private val workspace = app.getSharedPreferences("workspace", 0)
+    private val library = DocumentLibrary(app)
+    private val engine = PdfEngine(app)
+    private val work = library.scratch()
+    private val tag = "Lost work " + UUID.randomUUID().toString().take(8)
+    private var previousAccess: Boolean? = null
+    private var previousState = mapOf<String, String?>()
+    private var previousIds = setOf<String>()
+
+    @Before fun openWorkspace() = runBlocking {
+        previousAccess = access.all["preview_unlocked"] as? Boolean
+        previousState = listOf("recents", "conversions", "pdf_reading_positions").associateWith { workspace.getString(it, null) }
+        previousIds = library.files().map { it.id }.toSet()
+        access.edit().putBoolean("preview_unlocked", true).commit()
+        Unit
+    }
+
+    @After fun restore() = runBlocking {
+        access.edit().apply { previousAccess?.let { putBoolean("preview_unlocked", it) } ?: remove("preview_unlocked") }.commit()
+        workspace.edit().apply { previousState.forEach { (key, value) -> putString(key, value) } }.commit()
+        library.files().filter { it.id !in previousIds }.forEach { library.delete(it.id) }
+        File(app.filesDir, "incoming-shares").listFiles().orEmpty()
+            .filter { batch -> batch.walkTopDown().any { it.name.startsWith(tag) } }.forEach { it.deleteRecursively() }
+        work.deleteRecursively()
+        Unit
+    }
+
+    // Back
+
+    @Test fun backAsksBeforeDiscardingAnUnsavedScan() {
+        val scan = makeTextPdf(work.resolve("$tag.pdf"))
+        home { model ->
+            onUi { model().push(Route.Detail(OpenDocument(scan, FileKind.PDF, 2))) }
+            visible("Review scan").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Discard unsaved changes?").assertIsDisplayed()
+            visible("Keep editing").performClick()
+            visible("Review scan").assertIsDisplayed()
+            visible("Save PDF").performClick()
+            compose.waitUntil(15_000) { (model().route as? Route.Detail)?.document?.id != null }
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Scan document").assertIsDisplayed()
+        }
+    }
+
+    @Test fun backAsksBeforeDiscardingTypedTextOnly() {
+        home { model ->
+            onUi { model().push(Route.CreateTextPdf(TextPdfDraft())) }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Scan document").assertIsDisplayed()
+            val draft = TextPdfDraft(initialName = tag)
+            onUi { model().push(Route.CreateTextPdf(draft)); draft.text = "Minutes of the meeting" }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Discard unsaved changes?").assertIsDisplayed()
+            visible("Keep editing").performClick()
+            onUi { model().createTextPdf(draft) }
+            compose.waitUntil(15_000) { model().route is Route.Detail }
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitUntil(15_000) { model().route is Route.CreateTextPdf }
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Scan document").assertIsDisplayed()
+        }
+    }
+
+    @Test fun backAsksBeforeDiscardingRearrangedPhotosAndMergeLists() {
+        val files = listOf("A", "B").map { makeTextPdf(work.resolve("$tag $it.pdf")) }
+        home { model ->
+            val draft = PdfMergeDraft()
+            onUi { model().push(Route.Merge(draft)) }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Scan document").assertIsDisplayed()
+            onUi { model().push(Route.Merge(draft)); draft.add(files) }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Discard unsaved changes?").assertIsDisplayed()
+            visible("Discard changes").performClick()
+            visible("Scan document").assertIsDisplayed()
+        }
+    }
+
+    private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(description).performTouchInput(gesture)
+        compose.waitForIdle()
+    }
+
+    private fun TouchInjectionScope.tapAt(x: Float, y: Float) { down(percentOffset(x, y)); advanceEventTime(60); up() }
+
+    private fun TouchInjectionScope.dragAcross(left: Float, right: Float, top: Float, bottom: Float = top) {
+        down(percentOffset(left, top))
+        for (step in 1..20) moveTo(percentOffset(left + (right - left) * step / 20, top + (bottom - top) * step / 20))
+        up()
+    }
+
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    private fun home(steps: (() -> WorkspaceModel) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { launched ->
+        scenario = launched
+        visible("Scan document").assertIsDisplayed()
+        model(launched)
+        steps { model(launched) }
+    }
+
+    private fun recreate() { scenario?.recreate(); compose.waitForIdle() }
+    private fun onUi(action: () -> Unit) { scenario?.onActivity { action() }; compose.waitForIdle() }
+
+    private fun model(scenario: ActivityScenario<MainActivity>): WorkspaceModel {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return checkNotNull(current)
+        scenario.onActivity { current = ViewModelProvider(it as ComponentActivity)[WorkspaceModel::class.java] }
+        return checkNotNull(current)
+    }
+    private var current: WorkspaceModel? = null
+
+    private fun uri(file: File): Uri = FileProvider.getUriForFile(app, app.packageName + ".files", file)
+
+    private fun share(uris: List<Uri>, mime: String): Intent = Intent(app, MainActivity::class.java).apply {
+        action = if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE
+        type = mime
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = ClipData.newRawUri("Test share", uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    }
+
+    private fun visible(text: String): SemanticsNodeInteraction {
+        compose.waitUntil(timeoutMillis = 15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onAllNodesWithText(text).onFirst()
+    }
+
+    private class NamedFile(private val file: File, private val shown: String, private val mime: String) : ContentProvider() {
+        override fun onCreate() = true
+        override fun getType(uri: Uri) = mime
+        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor =
+            MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(shown)) }
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+    }
+}

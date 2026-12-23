@@ -158,11 +158,7 @@ private fun Workspace(
     }
     var confirmBack by remember { mutableStateOf(false) }
     fun back() {
-        if ((route is Route.Edit && route.session.dirty) || (route is Route.Fill && route.session.dirty) ||
-            (route is Route.Markup && route.session.dirty) || (route is Route.ContentEdit && route.session.dirty) ||
-            (route is Route.RedactPdf && route.session.count > 0) || (route is Route.PreparePrint && route.setup.packet?.changed == true)) {
-            confirmBack = true
-        } else model.pop()
+        if (route?.unsaved == true) confirmBack = true else model.pop()
     }
     BackHandler(route != null) { back() }
 

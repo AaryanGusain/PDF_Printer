@@ -82,7 +82,7 @@ class DocumentEngineTest {
         try {
             assertTrue(rendered.width > rendered.height)
             val cx = rendered.width / 2
-            val cy = (rendered.height * .40f).toInt()
+            val cy = rendered.height / 2
             val visible = (cx - 3..cx + 3).any { x ->
                 (cy - 3..cy + 3).any { y ->
                     val pixel = rendered.getPixel(x, y)

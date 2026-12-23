@@ -158,7 +158,7 @@ private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, 
             val region = page.placement(note)
             val layer = overlays[note.id] ?: return@forEach
             val center = Offset(region.centerX() * size.width, region.centerY() * size.height)
-            drawTurned(layer, page.rotation.toFloat(), center, region.width() * size.width, region.height() * size.height)
+            drawTurned(layer, (page.rotation - note.angle).toFloat(), center, region.width() * size.width, region.height() * size.height)
         }
     }
 }

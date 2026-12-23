@@ -14,6 +14,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.LruCache
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -27,6 +28,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
+import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
@@ -37,10 +39,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** A text box in unrotated page coordinates. [angle] is the page rotation at which its text reads upright. */
 data class PdfNote(
     val id: String, val text: String,
-    val left: Float, val bottom: Float, val width: Float, val height: Float,
-)
+    val left: Float, val bottom: Float, val width: Float, val height: Float, val angle: Int = 0,
+) {
+    val uprightWidth: Float get() = if (angle % 180 != 0) height else width
+    val uprightHeight: Float get() = if (angle % 180 != 0) width else height
+}
 
 data class EditablePage(
     val source: Int, val rotation: Int, val originalRotation: Int,
@@ -58,11 +64,13 @@ data class EditablePage(
             270 -> (1f - viewY) to (1f - viewX)
             else -> viewX to (1f - viewY)
         }
-        val noteWidth = min(220f, width * .86f)
-        val noteHeight = max(32f, textLayout(text, noteWidth, 2f).height / 2f + 14).coerceAtMost(height * .90f)
+        val textWidth = min(220f, displayedWidth * .86f)
+        val textHeight = max(32f, textLayout(text, textWidth, 2f).height / 2f + 14).coerceAtMost(displayedHeight * .90f)
+        val noteWidth = if (turned) textHeight else textWidth
+        val noteHeight = if (turned) textWidth else textHeight
         val left = (x * width - noteWidth / 2).coerceIn(0f, max(0f, width - noteWidth)) + cropX
         val bottom = (y * height - noteHeight / 2).coerceIn(0f, max(0f, height - noteHeight)) + cropY
-        return PdfNote(id, text, left, bottom, noteWidth, noteHeight)
+        return PdfNote(id, text, left, bottom, noteWidth, noteHeight, rotation)
     }
 
     // PDF crop coordinates start at the lower-left. Compose places items from the upper-left.
@@ -88,6 +96,8 @@ data class EditSource(
 
 private const val NOTE_PREFIX = "PDFPrinter-"
 private const val TEXT_SIZE = 13f
+// Absent in text boxes saved by earlier versions, which were always laid out for an unrotated page.
+private val noteAngle = COSName.getPDFName("PDFPrinterAngle")
 
 /** A text box added in this app’s editor. */
 internal fun PDAnnotation.isTextBox() = annotationName?.startsWith(NOTE_PREFIX) == true
@@ -105,12 +115,12 @@ private fun textLayout(text: String, width: Float, scale: Float): StaticLayout {
 
 fun notePreviewBitmap(note: PdfNote): Bitmap {
     val scale = 2f
-    val bitmap = Bitmap.createBitmap(max(1, (note.width * scale).roundToInt()),
-        max(1, (note.height * scale).roundToInt()), Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(max(1, (note.uprightWidth * scale).roundToInt()),
+        max(1, (note.uprightHeight * scale).roundToInt()), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.drawColor(Color.rgb(233, 240, 255))
     canvas.translate(6 * scale, 7 * scale)
-    textLayout(note.text, note.width, scale).draw(canvas)
+    textLayout(note.text, note.uprightWidth, scale).draw(canvas)
     return bitmap
 }
 
@@ -427,12 +437,13 @@ class PdfEngine(context: Context) {
             val area = page.placement(note)
             val cx = area.centerX() * bitmap.width
             val cy = area.centerY() * bitmap.height
-            val w = if (page.turned) area.height() * bitmap.height else area.width() * bitmap.width
-            val h = if (page.turned) area.width() * bitmap.width else area.height() * bitmap.height
+            val turn = page.rotation - note.angle
+            val w = if (turn % 180 != 0) area.height() * bitmap.height else area.width() * bitmap.width
+            val h = if (turn % 180 != 0) area.width() * bitmap.width else area.height() * bitmap.height
             val image = notePreviewBitmap(note)
             try {
                 canvas.save()
-                canvas.rotate(page.rotation.toFloat(), cx, cy)
+                canvas.rotate(turn.toFloat(), cx, cy)
                 canvas.drawBitmap(image, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), paint)
             } finally {
                 canvas.restore()
@@ -445,7 +456,7 @@ class PdfEngine(context: Context) {
         if (notes.isEmpty()) return
         PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
             notes.forEach { note ->
-                content.drawImage(noteImage(document, note), note.left, note.bottom, note.width, note.height)
+                content.drawImage(noteImage(document, note), note.imagePlace(note.left, note.bottom))
             }
         }
         page.annotations = page.annotations.filterNot { it.isTextBox() }
@@ -456,6 +467,14 @@ class PdfEngine(context: Context) {
         return try { LosslessFactory.createFromImage(document, bitmap) } finally { bitmap.recycle() }
     }
 
+    /** Turns the picture against the page rotation, so that it reads upright on the rotated page. */
+    private fun PdfNote.imagePlace(x: Float, y: Float): Matrix = when (angle) {
+        90 -> Matrix(0f, height, -width, 0f, x + width, y)
+        180 -> Matrix(-width, 0f, 0f, -height, x + width, y + height)
+        270 -> Matrix(0f, -height, width, 0f, x, y + height)
+        else -> Matrix(width, 0f, 0f, height, x, y)
+    }
+
     private fun createNote(document: PDDocument, note: PdfNote): PDAnnotationRubberStamp {
         val image = noteImage(document, note)
 
@@ -464,11 +483,12 @@ class PdfEngine(context: Context) {
             bBox = PDRectangle(note.width, note.height)
         }
         PDPageContentStream(document, appearance).use { stream ->
-            stream.drawImage(image, 0f, 0f, note.width, note.height)
+            stream.drawImage(image, note.imagePlace(0f, 0f))
         }
         return PDAnnotationRubberStamp().apply {
             annotationName = NOTE_PREFIX + note.id
             contents = note.text
+            cosObject.setInt(noteAngle, note.angle)
             rectangle = PDRectangle(note.left, note.bottom, note.width, note.height)
             isPrinted = true
             this.appearance = PDAppearanceDictionary().apply { setNormalAppearance(appearance) }
@@ -485,7 +505,7 @@ class PdfEngine(context: Context) {
             if (!name.startsWith(NOTE_PREFIX)) return@mapNotNull null
             val bounds = annotation.rectangle ?: return@mapNotNull null
             PdfNote(name.removePrefix(NOTE_PREFIX), annotation.contents.orEmpty(),
-                bounds.lowerLeftX, bounds.lowerLeftY, bounds.width, bounds.height)
+                bounds.lowerLeftX, bounds.lowerLeftY, bounds.width, bounds.height, rotation(annotation.cosObject.getInt(noteAngle, 0)))
         }
         val normalizedRotation = rotation(rotation)
         return EditablePage(index, normalizedRotation, normalizedRotation, box.width, box.height,

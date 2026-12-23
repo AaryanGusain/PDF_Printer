@@ -119,6 +119,27 @@ class PdfFidelityTest {
         assertTrue(text, "United States" in text)
     }
 
+    @Test fun newTextOnARotatedPageReadsUpright() = runBlocking {
+        for (rotation in listOf(90, 180, 270)) {
+            val source = work.resolve("Rotated $rotation.pdf")
+            PDDocument().use { pdf -> pdf.addPage(PDPage(PDRectangle.LETTER).apply { this.rotation = rotation }); pdf.save(source) }
+            val page = engine.readEdits(source).pages.single()
+            val note = page.noteAt("Approved", .5f, .5f)
+            val placed = page.placement(note)
+            assertTrue("$rotation: the box should be wider than it is tall", placed.width() * page.displayedWidth > placed.height() * page.displayedHeight)
+            val edited = engine.saveEdit(source, listOf(page.copy(notes = listOf(note))), work.resolve("Edited $rotation.pdf"))
+            val printed = work.resolve("Printed $rotation.pdf")
+            printed.outputStream().use { engine.writePrintPages(edited, listOf(0), it) }
+            for (file in listOf(edited, printed)) assertUprightText(file, placed)
+            val reopened = engine.readEdits(edited).pages.single()
+            assertEquals(placed, reopened.placement(reopened.notes.single()).let { android.graphics.RectF(it) })
+            // Turning the page later turns the text with it.
+            val turned = reopened.copy(rotation = (rotation + 90) % 360)
+            val side = turned.placement(turned.notes.single())
+            assertTrue(side.width() * turned.displayedWidth < side.height() * turned.displayedHeight)
+        }
+    }
+
     @Test fun exportedImagesIncludeMarkup() = runBlocking {
         val source = makeTextPdf(work.resolve("Source.pdf"))
         val area = PageRegion(.4f, .4f, .6f, .6f)

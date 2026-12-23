@@ -47,7 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -176,12 +178,23 @@ private fun PhotoOptionsDialog(setup: PrintSetup, model: WorkspaceModel, onClose
     var cropOn by remember { mutableStateOf(false) }
     var turns by remember { mutableStateOf((draft.angle / 90f).roundToInt()) }
     var straighten by remember { mutableStateOf((draft.angle - turns * 90f).coerceIn(-15f, 15f)) }
+    val settings = draft.copy(angle = turns * 90f + straighten)
     val original = loadPreview(setup.sources.first()) { model.engine.thumbnail(setup.sources.first(), maximum = 750) }
     AlertDialog(onDismissRequest = onClose, title = { Text(if (setup.pages == 1) "Adjust photo" else "Adjust photos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 original.image?.let { image ->
-                    PhotoCropPreview(image, draft.crop, cropOn) { crop -> draft = draft.copy(crop = crop) }
+                    // Cropping happens on the whole upright photo. Otherwise this shows what will be printed.
+                    if (cropOn) PhotoCropPreview(image, draft.crop) { crop -> draft = draft.copy(crop = crop) }
+                    else {
+                        val adjusted by produceState(image, image, settings) {
+                            value = withContext(Dispatchers.Default) { adjustedPhoto(image, settings) }
+                        }
+                        Box(Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant).padding(5.dp)) {
+                            FittedPdfPage(adjusted, "Adjusted photo") {}
+                        }
+                    }
                 }
                 Text(if (cropOn) "Drag on the image to keep an area." else if (setup.pages == 1)
                     "Adjustments apply to the print copy." else "The same adjustments apply to every selected photo.",
@@ -203,21 +216,21 @@ private fun PhotoOptionsDialog(setup: PrintSetup, model: WorkspaceModel, onClose
             }
         },
         confirmButton = { TextButton(onClick = {
-            setup.options = setup.options.copy(photo = draft.copy(angle = turns * 90f + straighten))
+            setup.options = setup.options.copy(photo = settings)
             onClose()
         }) { Text("Apply") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
 }
 
 @Composable
-private fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, editing: Boolean, change: (PageRegion) -> Unit) {
+private fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, change: (PageRegion) -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    var start by remember(editing) { mutableStateOf<PagePoint?>(null) }
-    var drag by remember(editing) { mutableStateOf<PageRegion?>(null) }
+    var start by remember { mutableStateOf<PagePoint?>(null) }
+    var drag by remember { mutableStateOf<PageRegion?>(null) }
     Box(Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(14.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant).padding(5.dp)) {
         FittedPdfPage(bitmap, "Photo crop preview") {
-            val gesture = if (!editing) Modifier else Modifier.pointerInput(bitmap) {
+            val gesture = Modifier.pointerInput(bitmap) {
                 fun Offset.point() = PagePoint((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
                 detectStrokes(
                     onStart = { start = it.point() },
@@ -235,10 +248,8 @@ private fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, editing: Boolean,
                     PageRegion(0f, area.top, area.left, area.bottom), PageRegion(area.right, area.top, 1f, area.bottom))) {
                     paintRegion(shade, Color.Black.copy(alpha = .46f))
                 }
-                if (editing || area != PhotoPrintSettings().crop) {
-                    drawRect(accent, Offset(area.left * size.width, area.top * size.height),
-                        Size(area.width * size.width, area.height * size.height), style = Stroke(2.dp.toPx()))
-                }
+                drawRect(accent, Offset(area.left * size.width, area.top * size.height),
+                    Size(area.width * size.width, area.height * size.height), style = Stroke(2.dp.toPx()))
             }
         }
     }

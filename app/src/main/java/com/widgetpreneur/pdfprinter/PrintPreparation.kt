@@ -173,6 +173,15 @@ private fun turnedSize(width: Float, height: Float, degrees: Float): Pair<Float,
         (abs(cos(radians)) * height + abs(sin(radians)) * width).toFloat()
 }
 
+/** The picture as it will be printed: cropped, turned, brightened and filtered. */
+internal fun adjustedPhoto(bitmap: Bitmap, settings: PhotoPrintSettings): Bitmap {
+    val (width, height) = turnedSize(settings.crop.width * bitmap.width, settings.crop.height * bitmap.height, settings.angle)
+    return Bitmap.createBitmap(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
+        it.eraseColor(Color.WHITE)
+        renderPhoto(Canvas(it), RectF(0f, 0f, it.width.toFloat(), it.height.toFloat()), bitmap, PrintLayout(photo = settings))
+    }
+}
+
 private fun renderPhoto(canvas: Canvas, slot: RectF, bitmap: Bitmap, options: PrintLayout) {
     val crop = options.photo.crop.bounded()
     val x1 = (crop.left * bitmap.width).roundToInt().coerceIn(0, bitmap.width - 1)

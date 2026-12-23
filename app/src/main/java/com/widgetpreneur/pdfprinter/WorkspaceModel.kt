@@ -1066,7 +1066,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             val output = File(folder, "preview-print.pdf")
             if (packetPages == null) engine.composePrintPdf(setup.sources, output, options, selection, preview = true)
             else engine.composePrintPacket(packetPages, output, options, folder)
-            engine.thumbnail(output, 0, 1200)
+            engine.printSheet(output)
         } finally { folder.deleteRecursively() }
     }
 

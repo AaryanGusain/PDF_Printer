@@ -23,6 +23,7 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
@@ -88,6 +89,9 @@ data class EditSource(
 private const val NOTE_PREFIX = "PDFPrinter-"
 private const val TEXT_SIZE = 13f
 
+/** A text box added in this app’s editor. */
+internal fun PDAnnotation.isTextBox() = annotationName?.startsWith(NOTE_PREFIX) == true
+
 private fun textLayout(text: String, width: Float, scale: Float): StaticLayout {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(29, 53, 126)
@@ -113,7 +117,7 @@ fun notePreviewBitmap(note: PdfNote): Bitmap {
 class PdfEngine(context: Context) {
     private val cache = context.cacheDir
     private val library = DocumentLibrary(context.applicationContext)
-    private data class PreviewInfo(val pages: List<EditablePage>, val hasMarkup: Boolean, val protected: Boolean)
+    private data class PreviewInfo(val pages: List<EditablePage>, val hasMarkup: Boolean, val hasAnnotations: Boolean, val protected: Boolean)
     private val credentials = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     internal fun passwordFor(file: File): String? = credentials[previewKey(file)]
@@ -158,13 +162,16 @@ class PdfEngine(context: Context) {
         }
     }
 
-    fun thumbnail(file: File, page: Int = 0, maximum: Int = 1600): Bitmap =
+    fun thumbnail(file: File, page: Int = 0, maximum: Int = 1600, forOutput: Boolean = false): Bitmap =
         if (fileKind(file) == FileKind.IMAGE) decodeImage(file, maximum)
         else {
             val info = try { previewInfo(file) } catch (_: FileProblem) { null }
             if (info?.protected == true) renderProtected(file, page, maximum)
-            else previewRenderer(file, info).use { renderPage(it, page, maximum, info?.pages?.getOrNull(page)) }
+            else previewRenderer(file, info, forOutput = forOutput).use { renderPage(it, page, maximum, info?.pages?.getOrNull(page)) }
         }
+
+    /** The first sheet of a finished print file. What is still an annotation in it was not meant for paper. */
+    internal fun printSheet(file: File): Bitmap = openRenderer(file).use { renderPage(it, 0, 1200) }
 
     fun editorThumbnail(file: File, page: EditablePage): Bitmap =
         previewRenderer(file, previewInfo(file)).use { renderPage(it, page.source, 1600) }
@@ -195,12 +202,13 @@ class PdfEngine(context: Context) {
         return previewInfoCache.get(key) ?: load(file).use { document ->
             val pages = document.pages.toList()
             PreviewInfo(pages.mapIndexed { index, page -> page.editable(index) },
-                pages.any { page -> page.annotations.any { it.appMarkup() } }, document.isEncrypted).also { previewInfoCache.put(key, it) }
+                pages.any { page -> page.annotations.any { it.appMarkup() } },
+                pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, document.isEncrypted).also { previewInfoCache.put(key, it) }
         }
     }
 
-    private fun previewRenderer(file: File, info: PreviewInfo?, showMarkup: Boolean = true): PdfRenderer {
-        if (info?.hasMarkup != true) return openRenderer(file)
+    private fun previewRenderer(file: File, info: PreviewInfo?, showMarkup: Boolean = true, forOutput: Boolean = false): PdfRenderer {
+        if (info == null || !(if (showMarkup) info.hasAnnotations else info.hasMarkup)) return openRenderer(file)
         return synchronized(markupPreviews) {
             val key = previewKey(file) + ":" + showMarkup
             val ready = markupPreviews.get(key)?.takeIf { it.isFile }
@@ -209,11 +217,11 @@ class PdfEngine(context: Context) {
                 val folder = library.scratch()
                 try {
                     val preview = File(folder, "render-preview.pdf")
-                    // Ink and sticky notes render differently across Android versions.
-                    // Flatten app markup into a temporary rendering copy and keep the saved PDF editable.
+                    // Annotations render differently across Android versions, or not at all.
+                    // Flatten them into a temporary rendering copy and keep the saved PDF editable.
                     load(file).use { document ->
                         document.pages.forEach { page ->
-                            if (showMarkup) flattenMarkup(document, page)
+                            if (showMarkup) flattenAnnotations(document, page, printing = false)
                             else page.annotations = page.annotations.filterNot { it.appMarkup() }
                         }
                         document.save(preview)
@@ -221,7 +229,9 @@ class PdfEngine(context: Context) {
                     openRenderer(preview).also { markupPreviews.put(key, preview) }
                 } catch (failure: Exception) {
                     folder.deleteRecursively()
-                    throw failure
+                    if (forOutput || info.protected) throw failure
+                    // Without room for the copy the pages can still be read. Only the annotations are missing, which a saved file must not hide.
+                    openRenderer(file)
                 }
             }
         }
@@ -278,7 +288,7 @@ class PdfEngine(context: Context) {
             if (!document.currentAccessPermission.canExtractContent()) throw FileProblem("This PDF doesn’t allow exporting its pages.")
         }
         val info = previewInfo(file)
-        return previewRenderer(file, info).use { renderer ->
+        return previewRenderer(file, info, forOutput = true).use { renderer ->
             val width = max(2, renderer.pageCount.toString().length)
             val prefix = cleanName(file.nameWithoutExtension, 150)
             (0 until renderer.pageCount).map { index ->
@@ -320,7 +330,7 @@ class PdfEngine(context: Context) {
             }
             if (page.editable(edit.source).notes != edit.notes) {
                 if (!permission.canModifyAnnotations()) throw FileProblem("This PDF doesn’t allow annotations.")
-                val retained = page.annotations.filterNot { it.annotationName?.startsWith(NOTE_PREFIX) == true }
+                val retained = page.annotations.filterNot { it.isTextBox() }
                 page.annotations = retained + edit.notes.map { createNote(document, it) }
             }
         }
@@ -356,7 +366,7 @@ class PdfEngine(context: Context) {
         load(file).use { document ->
             requireFullPrintAccess(document)
             val chosenPages = indices.map { index -> document.getPage(index).let { it to it.editable(index).notes } }
-            val requiresFlattening = chosenPages.any { it.second.isNotEmpty() || it.first.annotations.any { mark -> mark.appMarkup() } }
+            val requiresFlattening = chosenPages.any { it.second.isNotEmpty() || it.first.annotations.any { mark -> mark.isDrawn(printing = true) } }
             if (!document.isEncrypted && !requiresFlattening && indices.size == document.numberOfPages && indices.withIndex().all { it.index == it.value }) {
                 file.inputStream().use { input ->
                     val buffer = ByteArray(64 * 1024)
@@ -376,7 +386,7 @@ class PdfEngine(context: Context) {
                 for ((page, notes) in chosenPages) {
                     coroutineContext.ensureActive()
                     flattenPrintNotes(document, page, notes)
-                    flattenMarkup(document, page)
+                    flattenAnnotations(document, page, printing = true)
                 }
                 if (document.isEncrypted) document.isAllSecurityToBeRemoved = true
                 document.save(sink)
@@ -394,7 +404,7 @@ class PdfEngine(context: Context) {
 
     internal fun flattenPrintArtwork(document: PDDocument, page: PDPage) {
         flattenPrintNotes(document, page, page.editable(0).notes)
-        flattenMarkup(document, page)
+        flattenAnnotations(document, page, printing = true)
     }
 
     private fun drawNotePreviews(bitmap: Bitmap, page: EditablePage) {
@@ -425,7 +435,7 @@ class PdfEngine(context: Context) {
                 content.drawImage(noteImage(document, note), note.left, note.bottom, note.width, note.height)
             }
         }
-        page.annotations = page.annotations.filterNot { it.annotationName?.startsWith(NOTE_PREFIX) == true }
+        page.annotations = page.annotations.filterNot { it.isTextBox() }
     }
 
     private fun noteImage(document: PDDocument, note: PdfNote): com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject {

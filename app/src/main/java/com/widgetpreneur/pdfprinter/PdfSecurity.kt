@@ -64,7 +64,7 @@ internal suspend fun PdfEngine.saveRedactedCopy(
         for (index in 0 until original.numberOfPages) {
             coroutineContext.ensureActive()
             val layout = PdfPageLayout(original.getPage(index))
-            val bitmap = thumbnail(source, index, 2700)
+            val bitmap = thumbnail(source, index, 2700, forOutput = true)
             try {
                 val paint = Paint().apply { color = Color.BLACK; isAntiAlias = false }
                 val canvas = Canvas(bitmap)

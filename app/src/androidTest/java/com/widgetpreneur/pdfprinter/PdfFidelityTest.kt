@@ -128,6 +128,78 @@ class PdfFidelityTest {
         assertClose("JPEG of the marked page", expected, pixel(engine.pdfToImages(marked, work).first(), area.center))
     }
 
+    @Test fun annotationsFromOtherAppsStayVisibleOnScreenInImagesAndOnPaper() = runBlocking {
+        val source = work.resolve("Stamped.pdf")
+        PDDocument().use { pdf ->
+            val page = PDPage(PDRectangle.LETTER).also(pdf::addPage)
+            // A stamp whose appearance box has its own origin and scale, as other editors write them.
+            val appearance = PDAppearanceStream(pdf).apply { resources = PDResources(); bBox = PDRectangle(10f, 20f, 50f, 25f) }
+            PDPageContentStream(pdf, appearance).use { it.setNonStrokingColor(0f, 0f, 1f); it.addRect(10f, 20f, 50f, 25f); it.fill() }
+            page.annotations.add(PDAnnotationRubberStamp().apply {
+                rectangle = PDRectangle(206f, 346f, 200f, 100f)
+                isPrinted = true
+                this.appearance = PDAppearanceDictionary().apply { setNormalAppearance(appearance) }
+            })
+            // A form field that was filled in elsewhere.
+            val form = PDAcroForm(pdf)
+            pdf.documentCatalog.acroForm = form
+            form.defaultResources = PDResources().apply { put(COSName.getPDFName("Helv"), PDType1Font.HELVETICA) }
+            form.defaultAppearance = "/Helv 24 Tf 0 g"
+            val field = PDTextField(form).apply { partialName = "Name" }
+            form.fields.add(field)
+            field.widgets.first().apply { rectangle = PDRectangle(206f, 640f, 200f, 40f); isPrinted = true; this.page = page; page.annotations.add(this) }
+            field.value = "Riley Parker"
+            pdf.save(source)
+        }
+        val inside = listOf(PagePoint(.36f, .46f), PagePoint(.5f, .5f), PagePoint(.64f, .54f))
+        val outside = listOf(PagePoint(.3f, .5f), PagePoint(.7f, .5f), PagePoint(.5f, .4f), PagePoint(.5f, .6f))
+        val printed = work.resolve("Printed.pdf")
+        engine.composePrintPdf(listOf(source), printed, PrintLayout(paper = PdfPaper.LETTER, margin = PdfMargin.NONE, perSheet = 1,
+            orientation = PrintRotation.PORTRAIT), listOf(0))
+        val original = work.resolve("Printed as is.pdf")
+        original.outputStream().use { engine.writePrintPages(source, listOf(0), it) }
+        for (file in listOf(printed, original, source, engine.pdfToImages(source, work).single())) {
+            inside.forEach { assertClose("${file.name} shows the stamp at $it", Color.BLUE, pixel(file, it)) }
+            outside.forEach { assertClose("${file.name} is blank at $it", Color.WHITE, pixel(file, it)) }
+            val page = engine.thumbnail(file, 0, 792)
+            try {
+                val ink = (210..400).sumOf { x -> (115..150).count { y -> Color.red(page.getPixel(x * page.width / 612, y * page.height / 792)) < 128 } }
+                assertTrue("${file.name} shows the filled-in field, found $ink dark pixels", ink > 200)
+            } finally { page.recycle() }
+        }
+    }
+
+    @Test fun printPreviewShowsOnlyWhatIsPrintedAndLeavesNoCopy() = runBlocking {
+        val source = form { form, page ->
+            val field = PDTextField(form).apply { partialName = "Name" }
+            form.fields.add(field)
+            field.widgets.first().apply { rectangle = PDRectangle(50f, 680f, 260f, 24f); this.page = page; page.annotations.add(this) }
+            field.value = "Screen only"
+        }
+        fun marks(bitmap: Bitmap) = try {
+            (52..308).sumOf { x -> (90..110).count { y -> Color.red(bitmap.getPixel(x * bitmap.width / 612, y * bitmap.height / 792)) < 128 } }
+        } finally { bitmap.recycle() }
+        assertTrue("The reader shows the field", marks(engine.thumbnail(source, 0, 1200)) > 40)
+        fun copies() = File(context.cacheDir, "transfers").walkTopDown().count { it.name == "render-preview.pdf" }
+        val before = copies()
+        val sheet = work.resolve("Sheet.pdf")
+        engine.composePrintPdf(listOf(source), sheet, PrintLayout(margin = PdfMargin.NONE), listOf(0), preview = true)
+        assertEquals("The field is not marked for printing", 0, marks(engine.printSheet(sheet)))
+        assertEquals("The preview left a copy behind", before, copies())
+    }
+
+    @Test fun aDamagedAnnotationDoesNotHideThePage() = runBlocking {
+        val marked = engine.saveMarkup(makeTextPdf(work.resolve("Source.pdf")), work.resolve("Marked.pdf"),
+            listOf(PdfMarkup.Ink(0, listOf(PagePoint(.2f, .3f), PagePoint(.8f, .3f)), MarkupColor.BLUE), PdfMarkup.Comment(0, PagePoint(.2f, .9f), "Check")))
+        val damaged = work.resolve("Damaged.pdf")
+        engine.load(marked).use { pdf ->
+            pdf.getPage(0).annotations.last().cosObject.setString(COSName.RECT, "broken")
+            pdf.save(damaged)
+        }
+        assertClose("the other annotation", pixel(marked, PagePoint(.5f, .3f)), pixel(damaged, PagePoint(.5f, .3f)))
+        assertTrue(pixel(damaged, PagePoint(.5f, .3f)) != Color.WHITE)
+    }
+
     @Test fun automaticOrientationFollowsTheFirstPhoto() = runBlocking {
         val wide = image("Wide.png", 400, 300) { drawColor(Color.RED) }
         val tall = image("Tall.png", 300, 400) { drawColor(Color.RED) }

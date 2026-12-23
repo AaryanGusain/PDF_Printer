@@ -43,7 +43,7 @@ internal suspend fun PdfEngine.exportEditable(source: File, output: File, format
             for (index in pages.indices) {
                 coroutineContext.ensureActive()
                 if (pages[index].isNotEmpty()) continue
-                val bitmap = thumbnail(source, index, maximum = 2300)
+                val bitmap = thumbnail(source, index, maximum = 2300, forOutput = true)
                 try {
                     val text = recognizer.readPage(bitmap, index)
                     val rows = mutableListOf<MutableList<PositionedWord>>()

@@ -288,15 +288,37 @@ private fun PDAnnotation.readMarkup(page: Int, rotation: Int): PdfMarkup? {
     }.getOrNull()
 }
 
-internal fun flattenMarkup(pdf: PDDocument, page: PDPage) {
-    val visible = page.annotations.filter { it.appMarkup() && it.getNormalAppearanceStream() != null }
+/**
+ * Whether other PDF apps show this annotation: highlights, stamps, comments and filled-in form fields.
+ * Android’s page renderer leaves all of them out, so they have to become part of the page first.
+ */
+internal fun PDAnnotation.isDrawn(printing: Boolean): Boolean =
+    !isHidden && (if (printing) isPrinted else !isNoView) && !isTextBox() && subtype != "Popup" &&
+        runCatching { normalAppearanceStream }.getOrNull() != null
+
+/** The appearance has its own origin, size and rotation. Its outer box is stretched onto the annotation’s rectangle. */
+private fun PDAnnotation.placement(appearance: PDAppearanceStream): Matrix? {
+    val target = rectangle ?: return null
+    val box = appearance.bBox ?: return null
+    val shape = PageRegion.around(listOf(box.lowerLeftX to box.lowerLeftY, box.upperRightX to box.lowerLeftY, box.lowerLeftX to box.upperRightY,
+        box.upperRightX to box.upperRightY).map { (x, y) -> appearance.matrix.transformPoint(x, y).let { PagePoint(it.x, it.y) } })
+    if (shape.width <= 0f || shape.height <= 0f) return null
+    val scaleX = target.width / shape.width
+    val scaleY = target.height / shape.height
+    return Matrix(scaleX, 0f, 0f, scaleY, target.lowerLeftX - shape.left * scaleX, target.lowerLeftY - shape.top * scaleY)
+}
+
+/** Draws the page’s annotations into the page itself. The app’s own text boxes are drawn separately. */
+internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean) {
+    val visible = page.annotations.filter { it.isDrawn(printing) }
     if (visible.isEmpty()) return
     PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
         visible.forEach { annotation ->
-            val appearance = annotation.getNormalAppearanceStream()
-            val box = annotation.rectangle
+            val appearance = annotation.normalAppearanceStream
+            // One annotation with a broken position must not cost the rest of the document.
+            val placement = runCatching { annotation.placement(appearance) }.getOrNull() ?: return@forEach
             content.saveGraphicsState()
-            content.transform(Matrix.getTranslateInstance(box.lowerLeftX, box.lowerLeftY))
+            content.transform(placement)
             content.drawForm(PDFormXObject(appearance.cosObject))
             content.restoreGraphicsState()
         }

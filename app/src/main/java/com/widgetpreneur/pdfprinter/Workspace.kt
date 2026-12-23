@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import java.io.File
 
 @Composable
@@ -127,7 +128,8 @@ internal fun PdfPrinterApp(
             })
     }
     model.busy?.let { message ->
-        AlertDialog(onDismissRequest = model::cancel, title = { Text(message) },
+        // A stray touch beside the dialog must not cancel minutes of work. Back and Cancel still do.
+        AlertDialog(onDismissRequest = model::cancel, properties = DialogProperties(dismissOnClickOutside = false), title = { Text(message) },
             text = { CircularProgressIndicator(Modifier.size(28.dp)) },
             confirmButton = { TextButton(onClick = model::cancel) { Text("Cancel") } })
     }

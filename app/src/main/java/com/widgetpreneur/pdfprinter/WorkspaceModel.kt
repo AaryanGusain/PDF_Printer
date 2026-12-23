@@ -1475,7 +1475,8 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
                 workMessage = null
                 completed(result)
             } catch (_: CancellationException) {
-                // Canceled operations leave the current screen available for another selection.
+                // Canceled operations leave the current screen available for another selection. The file may already be saved.
+                withContext(NonCancellable) { libraryState = withContext(Dispatchers.IO) { library.snapshot() } }
             } catch (problem: FileProblem) {
                 error = problem.message
             } catch (_: Exception) {

@@ -53,19 +53,40 @@ internal class PrinterConnections(context: Context) {
 internal data class NearbyPrinter(val name: String, val kind: NetworkDeviceKind, val info: NsdServiceInfo)
 private val serviceTypes = listOf("_ipp._tcp.", "_ipps._tcp.", "_uscan._tcp.", "_uscans._tcp.")
 
+/** Most devices announce a plain and a secure service under one name. That is one device, not two. */
+internal class NearbyDevices {
+    private val services = linkedMapOf<Pair<NetworkDeviceKind, String>, java.util.TreeMap<Int, NsdServiceInfo>>()
+
+    // The plain service comes first: printers usually sign their own certificates, which Android refuses.
+    val list get() = services.map { (device, found) -> NearbyPrinter(device.second, device.first, found.firstEntry()!!.value) }
+
+    fun found(type: String, info: NsdServiceInfo) {
+        services.getOrPut(key(type, info)) { java.util.TreeMap() }[serviceTypes.indexOf(type)] = info
+    }
+
+    fun lost(type: String, info: NsdServiceInfo) {
+        val key = key(type, info)
+        val rest = services[key] ?: return
+        rest.remove(serviceTypes.indexOf(type))
+        if (rest.isEmpty()) services.remove(key)
+    }
+
+    private fun key(type: String, info: NsdServiceInfo) =
+        (if (type.startsWith("_ipp")) NetworkDeviceKind.PRINTER else NetworkDeviceKind.SCANNER) to info.serviceName
+}
+
 internal fun nearbyPrinters(manager: NsdManager) = callbackFlow<List<NearbyPrinter>> {
-    val matches = linkedMapOf<String, NearbyPrinter>()
+    val matches = NearbyDevices()
     val listeners = serviceTypes.map { type ->
-        val kind = if (type.startsWith("_ipp")) NetworkDeviceKind.PRINTER else NetworkDeviceKind.SCANNER
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) = synchronized(matches) {
-                matches[type + info.serviceName] = NearbyPrinter(info.serviceName, kind, info)
-                trySend(matches.values.toList())
+                matches.found(type, info)
+                trySend(matches.list)
                 Unit
             }
             override fun onServiceLost(info: NsdServiceInfo) = synchronized(matches) {
-                matches.remove(type + info.serviceName)
-                trySend(matches.values.toList())
+                matches.lost(type, info)
+                trySend(matches.list)
                 Unit
             }
             override fun onDiscoveryStarted(type: String) = Unit

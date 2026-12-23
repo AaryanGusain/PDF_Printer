@@ -138,6 +138,37 @@ class LostWorkTest {
         }
     }
 
+    // Files and shares
+
+    @Test fun aSecondWindowLeavesTheFirstWindowsShareAlone() {
+        val photos = runBlocking { makeFixture(engine, work, "unused.pdf") }.let { listOf("Landscape.png", "Portrait.png") }
+            .mapIndexed { index, name -> File(work, "$tag $index.png").also { check(File(work, name).renameTo(it)) } }
+        val document = makeTextPdf(work.resolve("$tag.pdf"))
+        ActivityScenario.launch<MainActivity>(share(photos.map(::uri), "image/*")).use { first ->
+            scenario = first
+            visible("Arrange the images in PDF page order.").assertIsDisplayed()
+            // Android's share sheet starts another copy of the activity, with its own model, for every share.
+            val window = ViewModelStore()
+            val second = InstrumentationRegistry.getInstrumentation().run {
+                var created: WorkspaceModel? = null
+                runOnMainSync {
+                    created = ViewModelProvider(window, ViewModelProvider.AndroidViewModelFactory(app))[WorkspaceModel::class.java]
+                    created!!.receiveSharedFiles(listOf(uri(document)))
+                }
+                checkNotNull(created)
+            }
+            try {
+                compose.waitUntil(20_000) { second.route is Route.Detail && second.busy == null }
+                onUi { second.pop() }
+                Thread.sleep(1_500)
+                assertNull("Leaving the new share must not open the other window's draft", second.route)
+                val images = (model(first).route as Route.ImageOrder).draft.images
+                assertTrue(images.size == 2 && images.all { it.file.isFile })
+            } finally { InstrumentationRegistry.getInstrumentation().runOnMainSync { window.clear() } }
+            assertTrue((model(first).route as Route.ImageOrder).draft.images.all { it.file.isFile })
+        }
+    }
+
     private fun touchPage(description: String, gesture: TouchInjectionScope.() -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(description).performTouchInput(gesture)

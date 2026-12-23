@@ -34,10 +34,20 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
     private val root = File(context.filesDir, "incoming-shares")
     private val lock = Mutex()
 
+    /** Shares open in a window. Every share starts another window, and it must leave the files of the others alone. */
+    private companion object { val open = java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+    private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun claim(id: String): Boolean = open.add(id).also { if (it) claimed.add(id) }
+
+    /** Lets the next window pick up shares this one did not finish. */
+    fun release() { open.removeAll(claimed) }
+
     suspend fun ready(): List<SharedBatch> = lock.withLock {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { directory ->
-            if (directory.lastModified() < cutoff) {
+            if (directory.name in open) null
+            else if (directory.lastModified() < cutoff) {
                 directory.deleteRecursively()
                 null
             } else if (directory.name.startsWith('.')) null
@@ -45,7 +55,7 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
                 val files = directory.listFiles().orEmpty()
                     .sortedBy { it.name.toIntOrNull() ?: Int.MAX_VALUE }
                     .mapNotNull { it.listFiles()?.singleOrNull { file -> file.isFile } }
-                SharedBatch(directory, files).takeIf { files.isNotEmpty() }
+                SharedBatch(directory, files).takeIf { files.isNotEmpty() && claim(directory.name) }
             }
         }.sortedBy { it.directory.lastModified() }
     }
@@ -82,6 +92,7 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
             if (sources.size > 1 && FileKind.EDITABLE in kinds) throw FileProblem("Open one Office document at a time.")
             if (kinds.distinct().size != 1) throw FileProblem("Share PDFs and images in separate batches.")
             coroutineContext.ensureActive()
+            claim(id)
             if (!work.renameTo(ready)) throw FileProblem("Couldn’t prepare the shared files.")
             ready.setLastModified(System.currentTimeMillis())
             SharedBatch(ready, sources.map { File(ready, it.relativeTo(work).path) })

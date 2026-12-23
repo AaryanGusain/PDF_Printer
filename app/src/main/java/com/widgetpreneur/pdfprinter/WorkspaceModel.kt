@@ -1457,6 +1457,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         subscriptions.close()
+        inbox.release()
         engine.forgetPasswords()
         super.onCleared()
     }

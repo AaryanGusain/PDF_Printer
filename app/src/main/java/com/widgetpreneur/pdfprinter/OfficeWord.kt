@@ -52,6 +52,7 @@ private fun OfficeNode.runs(): Sequence<OfficeNode> = children.asSequence().flat
     when (node.name) {
         "r" -> sequenceOf(node) + node.children("ruby").asSequence().flatMap { it.child("rubyBase")?.runs().orEmpty() }
         "moveFrom" -> emptySequence()
+        "AlternateContent" -> node.versions().map { it.runs().toList() }.firstOrNull { it.isNotEmpty() }.orEmpty().asSequence()
         else -> node.runs()
     }
 }
@@ -61,17 +62,47 @@ private fun OfficeNode.plainText(): String = when (name) {
     "tab" -> "    "
     "br", "cr" -> "\n"
     "noBreakHyphen" -> "‑"
+    // Emoji are stored this way.
+    "AlternateContent" -> versions().map { version -> version.children.joinToString("") { it.plainText() } }.firstOrNull { it.isNotEmpty() }.orEmpty()
     else -> ""
 }
 
-/** Word stores newer drawings twice, once for current and once for older versions. */
+/** Word stores newer content twice, once for current and once for older versions. */
+private fun OfficeNode.versions(): List<OfficeNode> = listOfNotNull(child("Choice"), child("Fallback"))
+
 private fun OfficeNode.graphic(): OfficeNode = if (name != "AlternateContent") this
-    else listOfNotNull(child("Choice"), child("Fallback")).let { versions ->
-        versions.firstOrNull { it.textBoxes().isNotEmpty() || it.descendants("blip").any() } ?: versions.firstOrNull() ?: this
-    }
+    else versions().firstOrNull { it.textBoxes().isNotEmpty() || it.pictures().isNotEmpty() } ?: this
 
 private fun OfficeNode.textBoxes(): List<OfficeNode> =
     if (name == "txbxContent") listOf(this) else children.flatMap { it.textBoxes() }
+
+/** A part of a drawing that places what is in it by its own coordinates. */
+private class DrawingFrame(val area: RectF = RectF(0f, 0f, 1f, 1f), private val origin: OfficeNode? = null, private val extent: OfficeNode? = null) {
+    fun place(transform: OfficeNode?): RectF {
+        val width = extent?.number("cx") ?: 0f
+        val height = extent?.number("cy") ?: 0f
+        val at = transform?.child("off")
+        val size = transform?.child("ext")
+        if (at == null || size == null || width <= 0f || height <= 0f) return area
+        val left = area.left + ((at.number("x") ?: 0f) - (origin?.number("x") ?: 0f)) / width * area.width()
+        val top = area.top + ((at.number("y") ?: 0f) - (origin?.number("y") ?: 0f)) / height * area.height()
+        return RectF(left, top, left + (size.number("cx") ?: 0f) / width * area.width(), top + (size.number("cy") ?: 0f) / height * area.height())
+    }
+}
+
+/** The pictures of a drawing and the part of it each one covers. In groups and canvases every picture has its own place. */
+private fun OfficeNode.pictures(frame: DrawingFrame = DrawingFrame(), size: OfficeNode? = null): List<Pair<String, RectF>> {
+    fun inside(frame: DrawingFrame, size: OfficeNode?) = children.flatMap { it.pictures(frame, size) }
+    return when (name) {
+        "txbxContent" -> emptyList()
+        "blip" -> listOf(this["rel:embed"] to frame.area)
+        "inline", "anchor" -> inside(frame, child("extent"))
+        "wpc" -> inside(DrawingFrame(frame.area, extent = size), size)
+        "wgp", "grpSp" -> child("grpSpPr")?.child("xfrm").let { inside(DrawingFrame(frame.place(it), it?.child("chOff"), it?.child("chExt")), size) }
+        "pic", "wsp" -> inside(DrawingFrame(frame.place(child("spPr")?.child("xfrm"))), size)
+        else -> inside(frame, size)
+    }
+}
 
 private data class WordListItem(val marker: String, val indent: OfficeNode?)
 
@@ -124,6 +155,8 @@ private class WordLists(numbering: OfficeNode?, private val styleById: Map<Strin
 
     private companion object { const val UNUSED = Int.MIN_VALUE }
 }
+
+private const val MISSING_GRAPHICS = "Some Office drawings or embedded graphics could not be displayed."
 
 private class WordLayout(private val office: OfficePackage, private val flow: OfficeFlow, styles: OfficeNode?, numbering: OfficeNode?,
                          private val targets: Map<String, String>, private val notes: MutableSet<String>) {
@@ -183,12 +216,15 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
                     "drawing", "pict", "AlternateContent" -> {
                         val graphic = item.graphic()
                         val inside = graphic.textBoxes()
-                        if (inside.isNotEmpty()) boxes.addAll(inside)
-                        else {
+                        val pictures = graphic.pictures()
+                        val characters = item.plainText()
+                        boxes.addAll(inside)
+                        if (pictures.isNotEmpty()) {
                             drawText()
-                            image(graphic, start, flow.width - start - end)
+                            image(graphic, pictures, start, flow.width - start - end)
                             used = true
-                        }
+                        } else if (characters.isNotEmpty()) text.add(appearance.copy(text = characters))
+                        else if (inside.isEmpty()) notes.add(MISSING_GRAPHICS)
                     }
                     else -> item.plainText().let { if (it.isNotEmpty()) text.add(appearance.copy(text = it)) }
                 }
@@ -274,27 +310,26 @@ private class WordLayout(private val office: OfficePackage, private val flow: Of
         }
     }
 
-    private fun image(node: OfficeNode, indent: Float, room: Float) {
-        val embed = node.descendants("blip").firstOrNull()?.get("rel:embed")
-        val source = targets[embed]
-        val bitmap = source?.let(office::bitmap)
-        if (bitmap == null) {
-            notes.add("Some Office drawings or embedded graphics could not be displayed.")
-            return
-        }
+    private fun image(node: OfficeNode, pictures: List<Pair<String, RectF>>, indent: Float, room: Float) {
+        val bitmaps = pictures.mapNotNull { (id, place) -> targets[id]?.let(office::bitmap)?.let { it to place } }
+        if (bitmaps.size < pictures.size) notes.add(MISSING_GRAPHICS)
+        val first = bitmaps.firstOrNull()?.first ?: return
         try {
             val extent = node.descendants("extent").firstOrNull()
-            val width = extent?.number("cx")?.div(12700f) ?: bitmap.width * .75f
-            val height = extent?.number("cy")?.div(12700f) ?: bitmap.height * .75f
+            val width = extent?.number("cx")?.div(12700f) ?: first.width * .75f
+            val height = extent?.number("cy")?.div(12700f) ?: first.height * .75f
             if (width <= 0f || height <= 0f) return
             val scale = minOf(1f, room / width, flow.usableHeight / height)
             flow.block(height * scale) { canvas, y, visible ->
                 val x = flow.left + indent
-                canvas.drawBitmap(bitmap, null, RectF(x, y, x + width * scale, y + visible),
-                    Paint(Paint.FILTER_BITMAP_FLAG))
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                for ((bitmap, place) in bitmaps) {
+                    canvas.drawBitmap(bitmap, null, RectF(x + place.left * width * scale, y + place.top * visible,
+                        x + place.right * width * scale, y + place.bottom * visible), paint)
+                }
             }
             flow.space(4f)
-        } finally { bitmap.recycle() }
+        } finally { bitmaps.forEach { it.first.recycle() } }
     }
 
     private fun chain(style: OfficeNode?): List<OfficeNode> {

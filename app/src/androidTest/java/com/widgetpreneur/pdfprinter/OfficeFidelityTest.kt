@@ -148,6 +148,29 @@ class OfficeFidelityTest {
         assertTrue(text, "Before" in lines)
     }
 
+    @Test fun wordEmojiStayInTheirSentenceAndGroupedPicturesInTheirPlace() {
+        val emoji = """<mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="263A"/></mc:Choice>
+            <mc:Fallback><w:t>☺</w:t></mc:Fallback></mc:AlternateContent>"""
+        val sentence = "<w:p><w:r><w:t>Thanks </w:t></w:r><w:r>$emoji</w:r><w:r><w:t> see you</w:t></w:r></w:p>"
+        val text = text(word(sentence))
+        assertTrue(text, text.lines().any { "Thanks" in it && "see you" in it && "☺" in it })
+
+        fun picture(id: String, x: Int) = """<pic:pic><pic:blipFill><a:blip r:embed="$id"/></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="$x" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></pic:spPr></pic:pic>"""
+        val group = """<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wp:inline><wp:extent cx="${300 * 12700}" cy="${100 * 12700}"/><a:graphic><a:graphicData>
+            <wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="300" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="300" cy="100"/></a:xfrm></wpg:grpSpPr>
+            ${picture("rId2", 0)}${picture("rId3", 200)}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>"""
+        val canvas = """<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpc"><w:drawing><wp:inline><wp:extent cx="300" cy="100"/><a:graphic><a:graphicData>
+            <wpc:wpc>${picture("rId2", 0)}${picture("rId3", 200)}</wpc:wpc></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>"""
+            .replace(Regex("(cx|cy|x)=\"(\\d+)\"")) { "${it.groupValues[1]}=\"${it.groupValues[2].toInt() * 12700}\"" }
+        for (drawing in listOf(group, canvas)) {
+            val pdf = convert(word(drawing, media = listOf(Color.RED, Color.BLUE)))
+            assertColor("first picture", Color.RED, pixel(pdf, 72f + 50f, 72f + 50f))
+            assertColor("space between them", Color.WHITE, pixel(pdf, 72f + 150f, 72f + 50f))
+            assertColor("second picture", Color.BLUE, pixel(pdf, 72f + 250f, 72f + 50f))
+        }
+    }
+
     @Test fun wordNumberedListsKeepTheirNumbers() {
         fun item(text: String, level: Int = 0, id: Int = 1) =
             """<w:p><w:pPr><w:numPr><w:ilvl w:val="$level"/><w:numId w:val="$id"/></w:numPr></w:pPr><w:r><w:t>$text</w:t></w:r></w:p>"""

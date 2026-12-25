@@ -27,9 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal sealed interface DeviceReading {
     data class Printer(val status: PrinterStatus) : DeviceReading
@@ -40,39 +37,34 @@ internal sealed interface DeviceReading {
 fun PrinterDevicesScreen(model: WorkspaceModel) {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NsdManager::class.java) }
-    var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    var nearby by remember { mutableStateOf<List<NearbyPrinter>>(emptyList()) }
+    val search = remember(manager) { DeviceSearch(manager) }
+    var wanted by remember { mutableStateOf(false) }
+    val searching = search.state == DeviceSearch.State.SEARCHING
     var showAddress by remember { mutableStateOf(false) }
 
-    LaunchedEffect(searching) {
-        if (searching && manager != null) {
-            try { withTimeoutOrNull(9000L) { nearbyPrinters(manager).collect { nearby = it } } }
-            catch (canceled: CancellationException) { throw canceled }
-            catch (_: Exception) {}
-            searching = false
-            searched = true
-        }
+    if (wanted) LaunchedEffect(search) {
+        try { search.run() } finally { wanted = false }
     }
     FlowColumn {
         ActionRow(if (searching) "Stop searching" else "Find nearby devices", "Look for printers and AirScan scanners on Wi-Fi",
             Icons.Rounded.Search, tone = ActionTone.INDIGO) {
-            if (manager == null) model.error = "This Android device can’t look for nearby printers."
-            else searching = !searching
+            wanted = !searching
         }
         ActionRow("Add by address", "Use an IPP printer or AirScan address", Icons.Rounded.Add, tone = ActionTone.AQUA) {
             showAddress = true
         }
 
         if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (nearby.isNotEmpty()) {
+        if (search.devices.isNotEmpty()) {
             SectionLabel("Nearby devices")
-            for (device in nearby) ActionRow(device.name, device.kind.label,
+            for (device in search.devices) ActionRow(device.name, device.kind.label,
                 if (device.kind == NetworkDeviceKind.PRINTER) Icons.Rounded.Print else Icons.Rounded.DocumentScanner,
                 tone = ActionTone.MINT) {
                 if (manager != null) model.connectNetworkDevice(manager, device)
             }
-        } else if (searched && !searching) {
+        } else if (search.state == DeviceSearch.State.IMPOSSIBLE) {
+            EmptyCard("Couldn’t search", "Android can’t look for nearby printers right now. Try again later or add a device by address.")
+        } else if (search.state == DeviceSearch.State.DONE) {
             EmptyCard("No nearby devices found", "Connect your phone to the same Wi-Fi or add a device by address.")
         }
 

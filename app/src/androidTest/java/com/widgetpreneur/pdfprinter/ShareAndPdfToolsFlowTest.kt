@@ -89,6 +89,8 @@ class ShareAndPdfToolsFlowTest {
             visible("CONTINUE").performClick()
             visible("SCAN. SIGN.\nSEND.").assertIsDisplayed()
             visible("CONTINUE").performClick()
+            visible("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
+            visible("CONTINUE").performClick()
             visible("START 3-DAY FREE TRIAL").performClick()
             visible(tag).assertIsDisplayed()
             visible("Print").assertIsDisplayed()

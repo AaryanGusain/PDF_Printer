@@ -80,14 +80,16 @@ class WorkspaceFlowTest {
             try {
                 continueButton.performClick()
                 compose.mainClock.advanceTimeBy(350)
-                compose.onNodeWithText("PRINTER SETUP DEMO").assertIsDisplayed()
+                compose.onNodeWithText("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
                 compose.onNodeWithText("SEARCHING\nFOR PRINTER").assertIsDisplayed()
-                compose.mainClock.advanceTimeBy(2450)
-                compose.onNodeWithText("PRINTER\nFOUND").assertIsDisplayed()
-                compose.onNodeWithText("PRINTER SETUP DEMO").assertIsDisplayed()
+                // No time that passes may turn into a printer or into the page with the prices.
+                compose.mainClock.advanceTimeBy(30_000)
+                compose.onNodeWithText("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
+                compose.onNodeWithText("PRINTER\nFOUND").assertDoesNotExist()
             } finally {
                 compose.mainClock.autoAdvance = true
             }
+            visible("CONTINUE").performClick()
             visible("SUBSCRIPTION PREVIEW · EXAMPLE U.S. PRICES").assertIsDisplayed()
             visible("START 3-DAY FREE TRIAL").assertIsEnabled()
             visible("3 days free, then \$6.99 per week. Auto-renews. Cancel in Google Play.").assertIsDisplayed()

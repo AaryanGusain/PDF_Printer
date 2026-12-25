@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Xml
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -77,6 +81,7 @@ internal class NearbyDevices {
 
 internal fun nearbyPrinters(manager: NsdManager) = callbackFlow<List<NearbyPrinter>> {
     val matches = NearbyDevices()
+    val refused = java.util.concurrent.atomic.AtomicInteger()
     val listeners = serviceTypes.map { type ->
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) = synchronized(matches) {
@@ -91,13 +96,41 @@ internal fun nearbyPrinters(manager: NsdManager) = callbackFlow<List<NearbyPrint
             }
             override fun onDiscoveryStarted(type: String) = Unit
             override fun onDiscoveryStopped(type: String) = Unit
-            override fun onStartDiscoveryFailed(type: String, error: Int) = Unit
+            override fun onStartDiscoveryFailed(type: String, error: Int) {
+                if (refused.incrementAndGet() == serviceTypes.size) close(SearchRefused())
+            }
             override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
         }
         manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
         listener
     }
     awaitClose { listeners.forEach { runCatching { manager.stopServiceDiscovery(it) } } }
+}
+
+/** Android refuses to search when too many apps do it or its network service is not running. */
+private class SearchRefused : Exception()
+
+/** Looks for devices on the network for a few seconds. Whatever answers is listed at once. */
+internal class DeviceSearch(private val manager: NsdManager?) {
+    enum class State { IDLE, SEARCHING, DONE, IMPOSSIBLE }
+    var state by mutableStateOf(State.IDLE)
+        private set
+    var devices by mutableStateOf<List<NearbyPrinter>>(emptyList())
+        private set
+
+    suspend fun run() {
+        if (manager == null) { state = State.IMPOSSIBLE; return }
+        state = State.SEARCHING
+        devices = emptyList()
+        try {
+            withTimeoutOrNull(9_000L) { nearbyPrinters(manager).collect { devices = it } }
+            state = State.DONE
+        } catch (_: SearchRefused) {
+            state = State.IMPOSSIBLE
+        } catch (_: SecurityException) {
+            state = State.IMPOSSIBLE
+        } finally { if (state == State.SEARCHING) state = State.IDLE }
+    }
 }
 
 @Suppress("DEPRECATION")

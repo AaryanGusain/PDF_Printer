@@ -1,6 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
 import android.app.Application
+import android.content.IntentSender
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Build
@@ -406,6 +407,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             phase == SessionPhase.WORKSPACE && intakeJobs.isNotEmpty()
         }
     var scannerStarting by mutableStateOf(false)
+    /** The camera page of Play services, until the window that is on screen opens it. */
+    var scannerToOpen by mutableStateOf<IntentSender?>(null)
     var scannerMessage by mutableStateOf<String?>(null)
     var pendingMode: SourceMode? = null
     var awaitingExportDestination = false

@@ -115,6 +115,17 @@ class MainActivity : ComponentActivity() {
                         model.error = "Couldn’t open Android’s print sheet."
                     }
                 }
+                // Play services can answer after the phone was turned. Then this is a new window, and it opens the camera.
+                LaunchedEffect(model.scannerToOpen) {
+                    val scanner = model.scannerToOpen ?: return@LaunchedEffect
+                    model.scannerToOpen = null
+                    if (!model.hasPremiumAccess) return@LaunchedEffect
+                    try {
+                        scanLauncher.launch(IntentSenderRequest.Builder(scanner).build())
+                    } catch (_: Exception) {
+                        model.scannerMessage = "Couldn’t open the camera scanner. You can choose photos instead."
+                    }
+                }
                 PdfPrinterApp(
                     model = model,
                     browse = ::browse,
@@ -240,13 +251,7 @@ class MainActivity : ComponentActivity() {
             .addOnSuccessListener { sender ->
                 model.scannerStarting = false
                 val stillHere = if (printPacket == null) model.route is Route.Scan else model.currentPrintPacket === printPacket
-                if (stillHere && model.hasPremiumAccess && !isFinishing && !isDestroyed) {
-                    try {
-                        scanLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                    } catch (_: Exception) {
-                        model.scannerMessage = "Couldn’t open the camera scanner. You can choose photos instead."
-                    }
-                }
+                if (stillHere) model.scannerToOpen = sender
             }
             .addOnFailureListener {
                 model.scannerStarting = false

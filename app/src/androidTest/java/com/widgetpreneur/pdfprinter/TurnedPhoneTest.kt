@@ -1,11 +1,17 @@
 package com.widgetpreneur.pdfprinter
 
+import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -186,5 +192,31 @@ class TurnedPhoneTest : WorkspaceTest() {
             visible("http://192.168.1.20/eSCL").assertIsDisplayed()
             visible(NetworkDeviceKind.SCANNER.label).assertIsSelected()
         }
+    }
+
+    /** The camera is a page of Google Play services, which may answer after the window that asked is gone. */
+    @Test fun theCameraOpensAlsoWhenThePhoneIsTurnedAtOnce() = home {
+        fun inFront(): Boolean {
+            var state = Lifecycle.State.RESUMED
+            onActivity { state = (it as ComponentActivity).lifecycle.currentState }
+            return state == Lifecycle.State.RESUMED
+        }
+        fun closeCamera() = compose.waitUntil("The camera is closed", 20_000) {
+            if (!inFront()) InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            Thread.sleep(1_000)
+            inFront()
+        }
+        visible("Scan document").performClick()
+        compose.waitUntil(patience) { !inFront() || model.scannerMessage != null }
+        assumeTrue("This phone has the scanner of Google Play services", model.scannerMessage == null)
+        closeCamera()
+
+        val open = checkNotNull(visible("Open camera").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        // The turn is under way when the tap arrives, so the answer always finds the window closed that asked for it.
+        onActivity { it.recreate(); open() }
+        try {
+            compose.waitUntil("The camera is open", 15_000) { !inFront() || model.scannerMessage != null }
+            assertNull(model.scannerMessage)
+        } finally { closeCamera() }
     }
 }

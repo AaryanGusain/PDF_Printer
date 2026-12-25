@@ -8,8 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -59,7 +57,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
     val preview = if (!editing && content.isNotEmpty()) key(content, settings) {
         val result by produceState(PreviewBitmap()) {
             delay(150)
-            value = try { PreviewBitmap(model.printPreview(setup, settings, sheetPages, content)) }
+            value = try { PreviewBitmap(model.printPreview(setup, settings, sheetPages, packetPages = content)) }
             catch (canceled: CancellationException) { throw canceled }
             catch (_: Exception) { PreviewBitmap(missing = true) }
         }
@@ -129,14 +127,8 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                         Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (count > 1) {
-                        IconButton(enabled = position > 0, onClick = { if (editing) focus(position - 1) else sheetIndex = position - 1 }) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous $unit")
-                        }
-                        if (!editing) Text("${sheet + 1}/$count", style = MaterialTheme.typography.labelMedium)
-                        IconButton(enabled = position + 1 < count, onClick = { if (editing) focus(position + 1) else sheetIndex = position + 1 }) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next $unit")
-                        }
+                    if (count > 1) Steps(position, count, unit, if (editing) null else "${sheet + 1}/$count") {
+                        if (editing) focus(it) else sheetIndex = it
                     }
                 }
                 if (signature != null) Text("Tap the page to place your signature.", color = MaterialTheme.colorScheme.primary)
@@ -144,8 +136,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                     .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
                     when {
                         editing && page != null -> PrintPacketPagePreview(page, model, signature != null, ::placeSignature)
-                        preview.image != null -> FittedPdfPage(preview.image,
-                            if (sheet == 0) "First print sheet" else "Print sheet ${sheet + 1}") {}
+                        preview.image != null -> FittedPdfPage(preview.image, sheetName(sheet)) {}
                         content.isEmpty() -> Text("Enter a valid page range in Print options.")
                         else -> PreviewStatus(preview)
                     }

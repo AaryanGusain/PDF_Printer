@@ -95,9 +95,9 @@ class ContentAndPrintTest {
         val print = work.resolve("Collage.pdf")
         val red = png("Red.png", Color.RED)
         val green = png("Green.png", Color.GREEN)
-        val adjustment = PrintLayout(paper = PdfPaper.LETTER, perSheet = 2, photo = PhotoPrintSettings(
-            crop = PageRegion(.15f, .15f, .8f, .8f), angle = 8f, tone = PhotoTone.GRAYSCALE))
-        engine.composePrintPdf(listOf(red, green), print, adjustment, listOf(0, 1))
+        val adjustment = PrintLayout(paper = PdfPaper.LETTER, perSheet = 2)
+        val photo = PhotoPrintSettings(crop = PageRegion(.15f, .15f, .8f, .8f), angle = 8f, tone = PhotoTone.GRAYSCALE)
+        engine.composePrintPdf(listOf(red, green), print, adjustment, listOf(0, 1), photos = listOf(photo, photo))
         val preview = engine.thumbnail(print, 0, 600)
         try {
             val first = preview.getPixel(preview.width / 2, preview.height / 4)

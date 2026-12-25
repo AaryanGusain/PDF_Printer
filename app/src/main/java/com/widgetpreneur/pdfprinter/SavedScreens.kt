@@ -337,11 +337,12 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         fun page(page: PrintPacketPage) = json("path" to page.file.path, "page" to page.sourcePage, "id" to page.id.toString(),
             "signature" to page.signature?.let(::mark))
         val options = setup.options
-        val photo = options.photo
+        fun photo(photo: PrintPhoto) = json("path" to photo.file.path, "crop" to region(photo.settings.crop), "angle" to photo.settings.angle,
+            "tone" to photo.settings.tone.name, "brightness" to photo.settings.brightness)
         return screen("print", "sources" to setup.sources.paths(), "pages" to setup.pages, "title" to setup.title, "range" to setup.range,
             "scratch" to setup.scratch?.path, "protected" to setup.protectedInput, "paper" to options.paper?.name,
             "orientation" to options.orientation.name, "fit" to options.fit.name, "perSheet" to options.perSheet, "margin" to options.margin.name,
-            "crop" to region(photo.crop), "angle" to photo.angle, "tone" to photo.tone.name, "brightness" to photo.brightness,
+            "photos" to setup.photoList.map(::photo).toJson(),
             "packet" to setup.packet?.let { packet ->
                 json("saved" to packet.savedPages.map(::page).toJson(), "pages" to packet.pages.map(::page).toJson(),
                     "staged" to packet.staged.paths(), "pending" to picture(packet.pendingSignature),
@@ -550,9 +551,11 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             value.getBoolean("protected")).apply {
                 range = value.getString("range")
                 options = PrintLayout(value.text("paper")?.let(PdfPaper::valueOf), PrintRotation.valueOf(value.getString("orientation")),
-                    PrintFit.valueOf(value.getString("fit")), value.getInt("perSheet"), PdfMargin.valueOf(value.getString("margin")),
-                    PhotoPrintSettings(region(value.getJSONObject("crop")), value.float("angle"), PhotoTone.valueOf(value.getString("tone")),
-                        value.float("brightness")))
+                    PrintFit.valueOf(value.getString("fit")), value.getInt("perSheet"), PdfMargin.valueOf(value.getString("margin")))
+                photoList = value.getJSONArray("photos").objects().map {
+                    PrintPhoto(File(it.getString("path")), PhotoPrintSettings(region(it.getJSONObject("crop")), it.float("angle"),
+                        PhotoTone.valueOf(it.getString("tone")), it.float("brightness")))
+                }
                 packet = value.optJSONObject("packet")?.let { stored ->
                     PrintPacket(stored.packetPages("saved"), stored.packetPages("pages")).apply {
                         staged += stored.files("staged")

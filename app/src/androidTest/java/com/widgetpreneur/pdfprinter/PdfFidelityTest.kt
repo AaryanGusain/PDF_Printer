@@ -222,7 +222,7 @@ class PdfFidelityTest {
         fun copies() = File(context.cacheDir, "transfers").walkTopDown().count { it.name == "render-preview.pdf" }
         val before = copies()
         val sheet = work.resolve("Sheet.pdf")
-        engine.composePrintPdf(listOf(source), sheet, PrintLayout(margin = PdfMargin.NONE), listOf(0), preview = true)
+        engine.composePrintPdf(listOf(source), sheet, PrintLayout(margin = PdfMargin.NONE), listOf(0), sheet = 0)
         assertEquals("The field is not marked for printing", 0, marks(engine.printSheet(sheet)))
         assertEquals("The preview left a copy behind", before, copies())
     }
@@ -265,7 +265,8 @@ class PdfFidelityTest {
             engine.load(output).use { val box = it.getPage(0).mediaBox; assertEquals(photo.name, landscape, box.width > box.height) }
         }
         val turned = work.resolve("Turned.pdf")
-        engine.composePrintPdf(listOf(wide), turned, PrintLayout(paper = PdfPaper.LETTER, photo = PhotoPrintSettings(angle = 90f)), listOf(0))
+        engine.composePrintPdf(listOf(wide), turned, PrintLayout(paper = PdfPaper.LETTER), listOf(0),
+            photos = listOf(PhotoPrintSettings(angle = 90f)))
         engine.load(turned).use { val box = it.getPage(0).mediaBox; assertTrue("A photo turned 90 degrees is tall", box.height > box.width) }
         val pair = work.resolve("Pair.pdf")
         engine.composePrintPdf(listOf(wide, wide), pair, PrintLayout(paper = PdfPaper.LETTER, perSheet = 2), listOf(0, 1))

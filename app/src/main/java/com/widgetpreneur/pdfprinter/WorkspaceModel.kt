@@ -1321,12 +1321,15 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    internal suspend fun printPreview(setup: PrintSetup, options: PrintLayout, selection: List<Int>,
+    /** What lands on one sheet of paper. */
+    internal suspend fun printPreview(setup: PrintSetup, options: PrintLayout, selection: List<Int>, sheet: Int = 0,
                                       packetPages: List<PrintPacketPage>? = null) = withContext(Dispatchers.IO) {
+        val photos = setup.photoList
         val folder = library.scratch()
         try {
             val output = File(folder, "preview-print.pdf")
-            if (packetPages == null) engine.composePrintPdf(setup.sources, output, options, selection, preview = true)
+            if (packetPages == null) engine.composePrintPdf(photos.map { it.file }.ifEmpty { setup.sources }, output, options, selection,
+                sheet, photos.map { it.settings })
             else engine.composePrintPacket(packetPages, output, options, folder)
             engine.printSheet(output)
         } finally { folder.deleteRecursively() }
@@ -1336,12 +1339,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         if (!hasPremiumAccess) return
         val options = setup.options
         val packetPages = setup.packet?.pages?.let { pages -> selection.map(pages::get) }
+        val photos = setup.photoList
         perform("Preparing print job…", {
             val scratch = library.scratch()
             try {
                 val name = cleanName(setup.title, 155).ifEmpty { "Document" }
                 val output = File(scratch, name + ".pdf")
-                if (packetPages == null) engine.composePrintPdf(setup.sources, output, options, selection)
+                if (packetPages == null) engine.composePrintPdf(photos.map { it.file }.ifEmpty { setup.sources }, output, options, selection,
+                    photos = photos.map { it.settings })
                 else engine.composePrintPacket(packetPages, output, options, scratch)
                 val info = engine.printDocumentInfo(output)
                 val id = if (setup.protectedInput) java.util.UUID.randomUUID().toString() else printStore.archive(output)

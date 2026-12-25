@@ -44,8 +44,8 @@ class ManyPhotosTest {
         val photo = work.resolve("Quarters.png")
         photo.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val output = work.resolve("Quarters.pdf")
-        engine.composePrintPdf(listOf(photo), output, PrintLayout(PdfPaper.LETTER, PrintRotation.PORTRAIT, margin = PdfMargin.NONE,
-            photo = PhotoPrintSettings(crop = PageRegion(.25f, .25f, .75f, .75f), angle = 90f)), listOf(0))
+        engine.composePrintPdf(listOf(photo), output, PrintLayout(PdfPaper.LETTER, PrintRotation.PORTRAIT, margin = PdfMargin.NONE),
+            listOf(0), photos = listOf(PhotoPrintSettings(crop = PageRegion(.25f, .25f, .75f, .75f), angle = 90f)))
         val page = engine.thumbnail(output, 0, 792)
         val side = page.width / 4
         // A quarter turn to the right brings the lower left corner to the top left.

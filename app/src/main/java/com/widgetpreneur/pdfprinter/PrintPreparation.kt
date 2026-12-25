@@ -31,13 +31,15 @@ enum class PhotoTone(val label: String) { ORIGINAL("Color"), GRAYSCALE("Grayscal
 data class PhotoPrintSettings(val crop: PageRegion = PageRegion(0f, 0f, 1f, 1f), val angle: Float = 0f,
                               val tone: PhotoTone = PhotoTone.ORIGINAL, val brightness: Float = 0f)
 
+/** A photo in a print job. The changes are for paper only, the photo itself stays as it is. */
+data class PrintPhoto(val file: File, val settings: PhotoPrintSettings = PhotoPrintSettings())
+
 data class PrintLayout(
     val paper: PdfPaper? = null,
     val orientation: PrintRotation = PrintRotation.AUTO,
     val fit: PrintFit = PrintFit.FIT,
     val perSheet: Int = 1,
     val margin: PdfMargin = PdfMargin.NORMAL,
-    val photo: PhotoPrintSettings = PhotoPrintSettings(),
 )
 
 internal fun parsePrintRange(value: String, count: Int): List<Int> {
@@ -55,13 +57,15 @@ internal fun parsePrintRange(value: String, count: Int): List<Int> {
     return pages.toList()
 }
 
+/** Writes what is sent to the printer or, for a preview, only one [sheet] of it. [photos] holds the changes for each photo in [sources]. */
 internal suspend fun PdfEngine.composePrintPdf(
-    sources: List<File>, output: File, options: PrintLayout, selected: List<Int>, preview: Boolean = false,
+    sources: List<File>, output: File, options: PrintLayout, selected: List<Int>, sheet: Int? = null,
+    photos: List<PhotoPrintSettings> = emptyList(),
 ) {
     if (sources.isEmpty() || selected.isEmpty()) throw FileProblem("Select at least one page to print.")
     if (options.perSheet !in setOf(1, 2, 4)) throw FileProblem("Choose one, two, or four items per sheet.")
     val first = sources.first()
-    val jobPages = if (preview) selected.take(options.perSheet) else selected
+    val jobPages = if (sheet == null) selected else selected.chunked(options.perSheet)[sheet]
     when (fileKind(first)) {
         FileKind.PDF -> {
             val preserve = options.paper == null && options.perSheet == 1 && options.orientation == PrintRotation.AUTO &&
@@ -69,7 +73,13 @@ internal suspend fun PdfEngine.composePrintPdf(
             if (preserve) output.outputStream().use { writePrintPages(first, jobPages, it) }
             else layoutPdfForPrint(first, output, options, jobPages)
         }
-        FileKind.IMAGE -> layoutPhotosForPrint(sources, output, options, jobPages)
+        FileKind.IMAGE -> {
+            val pictures = sources.mapIndexed { index, file -> PrintPhoto(file, photos.getOrElse(index) { PhotoPrintSettings() }) }
+            val paper = options.copy(paper = options.paper ?: PdfPaper.LETTER)
+            // The first photo of the whole job decides, also when only a later sheet is laid out.
+            layoutPhotosForPrint(pictures, output, if (options.orientation != PrintRotation.AUTO) paper
+                else paper.copy(orientation = photoOrientation(pictures.photo(selected.first()), paper)), jobPages)
+        }
         else -> throw FileProblem("Convert this document to PDF before printing.")
     }
     check(output, FileKind.PDF)
@@ -126,28 +136,28 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
     document.save(output)
 }
 
-private suspend fun PdfEngine.layoutPhotosForPrint(sources: List<File>, output: File, options: PrintLayout,
+private fun List<PrintPhoto>.photo(index: Int) = getOrNull(index) ?: throw FileProblem("A selected image is unavailable.")
+
+private suspend fun PdfEngine.layoutPhotosForPrint(photos: List<PrintPhoto>, output: File, options: PrintLayout,
                                                    selected: List<Int>) {
     // One photo is in memory at a time. Android’s own PDF writer keeps every picture, uncompressed, until the last page.
     PDDocument(memoryUsage()).use { pdf ->
-        val settings = options.copy(paper = options.paper ?: PdfPaper.LETTER,
-            orientation = if (options.orientation == PrintRotation.AUTO) photoOrientation(sources, selected.first(), options) else options.orientation)
-        val sheet = sheetSize(settings, 0f, 0f)
+        val sheet = sheetSize(options, 0f, 0f)
         val slots = printSlots(sheet, options)
         val max = if (output.name.startsWith("preview-")) 1200 else 2200
         for (group in selected.chunked(options.perSheet)) {
             val page = PDPage(PDRectangle(sheet.width.roundToInt().toFloat(), sheet.height.roundToInt().toFloat())).also(pdf::addPage)
             PDPageContentStream(pdf, page).use { content ->
-                for ((slot, photo) in slots.zip(group)) {
+                for ((slot, index) in slots.zip(group)) {
                     coroutineContext.ensureActive()
-                    val bitmap = thumbnail(sources.getOrNull(photo) ?: throw FileProblem("A selected image is unavailable."),
-                        maximum = max)
-                    val shown = try { preparedPhoto(bitmap, options.photo) } catch (failure: Throwable) { bitmap.recycle(); throw failure }
+                    val photo = photos.photo(index)
+                    val bitmap = thumbnail(photo.file, maximum = max)
+                    val shown = try { preparedPhoto(bitmap, photo.settings) } catch (failure: Throwable) { bitmap.recycle(); throw failure }
                     try {
                         content.saveGraphicsState()
                         content.addRect(slot.left, page.mediaBox.height - slot.bottom, slot.width(), slot.height())
                         content.clip()
-                        content.drawImage(jpegPhoto(pdf, shown, .92f), photoPlace(slot, shown, options).onPaper(page.mediaBox.height))
+                        content.drawImage(jpegPhoto(pdf, shown, .92f), photoPlace(slot, shown, photo.settings.angle, options.fit).onPaper(page.mediaBox.height))
                         content.restoreGraphicsState()
                     } finally {
                         shown.recycle()
@@ -162,13 +172,13 @@ private suspend fun PdfEngine.layoutPhotosForPrint(sources: List<File>, output: 
 }
 
 /** Auto turns the paper the way that prints the first photo larger. Every sheet of a job has the same size. */
-private fun PdfEngine.photoOrientation(sources: List<File>, first: Int, options: PrintLayout): PrintRotation {
-    val bitmap = thumbnail(sources.getOrNull(first) ?: throw FileProblem("A selected image is unavailable."), maximum = 400)
+private fun PdfEngine.photoOrientation(first: PrintPhoto, options: PrintLayout): PrintRotation {
+    val bitmap = thumbnail(first.file, maximum = 400)
     val (width, height) = try {
-        turnedSize(options.photo.crop.width * bitmap.width, options.photo.crop.height * bitmap.height, options.photo.angle)
+        turnedSize(first.settings.crop.width * bitmap.width, first.settings.crop.height * bitmap.height, first.settings.angle)
     } finally { bitmap.recycle() }
     fun printed(orientation: PrintRotation): Float {
-        val slot = printSlots(sheetSize(options.copy(paper = options.paper ?: PdfPaper.LETTER, orientation = orientation), 0f, 0f), options).first()
+        val slot = printSlots(sheetSize(options.copy(orientation = orientation), 0f, 0f), options).first()
         return minOf(slot.width() / width, slot.height() / height)
     }
     return if (printed(PrintRotation.LANDSCAPE) > printed(PrintRotation.PORTRAIT)) PrintRotation.LANDSCAPE else PrintRotation.PORTRAIT
@@ -187,7 +197,7 @@ internal fun adjustedPhoto(bitmap: Bitmap, settings: PhotoPrintSettings): Bitmap
     return Bitmap.createBitmap(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
         it.eraseColor(Color.WHITE)
         val shown = preparedPhoto(bitmap, settings)
-        val place = photoPlace(RectF(0f, 0f, it.width.toFloat(), it.height.toFloat()), shown, PrintLayout(photo = settings))
+        val place = photoPlace(RectF(0f, 0f, it.width.toFloat(), it.height.toFloat()), shown, settings.angle, PrintFit.FIT)
         Canvas(it).apply {
             translate(place.centerX, place.centerY)
             rotate(place.degrees)
@@ -209,10 +219,10 @@ private data class PhotoPlace(val centerX: Float, val centerY: Float, val width:
     }
 }
 
-private fun photoPlace(slot: RectF, photo: Bitmap, options: PrintLayout): PhotoPlace {
-    val degrees = options.photo.angle.coerceIn(-360f, 360f)
+private fun photoPlace(slot: RectF, photo: Bitmap, angle: Float, fit: PrintFit): PhotoPlace {
+    val degrees = angle.coerceIn(-360f, 360f)
     val (turnedWidth, turnedHeight) = turnedSize(photo.width.toFloat(), photo.height.toFloat(), degrees)
-    val target = place(slot, turnedWidth, turnedHeight, options.fit)
+    val target = place(slot, turnedWidth, turnedHeight, fit)
     val scale = target.width() / turnedWidth
     return PhotoPlace(target.centerX(), target.centerY(), photo.width * scale, photo.height * scale, degrees)
 }

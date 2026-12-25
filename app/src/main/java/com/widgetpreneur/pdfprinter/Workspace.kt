@@ -2,6 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.asImageBitmap
@@ -161,6 +162,7 @@ private fun Workspace(
         if (route?.unsaved == true) confirmBack = true else model.pop()
     }
     BackHandler(route != null) { back() }
+    val steps = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -173,7 +175,8 @@ private fun Workspace(
                     title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
-                        if (route != null) IconButton(onClick = { back() }) {
+                        // The same way as Android's own Back, so that a list inside a screen closes first.
+                        if (route != null) IconButton(onClick = { steps?.onBackPressed() }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                         }
                     },

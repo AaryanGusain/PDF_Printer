@@ -1,8 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
 import android.text.format.Formatter
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,9 +8,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
@@ -28,10 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -39,7 +31,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -123,21 +114,7 @@ fun ConversionSetupScreen(draft: ImagePdfDraft, engine: PdfEngine, addPhotos: ()
                 }
             }
             itemsIndexed(draft.images, key = { _, image -> image.file.path }) { index, image ->
-                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
-                    .padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val thumbnail = loadPreview(image.file) { engine.thumbnail(image.file, maximum = 160) }.image
-                    if (thumbnail != null) Image(thumbnail.asImageBitmap(), null,
-                        Modifier.size(34.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
-                    else IconBox(Icons.Rounded.AddPhotoAlternate, 34.dp, ActionTone.AQUA)
-                    Text((index + 1).toString(), Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
-                    Text(image.title, Modifier.weight(1f).padding(start = 6.dp),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    IconButton(enabled = index > 0, onClick = { draft.move(index, -1) }) {
-                        Icon(Icons.Rounded.ArrowUpward, "Move page ${index + 1} up")
-                    }
-                    IconButton(enabled = index < draft.images.lastIndex, onClick = { draft.move(index, 1) }) {
-                        Icon(Icons.Rounded.ArrowDownward, "Move page ${index + 1} down")
-                    }
+                PictureRow(image.file, image.title, index, draft.images.size, "page", engine, draft::move) {
                     IconButton(onClick = { draft.remove(index) }) { Icon(Icons.Rounded.Close, "Remove page ${index + 1}") }
                 }
             }

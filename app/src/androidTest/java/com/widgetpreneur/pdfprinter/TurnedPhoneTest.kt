@@ -129,8 +129,8 @@ class TurnedPhoneTest : WorkspaceTest() {
             recreate()
             visible(PhotoTone.entries.last().label).performScrollTo().assertIsSelected()
             visible("Apply").performClick()
-            assertEquals(90f, setup.options.photo.angle)
-            assertEquals(PhotoTone.entries.last(), setup.options.photo.tone)
+            assertEquals(90f, setup.photoList.single().settings.angle)
+            assertEquals(PhotoTone.entries.last(), setup.photoList.single().settings.tone)
         }
     }
 

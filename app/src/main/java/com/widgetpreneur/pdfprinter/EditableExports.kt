@@ -55,8 +55,6 @@ internal suspend fun PdfEngine.exportEditable(source: File, output: File, format
     return index.scannedPages
 }
 
-private fun PageRegion.scaled(x: Float, y: Float) = PageRegion(left * x, top * y, right * x, bottom * y)
-
 /** The direction of most of the text. A wide table is often printed sideways on an upright page. */
 private val PdfTextPage.mainTurn get() = lines.flatten().groupBy { it.turn }.maxByOrNull { (_, words) -> words.sumOf { it.text.length } }?.key ?: 0
 

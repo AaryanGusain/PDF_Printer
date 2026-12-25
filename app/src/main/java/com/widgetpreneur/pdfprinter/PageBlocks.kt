@@ -71,8 +71,11 @@ internal fun pageBlocks(words: List<PageWord>): List<PageBlock> {
     return columns(words, area(words)).flatMap { (part, area) -> blocks(lines(part), area) }
 }
 
-internal fun pageLines(words: List<PageWord>): List<PageLine> =
-    if (words.isEmpty()) emptyList() else columns(words, area(words)).flatMap { (part, _) -> lines(part) }
+internal fun pageLines(words: List<PageWord>): List<PageLine> = pageColumns(words).flatMap { (lines, _) -> lines }
+
+/** The lines of a page in reading order, together with how far the column reaches in which they stand. */
+internal fun pageColumns(words: List<PageWord>): List<Pair<List<PageLine>, ClosedFloatingPointRange<Float>>> =
+    if (words.isEmpty()) emptyList() else columns(words, area(words)).map { (part, area) -> lines(part) to area }
 
 private fun area(words: List<PageWord>) = words.minOf { it.place.left }..words.maxOf { it.place.right }
 

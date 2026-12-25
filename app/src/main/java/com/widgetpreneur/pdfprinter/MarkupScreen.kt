@@ -81,6 +81,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
     var highlightColor by rememberChoice(MarkupColor.YELLOW, session)
     var inkColor by rememberChoice(MarkupColor.INDIGO, session)
     var textPages by remember(session) { mutableStateOf<List<PdfTextPage>>(emptyList()) }
+    var text by remember(session, session.page) { mutableStateOf<TextFlow?>(null) }
     var showComments by rememberSaveable(session) { mutableStateOf(false) }
     val page = session.page
     val preview = loadPreview(session.base, page) { model.engine.thumbnail(session.base, page, 1500) }
@@ -88,13 +89,14 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
 
     LaunchedEffect(session.base) {
         textPages = try {
-            withContext(Dispatchers.IO) { model.engine.indexPdf(session.base, recognizeScans = false) }.pages
+            withContext(Dispatchers.IO) { model.engine.indexPdf(session.base, recognizeScans = false, looks = true) }.pages
         } catch (canceled: CancellationException) {
             throw canceled
         } catch (_: Exception) {
             emptyList()
         }
     }
+    LaunchedEffect(textPages, page) { text = withContext(Dispatchers.Default) { textPages.getOrNull(page)?.let(::TextFlow) } }
 
     PageWorkspace(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), above = {
         FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -143,7 +145,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
                 detail = { model.engine.thumbnail(session.base, page, 2800) }) {
                 MarkupCanvas(
                     session = session, tool = tool, page = page, highlight = highlightColor, ink = inkColor,
-                    lines = textPages.getOrNull(page)?.lines.orEmpty(), onComment = { point ->
+                    text = text, onComment = { point ->
                         val nearby = comments.firstOrNull { comment ->
                             comment.page == page && Offset(comment.anchor.x - point.x,
                                 comment.anchor.y - point.y).getDistance() <= .042f
@@ -235,9 +237,9 @@ private fun MarkupCommentDialog(draft: Draft<PdfMarkup.Comment>, saved: Boolean,
 
 @Composable
 private fun MarkupCanvas(session: MarkupSession, tool: MarkupTool, page: Int, highlight: MarkupColor, ink: MarkupColor,
-                         lines: List<List<PdfWord>>, onComment: (PagePoint) -> Unit) {
+                         text: TextFlow?, onComment: (PagePoint) -> Unit) {
     val points = remember(page, tool) { mutableStateListOf<PagePoint>() }
-    val currentLines by rememberUpdatedState(lines)
+    val currentText by rememberUpdatedState(text)
     val currentComment by rememberUpdatedState(onComment)
     val input = if (tool == MarkupTool.COMMENT) Modifier.pointerInput(page) {
         detectTapGestures { currentComment(it.normalized(size)) }
@@ -250,7 +252,7 @@ private fun MarkupCanvas(session: MarkupSession, tool: MarkupTool, page: Int, hi
                 if (points.size == 1) points.add(points.single().let { it.copy(x = if (it.x < .5f) it.x + .0005f else it.x - .0005f) })
                 if (moved || tool == MarkupTool.DRAW) {
                     val mark = if (tool == MarkupTool.HIGHLIGHT) {
-                        PdfMarkup.Highlight(page, highlightRegions(points, currentLines), highlight)
+                        PdfMarkup.Highlight(page, highlightRegions(points, currentText), highlight)
                     } else {
                         PdfMarkup.Ink(page, points.toList(), ink)
                     }
@@ -278,22 +280,19 @@ private fun MarkupCanvas(session: MarkupSession, tool: MarkupTool, page: Int, hi
         }
         if (points.size > 1) {
             if (tool == MarkupTool.HIGHLIGHT) {
-                for (region in highlightRegions(points, lines)) paintRegion(region, highlight.composeColor.copy(alpha = .46f))
+                for (region in highlightRegions(points, text)) paintRegion(region, highlight.composeColor.copy(alpha = .46f))
             } else if (tool == MarkupTool.DRAW) paintInk(points, ink.composeColor)
         }
     }
 }
 
-private fun highlightRegions(points: List<PagePoint>, lines: List<List<PdfWord>>): List<PageRegion> {
+/** Text is marked from the first to the last word, as people read it. Where there is none, the area is marked. */
+private fun highlightRegions(points: List<PagePoint>, text: TextFlow?): List<PageRegion> {
     val span = PageRegion.around(listOf(points.first(), points.last()))
     val paddingX = ((.008f - span.width) / 2f).coerceAtLeast(0f)
     val paddingY = ((.019f - span.height) / 2f).coerceAtLeast(0f)
     val area = PageRegion(span.left - paddingX, span.top - paddingY, span.right + paddingX, span.bottom + paddingY).bounded()
-    val text = lines.mapNotNull { line ->
-        val words = line.filter { it.bounds.overlaps(area) }
-        if (words.isEmpty()) null else PageRegion.around(words.flatMap { it.bounds.corners })
-    }
-    return text.ifEmpty { listOf(area) }
+    return text?.takeIf { it.touches(area) }?.between(points.first(), points.last()).orEmpty().ifEmpty { listOf(area) }
 }
 
 private fun Offset.normalized(size: IntSize) =

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -198,9 +199,10 @@ fun EditableFormatScreen(document: OpenDocument, export: (ExportFormat) -> Unit)
 
 @Composable
 fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceMode, share: () -> Unit,
-                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, convert: (String) -> Unit) {
+                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, convert: (String, SheetFit) -> Unit) {
     val format = ExportFormat.forFile(item.file)
-    var name by remember(item.id) { mutableStateOf(item.title) }
+    var name by rememberSaveable(item.id) { mutableStateOf(item.title) }
+    var fit by rememberSaveable(item.id) { mutableStateOf(SheetFit.READABLE) }
     val outputName = cleanName(name.trim().let { if (it.endsWith(".pdf", ignoreCase = true)) it.dropLast(4) else it }, 155)
     FlowColumn {
         IconBox(Icons.Rounded.Description, 60.dp, ActionTone.INDIGO)
@@ -214,8 +216,12 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
             Spacer(Modifier.height(3.dp))
             OutlinedTextField(name, { name = it.take(220) }, label = { Text("PDF file name") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (format == ExportFormat.EXCEL || format == ExportFormat.CSV) {
+                SettingChoices("Wide sheets", SheetFit.entries, fit, { it.label }) { fit = it }
+                Text(fit.explanation, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
             PrimaryAction(if (mode == SourceMode.PRINT) "Convert and preview" else "Convert to PDF",
-                icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName) }
+                icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName, fit) }
         }
         ActionRow("Open in another app", "Open the original document", Icons.Rounded.FileOpen, onClick = open)
         ActionRow("Save to Files", "Choose a folder for this copy", Icons.Rounded.Save, onClick = save)

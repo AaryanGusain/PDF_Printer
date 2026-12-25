@@ -1,0 +1,63 @@
+package com.widgetpreneur.pdfprinter
+
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Sheets that are wider than the paper. */
+@RunWith(AndroidJUnit4::class)
+class WideSheetTest : WorkspaceTest() {
+    /** One row for every shop and one column for every month, like most sheets people print. */
+    private fun sheet(name: String, columns: Int, rows: Int = 70): File = work.resolve("$tag $name.csv").apply {
+        writeText((listOf("Shop") + (1..columns).map { "Month${it}X" }).joinToString(",") + "\n" +
+            (1..rows).joinToString("\n") { row -> (listOf("Shop${row}X") + (1..columns).map { "${1000 + row * it}.25" }).joinToString(",") })
+    }
+
+    private fun pages(pdf: File): List<Pair<Boolean, String>> = engine.load(pdf).use { document ->
+        document.pages.mapIndexed { index, page ->
+            (page.mediaBox.width > page.mediaBox.height) to PDFTextStripper().apply { startPage = index + 1; endPage = index + 1 }.getText(document)
+        }
+    }
+
+    private fun convert(source: File): List<Pair<Boolean, String>> = runBlocking {
+        val output = work.resolve(source.nameWithoutExtension + ".pdf")
+        engine.officeToPdf(source, output, PdfPaper.LETTER)
+        pages(output)
+    }
+
+    @Test fun aSheetThatStaysReadableIsMadeSmallerInsteadOfCut() {
+        val pages = convert(sheet("Year", 14))
+        for (shop in 1..70) assertEquals("Shop $shop is on one page, with all its months", 1, pages.count { "Shop${shop}X" in it.second })
+        for ((landscape, text) in pages) {
+            assertTrue(landscape)
+            assertTrue("First and last column title on every page: $text", "Shop\\b".toRegex() in text && "Month14X" in text)
+        }
+    }
+
+    @Test fun aVeryWideSheetRepeatsTheRowNamesAndColumnTitles() {
+        val pages = convert(sheet("Decade", 40)).map { it.second }
+        for (text in pages) {
+            assertTrue("Column titles on every page: $text", "Shop\\b".toRegex() in text && "Month\\d+X".toRegex() in text)
+            assertTrue("Row names on every page: $text", "Shop\\d+X".toRegex() in text)
+        }
+        for (month in 1..40) assertTrue("Month$month", pages.any { "Month${month}X" in it })
+        for (shop in 1..70) assertEquals("Shop $shop is on one page of each strip", pages.count { "Shop1X" in it }, pages.count { "Shop${shop}X" in it })
+        assertTrue("Few strips: ${pages.count { "Shop1X" in it }}", pages.count { "Shop1X" in it } <= 3)
+    }
+
+    @Test fun theUserCanAskForAllColumnsOnOnePage() {
+        val source = runBlocking { library.add(listOf(sheet("Decade", 40))).single() }
+        home {
+            open<Route.EditableResult> { useSaved(listOf(source), SourceMode.OPEN) }
+            visible("Fit all columns").performScrollTo().performClick()
+            visible("Convert to PDF").performScrollTo().performClick()
+            val pages = pages(arrived<Route.Detail>().document.file)
+            for ((_, text) in pages) assertTrue(text, "Shop\\b".toRegex() in text && "Month1X" in text && "Month40X" in text)
+        }
+    }
+}

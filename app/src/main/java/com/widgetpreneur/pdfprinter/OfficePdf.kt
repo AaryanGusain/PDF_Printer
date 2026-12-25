@@ -54,7 +54,7 @@ internal fun validateOfficeInput(source: File) {
     }
 }
 
-internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: PdfPaper): OfficePdfResult {
+internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: PdfPaper, fit: SheetFit = SheetFit.READABLE): OfficePdfResult {
     val format = ExportFormat.forFile(source) ?: throw FileProblem("Choose a DOCX, XLSX, PPTX, TXT, or CSV file.")
     val job = coroutineContext
     val pdf = PdfDocument()
@@ -71,11 +71,11 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
                     }
                     flow.finish()
                 }
-                ExportFormat.CSV -> renderDelimitedSheet(source, outputPages, paper)
+                ExportFormat.CSV -> renderDelimitedSheet(source, outputPages, paper, notes, fit)
                 else -> OfficePackage(source) { job.ensureActive() }.use { office ->
                     when (format) {
                         ExportFormat.WORD -> renderWord(office, outputPages, paper, notes)
-                        ExportFormat.EXCEL -> renderWorkbook(office, outputPages, paper, notes)
+                        ExportFormat.EXCEL -> renderWorkbook(office, outputPages, paper, notes, fit)
                         ExportFormat.POWERPOINT -> renderSlides(office, outputPages, notes)
                         else -> error("Unexpected format")
                     }

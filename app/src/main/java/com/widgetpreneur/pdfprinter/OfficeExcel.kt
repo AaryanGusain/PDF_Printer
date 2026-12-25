@@ -7,7 +7,13 @@ import android.text.StaticLayout
 import java.io.File
 import java.io.PushbackReader
 
-internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: PdfPaper, notes: MutableSet<String>) {
+/** What happens to a sheet that is wider than the page. */
+enum class SheetFit(val label: String, val explanation: String) {
+    READABLE("Readable size", "Columns that don’t fit go on more pages."),
+    ALL_COLUMNS("Fit all columns", "Every page shows all columns, in small print if it has to."),
+}
+
+internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: PdfPaper, notes: MutableSet<String>, fit: SheetFit) {
     val part = office.mainPart("xl/workbook.xml")
     val book = office.xml(part)?.takeIf { it.name == "workbook" }
         ?: throw FileProblem("This Excel file doesn’t contain a readable workbook.")
@@ -22,7 +28,9 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
     val allSheets = book.child("sheets")?.children("sheet").orEmpty()
     val printAreas = book.child("definedNames")?.children("definedName").orEmpty()
         .filter { it["name"] == "_xlnm.Print_Area" }.associateBy { it["localSheetId"] }
-    val pagePainter = SpreadsheetPages(pages, paper)
+    val printTitles = book.child("definedNames")?.children("definedName").orEmpty()
+        .filter { it["name"] == "_xlnm.Print_Titles" }.associateBy { it["localSheetId"] }
+    val pagePainter = SpreadsheetPages(pages, paper, notes)
     for ((index, sheet) in allSheets.withIndex()) {
         if (sheet["state"] in setOf("hidden", "veryHidden")) continue
         val target = targets[sheet["rel:id"]] ?: continue
@@ -81,11 +89,18 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
         val merges = grid.child("mergeCells")?.children("mergeCell").orEmpty().mapNotNull { excelRange(it["ref"]) }
         val orientation = grid.child("pageSetup")?.get("orientation")
         val headings = grid.child("printOptions")?.let { it.flag("headings") || it.flag("gridLines") } == true
-        pagePainter.draw(sheet["name"], selectedRows, extents, orientation, merges, headings)
+        // The author of the sheet can have asked for one page across, or for certain rows on every page.
+        val onePageAcross = grid.child("sheetPr")?.child("pageSetUpPr")?.flag("fitToPage") == true &&
+            grid.child("pageSetup")?.get("fitToWidth").orEmpty() in setOf("", "1")
+        val repeated = printTitles[index.toString()]?.text?.let(titleRows::find)?.destructured?.let { (first, last) -> first.toInt()..last.toInt() }
+        pagePainter.draw(sheet["name"], selectedRows, extents, orientation, merges, headings,
+            if (onePageAcross) SheetFit.ALL_COLUMNS else fit, repeated)
     }
 }
 
-internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPaper) {
+private val titleRows = Regex("""\$(\d{1,7}):\$(\d{1,7})""")
+
+internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPaper, notes: MutableSet<String>, fit: SheetFit) {
     val rows = mutableListOf<SpreadsheetRow>()
     val content = readOfficeText(source, 12 * 1024 * 1024)
     val separator = csvSeparator(content)
@@ -141,7 +156,7 @@ internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPa
             finishRow()
         }
     }
-    SpreadsheetPages(pages, paper).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true)
+    SpreadsheetPages(pages, paper, notes).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true, fit, null)
 }
 
 /** Excel writes semicolons where the comma is the decimal separator, and tabs for "Unicode text". */
@@ -248,7 +263,13 @@ private class SpreadsheetStyles(node: OfficeNode?, theme: OfficeNode?, private v
     fun foreground(raw: String, style: Int): Int? = numberFormat(style).foreground(raw)
 }
 
-private class SpreadsheetPages(private val pages: OfficePages, private val paper: PdfPaper) {
+/** How a sheet is spread over the paper: turned or not, how much smaller, and which columns go on which strip of pages. */
+private class SheetPlan(val landscape: Boolean, val scale: Float, val strips: List<List<Int>>)
+
+/** The smallest text most people read without effort on paper, in points. */
+private const val READABLE_TEXT = 6f
+
+private class SpreadsheetPages(private val pages: OfficePages, private val paper: PdfPaper, private val notes: MutableSet<String>) {
     private val margin = 34f
     private val top = 70f
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCAD1DE.toInt(); strokeWidth = .55f }
@@ -257,7 +278,7 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
     private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF25224C.toInt(); textSize = 17f }
 
     fun draw(name: String, rows: List<SpreadsheetRow>, widths: List<SheetColumn>, orientation: String?,
-             merges: List<Pair<IntRange, IntRange>>, showGrid: Boolean) {
+             merges: List<Pair<IntRange, IntRange>>, showGrid: Boolean, fit: SheetFit, repeated: IntRange?) {
         if (rows.isEmpty()) return
         val used = rows.flatMapTo(sortedSetOf()) { it.cells.keys }
         val shown = (used.first()..used.last()).filterNot { id -> widths.any { id in it.range && it.hidden } }
@@ -267,41 +288,85 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
                     .coerceIn(45f, 185f)
             maxOf(width, longestWord(column, rows, merges).coerceAtMost(185f))
         }
-        val landscape = orientation == "landscape" || orientation != "portrait" && preferred.values.sum() > paper.width - 2 * margin
-        val pageWidth = if (landscape) paper.height else paper.width
-        val pageHeight = if (landscape) paper.width else paper.height
-        val bands = mutableListOf<MutableList<Int>>()
-        var width = 0f
-        for (column in shown) {
-            if (bands.isEmpty() || width + preferred.getValue(column) > pageWidth - 2 * margin) {
-                bands.add(mutableListOf())
-                width = 0f
-            }
-            bands.last().add(column)
-            width += preferred.getValue(column)
-        }
-        for ((bandIndex, band) in bands.withIndex()) {
-            val heading = if (bands.size == 1) name else "$name · Columns " + (bandIndex + 1) + " of " + bands.size
-            var canvas = start(pageWidth, pageHeight, heading)
-            var y = top
+        val textSizes = rows.asSequence().flatMap { it.cells.values }.filter { it.text.isNotBlank() }.take(3000).map { it.style.run.size }.sorted().toList()
+        val plan = plan(shown, preferred, textSizes.getOrElse(textSizes.size / 2) { 10f }, orientation == "landscape", fit)
+        if (plan.strips.size > 1) notes.add("“$name” is ${plan.strips.size} pages wide, so that its text stays readable. " +
+            "To get all columns on one page, convert it again with “${SheetFit.ALL_COLUMNS.label}”.")
+        val pageWidth = if (plan.landscape) paper.height else paper.width
+        val pageHeight = if (plan.landscape) paper.width else paper.height
+        val room = (pageHeight - margin - top) / plan.scale
+        val titles = if (repeated != null) rows.filter { it.number in repeated } else listOfNotNull(titleRow(rows, shown.size))
+        for ((index, strip) in plan.strips.withIndex()) {
+            val heading = if (plan.strips.size == 1) name else "$name · Part ${index + 1} of ${plan.strips.size}"
+            fun height(row: SpreadsheetRow, cells: List<PaintedCell>) =
+                maxOf(row.height ?: 16f, (cells.maxOfOrNull { it.layout?.height ?: 0 } ?: 0) + 8f)
+            val top = titles.map { row -> cellsFor(row, strip, preferred, merges).let { it to height(row, it) } }
+                .takeIf { titles -> titles.sumOf { it.second.toDouble() } < room / 3 }.orEmpty()
+            var canvas = start(pageWidth, pageHeight, heading, plan.scale)
+            var y = 0f
+            var passed = 0
             for (row in rows) {
-                val cells = cellsFor(row, band, preferred, merges)
+                val cells = cellsFor(row, strip, preferred, merges)
                 if (cells.none { it.layout != null || it.cell?.style?.fill != null }) continue
-                val height = maxOf(row.height ?: 16f, (cells.maxOfOrNull { it.layout?.height ?: 0 } ?: 0) + 8f)
+                val height = height(row, cells)
                 var rowOffset = 0f
                 while (rowOffset < height) {
-                    val slice = (height - rowOffset).coerceAtMost(pageHeight - margin - top)
-                    if (y + slice > pageHeight - margin) {
-                        canvas = start(pageWidth, pageHeight, heading)
-                        y = top
+                    val used = if (passed == titles.size) top.sumOf { it.second.toDouble() }.toFloat() else 0f
+                    val slice = (height - rowOffset).coerceAtMost(room - used)
+                    if (y + slice > room) {
+                        canvas = start(pageWidth, pageHeight, heading, plan.scale)
+                        y = 0f
+                        // The column titles come back on every page once they have been printed in their own place.
+                        if (used > 0f) for ((title, size) in top) { drawRow(canvas, y, size, 0f, title, showGrid); y += size }
                     }
                     drawRow(canvas, y, slice, rowOffset, cells, showGrid)
                     y += slice
                     rowOffset += slice
                 }
+                if (row in titles) passed++
             }
         }
         pages.finish()
+    }
+
+    /** Uses as few strips as possible, and then the largest text that still needs no more of them. The paper is turned when that helps. */
+    private fun plan(columns: List<Int>, widths: Map<Int, Float>, textSize: Float, landscape: Boolean, fit: SheetFit): SheetPlan {
+        val smallest = if (fit == SheetFit.ALL_COLUMNS) 0f else (READABLE_TEXT / textSize).coerceAtMost(1f)
+        val total = columns.sumOf { widths.getValue(it).toDouble() }.toFloat()
+        return listOf(landscape, !landscape).map { turned ->
+            val room = (if (turned) paper.height else paper.width) - 2 * margin
+            if (total * smallest <= room) return@map SheetPlan(turned, (room / total).coerceAtMost(1f), listOf(columns))
+            val count = strips(columns, widths, room / smallest).size
+            var scale = smallest
+            var tooLarge = 1f
+            repeat(12) {
+                val next = (scale + tooLarge) / 2
+                if (strips(columns, widths, room / next).size > count) tooLarge = next else scale = next
+            }
+            SheetPlan(turned, scale, strips(columns, widths, room / scale))
+        }.minWith(compareBy({ it.strips.size }, { -it.scale }))
+    }
+
+    /** The first column usually names the row, so every strip starts with it. */
+    private fun strips(columns: List<Int>, widths: Map<Int, Float>, room: Float): List<List<Int>> {
+        val first = columns.first().takeIf { widths.getValue(it) <= room * .4f }
+        val strips = mutableListOf(mutableListOf<Int>())
+        var width = 0f
+        for (column in columns) {
+            if (strips.last().isNotEmpty() && width + widths.getValue(column) > room) {
+                strips.add(listOfNotNull(first).toMutableList())
+                width = first?.let(widths::getValue) ?: 0f
+            }
+            strips.last().add(column)
+            width += widths.getValue(column)
+        }
+        return strips
+    }
+
+    /** The row with the names of the columns: the first one that fills most of the sheet and is mostly words. */
+    private fun titleRow(rows: List<SpreadsheetRow>, columns: Int): SpreadsheetRow? = rows.take(15).firstOrNull { row ->
+        val filled = row.cells.values.filter { it.text.isNotBlank() }
+        filled.size >= 2 && filled.size * 2 > columns && filled.count { it.numeric || it.text.toBigDecimalOrNull() != null } * 2 <= filled.size
     }
 
     /** The room a column needs so that no number or single word is broken across two lines. */
@@ -312,11 +377,13 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
         return words.sortedByDescending { it.text.length * it.size }.take(12).maxOfOrNull { officeTextWidth(it) + 10f } ?: 0f
     }
 
-    private fun start(width: Float, height: Float, name: String) = pages.start(width, height).apply {
+    private fun start(width: Float, height: Float, name: String, scale: Float) = pages.start(width, height).apply {
         save()
         clipRect(margin, 0f, width - margin, top)
         drawText(name, margin, 49f, title)
         restore()
+        translate(margin, top)
+        scale(scale, scale)
     }
 
     private fun cellsFor(row: SpreadsheetRow, band: List<Int>, widths: Map<Int, Float>,
@@ -342,7 +409,7 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
 
     private fun drawRow(canvas: Canvas, y: Float, height: Float, offset: Float,
                         cells: List<PaintedCell>, showGrid: Boolean) {
-        var x = margin
+        var x = 0f
         for (entry in cells) {
             val end = x + entry.width
             entry.cell?.style?.fill?.let {

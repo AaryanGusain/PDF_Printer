@@ -738,13 +738,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun officeToPdf(item: LibraryFile, title: String) {
+    fun officeToPdf(item: LibraryFile, title: String, fit: SheetFit = SheetFit.READABLE) {
         perform("Converting to PDF…", {
             val scratch = library.scratch()
             try {
                 val name = cleanName(title, 155).ifEmpty { throw FileProblem("Enter a PDF file name.") }
                 val output = File(scratch, name + ".pdf")
-                val conversion = engine.officeToPdf(item.file, output, PdfPaper.LETTER)
+                val conversion = engine.officeToPdf(item.file, output, PdfPaper.LETTER, fit)
                 val saved = library.add(listOf(output)).single()
                 Outcome.OfficePdf(OpenDocument(saved.file, saved.kind, conversion.pages, saved.id), conversion.notes)
             } finally { scratch.deleteRecursively() }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -47,12 +49,17 @@ internal fun SavedCard(
     var renaming by rememberSaveable(id) { mutableStateOf(false) }
     val folder = model.libraryState.run { placement(id).folderId?.let { id -> folders.firstOrNull { it.id == id }?.name } }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+        val low = lowWindow()
+        val actions = @Composable {
+            TextButton(onClick = { renaming = true }) { Text("Rename") }
+            if (deleteScan != null) TextButton(onClick = deleteScan) { Text("Delete scan") }
+        }
         Column(modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp))) {
-            Row {
-                Column(Modifier.weight(1f).padding(start = 12.dp, top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Row(verticalAlignment = if (low) Alignment.CenterVertically else Alignment.Top) {
+                Column(Modifier.weight(1f).padding(start = 12.dp, top = if (low) 0.dp else 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
                     Text(if (folder == null) "Saved to My Files as “${file.name}”" else "Saved to the folder “$folder” as “${file.name}”",
-                        fontWeight = FontWeight.Bold)
+                        fontWeight = FontWeight.Bold, maxLines = if (low) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                     reduction?.let {
                         val context = LocalContext.current
                         fun size(bytes: Long) = Formatter.formatFileSize(context, bytes)
@@ -60,12 +67,10 @@ internal fun SavedCard(
                     }
                     saved.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
+                if (low) actions()
                 IconButton(onClick = model::hideSaved) { Icon(Icons.Rounded.Close, "Hide message") }
             }
-            FlowRow {
-                TextButton(onClick = { renaming = true }) { Text("Rename") }
-                if (deleteScan != null) TextButton(onClick = deleteScan) { Text("Delete scan") }
-            }
+            if (!low) FlowRow { actions() }
         }
     }
     if (renaming) NameDialog("Rename file", "File name", file.nameWithoutExtension, "Save", { renaming = false }) { model.renameOpen(id, file, it) }

@@ -13,8 +13,11 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -23,14 +26,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
-import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Before
-import org.junit.Rule
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertNotSame
+import org.junit.Before
+import org.junit.Rule
 
 /** Opens the real app with its tools unlocked and leaves the phone the way it was. */
 abstract class WorkspaceTest {
@@ -134,6 +137,29 @@ abstract class WorkspaceTest {
                 activity.window.decorView.dispatchTouchEvent(event)
                 event.recycle()
             }
+        }
+    }
+
+    private fun keyboardOpen(): Boolean {
+        var open = false
+        launched.onActivity { open = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
+        return open
+    }
+
+    /** Fills the only field of a screen. While a keyboard connects, it puts the field back to what it held before, so this looks whether the text stays. */
+    protected fun type(text: String) {
+        val field = compose.onNode(hasSetTextAction())
+        compose.waitUntil("The keyboard is open", patience) {
+            // Android forgets the wish for a keyboard while the window is not in front yet, so it is tapped again.
+            if (!keyboardOpen()) field.performClick()
+            Thread.sleep(1_000)
+            keyboardOpen()
+        }
+        compose.waitUntil("“$text” stays in the field", patience) {
+            field.performTextReplacement(text)
+            Thread.sleep(400)
+            compose.waitForIdle()
+            field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == text
         }
     }
 

@@ -3,12 +3,11 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,11 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -50,13 +53,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 @Composable
 fun SourceScreen(mode: SourceMode, saved: () -> Unit, browse: () -> Unit, photos: () -> Unit,
@@ -197,6 +202,8 @@ fun DocumentScreen(
     val largeText = LocalDensity.current.fontScale >= 1.4f
     var showNotes by rememberSaveable(document.file) { mutableStateOf(false) }
     val page = rememberPdfPage(reader) { model.rememberPdfPage(document, it) }
+    // Upright, a page is seen as a whole. Sideways that would make it tiny, so it fills the width there.
+    val sideways = LocalWindowInfo.current.containerSize.run { width > height }
     Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val half = maxHeight / 2
@@ -215,25 +222,32 @@ fun DocumentScreen(
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 13.dp)) {
                             val viewportHeight = maxHeight
                             val viewportWidth = maxWidth
+                            fun pageHeight(index: Int): Dp = (viewportWidth / reader.shape(index)).let { if (sideways) it else minOf(it, viewportHeight) }
+                            // Leave room below the final page so even a short page can align at the top.
+                            fun minimum(index: Int) = if (index == document.pages - 1) viewportHeight else 0.dp
+                            val density = LocalDensity.current
+                            val openHeight = with(density) { maxOf(pageHeight(reader.page), minimum(reader.page)).roundToPx() }
+                            LaunchedEffect(reader, reader.page, viewportWidth, openHeight) {
+                                reader.keepPlace(viewportWidth, openHeight, with(density) { viewportHeight.roundToPx() })
+                            }
                             LazyColumn(Modifier.fillMaxSize(), state = reader.pages,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(document.pages) { index ->
-                                    val preview = loadPreview(document.file, index) { model.engine.thumbnail(document.file, index) }
+                                    val preview = loadPreview(document.file, index, sideways) {
+                                        model.engine.thumbnail(document.file, index, maximum = if (sideways) 2800 else 1600)
+                                    }
                                     val image = preview.image
-                                    // Leave room below the final page so even a short page can align at the top.
-                                    val minimum = if (index == document.pages - 1) viewportHeight else 0.dp
-                                    Box(Modifier.heightIn(min = minimum)) {
+                                    LaunchedEffect(image) { if (image != null) reader.learn(index, image) }
+                                    Box(Modifier.heightIn(min = minimum(index))) {
                                         if (image != null) {
-                                            val pageHeight = minOf(viewportHeight, viewportWidth * (image.height.toFloat() / image.width))
                                             ZoomablePreview(image, "PDF page " + (index + 1),
-                                                Modifier.fillMaxWidth().height(pageHeight)
+                                                Modifier.fillMaxWidth().height(pageHeight(index))
                                                     .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                                 marks = reader.found?.takeIf { it.page == index }?.boxes.orEmpty(), onTap = { reader.found = null }) {
                                                 model.engine.thumbnail(document.file, index, maximum = 2800)
                                             }
                                         } else {
-                                            val placeholderHeight = if (preview.missing) 68.dp else 420.dp
-                                            Box(Modifier.fillMaxWidth().height(minOf(placeholderHeight, viewportHeight)),
+                                            Box(Modifier.fillMaxWidth().height(if (preview.missing) minOf(68.dp, viewportHeight) else pageHeight(index)),
                                                 contentAlignment = Alignment.Center) { PreviewStatus(preview) }
                                         }
                                     }
@@ -253,47 +267,51 @@ fun DocumentScreen(
             }
         }
 
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val hasPageControls = document.kind == FileKind.PDF && document.pages > 1
-            if (hasPageControls) PdfPageControls(document, reader, page, model.engine)
-            val protection = when {
-                document.security == null -> null
-                model.engine.passwordFor(document.file).isNullOrEmpty() -> "Protected by its owner"
-                else -> "Password protected"
-            }
-            val documentLabel = when {
-                document.kind == FileKind.IMAGE -> "Image"
-                !hasPageControls && protection != null -> "1 page · $protection"
-                !hasPageControls -> "1 page"
-                else -> protection
-            }
+        val hasPageControls = document.kind == FileKind.PDF && document.pages > 1
+        val protection = when {
+            document.security == null -> null
+            model.engine.passwordFor(document.file).isNullOrEmpty() -> "Protected by its owner"
+            else -> "Password protected"
+        }
+        val documentLabel = when {
+            document.kind == FileKind.IMAGE -> "Image"
+            !hasPageControls && protection != null -> "1 page · $protection"
+            !hasPageControls -> "1 page"
+            else -> protection
+        }
+        val label = @Composable {
             if (documentLabel != null) {
                 Text(documentLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             }
+        }
+        val actions = @Composable { modifier: Modifier ->
+            if (!filesOnly) {
+                PreviewAction("Print", Icons.Rounded.Print, modifier.refused(document.security?.printRefusal != null)) { model.print(document) }
+            }
+            PreviewAction("Share", Icons.Rounded.Share, modifier) { share(listOf(document.file)) }
+            if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
+                PreviewAction("Edit", Icons.Rounded.Edit, modifier.refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
+            }
+        }
+        val bar = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+        if (lowWindow()) {
+            // Everything in one row, as long as the text is not too large for that.
+            FlowRow(bar.padding(horizontal = 13.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                if (hasPageControls) PdfPageControls(document, reader, page, model.engine)
+                label()
+                if (document.id == null) Button({ model.saveScan(document) }) { Text("Save PDF") }
+                actions(Modifier)
+            }
+        } else Column(bar.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (hasPageControls) PdfPageControls(document, reader, page, model.engine, Modifier.fillMaxWidth())
+            label()
             if (document.id == null) {
                 PrimaryAction("Save PDF", icon = Icons.Rounded.Save) { model.saveScan(document) }
             }
-            if (largeText) {
-                if (!filesOnly) {
-                    PreviewAction("Print", Icons.Rounded.Print, Modifier.fillMaxWidth().refused(document.security?.printRefusal != null)) { model.print(document) }
-                }
-                PreviewAction("Share", Icons.Rounded.Share, Modifier.fillMaxWidth()) { share(listOf(document.file)) }
-                if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
-                    PreviewAction("Edit", Icons.Rounded.Edit, Modifier.fillMaxWidth().refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!filesOnly) {
-                        PreviewAction("Print", Icons.Rounded.Print, Modifier.weight(1f).refused(document.security?.printRefusal != null)) { model.print(document) }
-                    }
-                    PreviewAction("Share", Icons.Rounded.Share, Modifier.weight(1f)) { share(listOf(document.file)) }
-                    if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
-                        PreviewAction("Edit", Icons.Rounded.Edit, Modifier.weight(1f).refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
-                    }
-                }
-            }
+            if (largeText) actions(Modifier.fillMaxWidth())
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions(Modifier.weight(1f)) }
         }
     }
     if (showNotes) {

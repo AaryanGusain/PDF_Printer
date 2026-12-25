@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,7 +67,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 
@@ -77,7 +81,53 @@ class PdfReaderState internal constructor(initialPage: Int = 0) {
     internal var found by mutableStateOf<PdfSearchMatch?>(null)
     internal var search: PdfFindSession? = null
     internal val thumbnails = LruCache<Int, Bitmap>(32)
+    /** The width of each page divided by its height, as far as the pages were loaded. */
+    private val shapes = mutableStateMapOf<Int, Float>()
+    /** Part of the page that is above the window. Unlike a number of pixels it is right for every size of the page. */
+    private var depth = 0f
+    private var shown: Shown? = null
+
+    private data class Shown(val page: Int, val width: Dp, val height: Int)
+
+    /** Pages that were not loaded yet are most likely like the others. */
+    internal fun shape(page: Int): Float = shapes[page] ?: shapes.values.firstOrNull() ?: (PdfPaper.LETTER.width / PdfPaper.LETTER.height)
+    internal fun learn(page: Int, picture: Bitmap) { shapes[page] = picture.shape }
+
+    /** Goes to a page. If it is larger than the window and something was found there, that is in view. */
+    internal suspend fun open(destination: Int) {
+        pages.scrollToItem(destination)
+        depth = 0f
+        val item = pages.layoutInfo.visibleItemsInfo.firstOrNull { it.index == destination }
+        val top = found?.takeIf { it.page == destination }?.boxes?.minOfOrNull { it.top }
+        if (item != null && top != null && item.size > pages.room) {
+            // With a few lines before it. The keyboard may still be closing, so the room that is left says little.
+            val above = ((top - .06f) * item.size).coerceIn(0f, (item.size - pages.room).toFloat())
+            pages.scrollToItem(destination, above.roundToInt())
+            depth = above / item.size
+        }
+        page = destination
+        requestedPage = null
+    }
+
+    /** The place that was reached with the finger. */
+    internal fun settle(): Int? = pages.mostVisible()?.let { item ->
+        depth = (pages.layoutInfo.viewportStartOffset - item.offset).toFloat() / item.size
+        page = item.index
+        item.index
+    }
+
+    /** Goes on at the same place after the page got another size, because the phone was turned or a message was closed. */
+    internal fun keepPlace(width: Dp, height: Int, room: Int) {
+        val last = shown
+        shown = Shown(page, width, height)
+        if (last == null || last.page != page || last.height == height || requestedPage != null) return
+        // Turned upright, a page that fits is seen as a whole.
+        val above = if (last.width != width && height <= room) 0f else depth * height
+        pages.requestScrollToItem(page, above.roundToInt())
+    }
 }
+
+private val LazyListState.room get() = layoutInfo.run { viewportEndOffset - viewportStartOffset }
 
 @Composable
 internal fun rememberPdfPage(reader: PdfReaderState, onPageChanged: (Int) -> Unit): Int {
@@ -85,15 +135,13 @@ internal fun rememberPdfPage(reader: PdfReaderState, onPageChanged: (Int) -> Uni
     val pages = reader.pages
     val currentPage by remember(reader) {
         derivedStateOf {
-            reader.requestedPage ?: if (pages.isScrollInProgress) pages.visiblePage() ?: reader.page else reader.page
+            reader.requestedPage ?: if (pages.isScrollInProgress) pages.mostVisible()?.index ?: reader.page else reader.page
         }
     }
     val destination = reader.requestedPage
     LaunchedEffect(reader, destination) {
         if (destination != null) {
-            pages.scrollToItem(destination)
-            reader.page = destination
-            reader.requestedPage = null
+            reader.open(destination)
             savePage(destination)
         }
     }
@@ -105,10 +153,7 @@ internal fun rememberPdfPage(reader: PdfReaderState, onPageChanged: (Int) -> Uni
                 scrolling -> manuallyScrolling = true
                 manuallyScrolling -> {
                     manuallyScrolling = false
-                    pages.visiblePage()?.let { page ->
-                        reader.page = page
-                        savePage(page)
-                    }
+                    reader.settle()?.let(savePage)
                 }
             }
         }
@@ -116,17 +161,17 @@ internal fun rememberPdfPage(reader: PdfReaderState, onPageChanged: (Int) -> Uni
     return currentPage
 }
 
-private fun LazyListState.visiblePage(): Int? {
+private fun LazyListState.mostVisible(): LazyListItemInfo? {
     val layout = layoutInfo
     return layout.visibleItemsInfo.maxByOrNull {
         minOf(it.offset + it.size, layout.viewportEndOffset) - maxOf(it.offset, layout.viewportStartOffset)
-    }?.index
+    }
 }
 
 @Composable
-internal fun PdfPageControls(document: OpenDocument, reader: PdfReaderState, page: Int, engine: PdfEngine) {
+internal fun PdfPageControls(document: OpenDocument, reader: PdfReaderState, page: Int, engine: PdfEngine, modifier: Modifier = Modifier) {
     var showThumbnails by rememberSaveable(document.file) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         PageStepper(page, document.pages, Modifier.weight(1f, fill = false)) { reader.requestedPage = it }
         IconButton(onClick = { showThumbnails = true }) {
             Icon(Icons.Rounded.GridView, "Page thumbnails")

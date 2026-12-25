@@ -13,8 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/** Height is what is missing in this window, for example on a phone held sideways. */
+@Composable
+internal fun lowWindow(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.run { height.toDp() < 480.dp && width.toDp() >= 560.dp } }
 
 /**
  * A page that is being worked on, between the tools above and below it. In a low window, such as on a phone held

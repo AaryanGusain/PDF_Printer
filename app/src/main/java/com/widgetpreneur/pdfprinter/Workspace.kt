@@ -89,7 +89,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -176,7 +175,7 @@ private fun Workspace(
     }
     BackHandler(route != null) { back() }
     val tabs = route == null && !filesOnly
-    val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.run { height.toDp() < 480.dp && width.toDp() >= 560.dp } }
+    val low = lowWindow()
     fun choose(tab: Tab) { Analytics.tap("navigation", tab.name.lowercase()); model.tab = tab }
     val steps = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
@@ -188,7 +187,8 @@ private fun Workspace(
             val title = route?.title() ?: if (filesOnly) Tab.FILES.title else model.tab.title.takeUnless { model.tab == Tab.HOME }
             if (title != null) {
                 TopAppBar(
-                    title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    title = { Text(title, maxLines = if (low) 1 else 2, overflow = TextOverflow.Ellipsis) },
+                    expandedHeight = if (low) maxOf(48.dp, with(LocalDensity.current) { MaterialTheme.typography.titleLarge.lineHeight.toDp() }) else TopAppBarDefaults.TopAppBarExpandedHeight,
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
                         // The same way as Android's own Back, so that a list inside a screen closes first.

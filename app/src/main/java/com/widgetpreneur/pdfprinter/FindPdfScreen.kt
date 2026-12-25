@@ -9,14 +9,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -102,8 +104,7 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
     val result = matches.getOrNull(selected)
     val error = session.error
 
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val field = @Composable {
         OutlinedTextField(value = session.query, onValueChange = {
             session.query = it.take(200)
             session.selected = 0
@@ -116,6 +117,8 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }))
+    }
+    val results = @Composable {
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error)
@@ -158,10 +161,11 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
                 if (index.scannedPages == 1) " scanned page." else " scanned pages.")
             else -> Text("Enter a word or phrase to search this PDF.")
         }
-
+    }
+    val picture = @Composable { room: Modifier ->
         val page = result?.page ?: 0
         val preview = loadPreview(document.file, page) { model.engine.thumbnail(document.file, page, 1400) }
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        Box(room.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
@@ -171,13 +175,27 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
                 }
             }
         }
-
+    }
+    val save = @Composable {
         if (index != null && index.scannedPages > 0 && index.mayMakeCopy) {
             PrimaryAction("Save searchable PDF", icon = Icons.Rounded.Save) {
                 focus.clearFocus()
                 model.saveSearchable(document, index)
             }
         }
+    }
+
+    // The frame around the pages already leaves room for the keyboard.
+    val gap = Arrangement.spacedBy(10.dp)
+    if (lowWindow()) Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Sideways the keyboard leaves room for one row, so what was found stands beside the field.
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = gap) { field(); picture(Modifier.weight(1f)) }
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = gap) { results(); save() }
+    } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = gap) {
+        field()
+        results()
+        picture(Modifier.weight(1f))
+        save()
     }
 }
 

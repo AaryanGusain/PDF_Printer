@@ -136,10 +136,6 @@ internal fun PdfPrinterApp(
         AppDialog("Couldn’t complete this action", model::dismissError,
             confirmButton = { TextButton(onClick = model::dismissError) { Text("OK") } }) { Text(message) }
     }
-    model.notice?.let { message ->
-        AppDialog("No smaller copy created", model::dismissNotice,
-            confirmButton = { TextButton(onClick = model::dismissNotice) { Text("OK") } }) { Text(message) }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -258,6 +254,7 @@ private fun Workspace(
                         merge = { model.merge(route.draft) }
                     )
                     is Route.Extract -> ExtractPagesScreen(route.document, model.engine) { model.extract(route.document, it) }
+                    is Route.Compress -> CompressScreen(route.document, route.choice) { model.saveSmallerCopy(route.document, route.choice) }
                     is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.officeNotes, filesOnly) {
                         route.saved?.let { saved ->
                             route.document.id?.let { id ->
@@ -316,6 +313,7 @@ private fun Route.title(): String = when (this) {
     is Route.ImageOrder -> "Create a PDF"
     is Route.Merge -> "Merge PDFs"
     is Route.Extract -> "Extract Pages"
+    is Route.Compress -> "Compress PDF"
     is Route.Detail -> if (document.id == null) "Review scan" else document.title
     is Route.Edit -> "Edit PDF"
     is Route.ContentEdit -> "Edit PDF content"

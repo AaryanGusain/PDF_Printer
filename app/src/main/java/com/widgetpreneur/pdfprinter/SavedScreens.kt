@@ -142,6 +142,7 @@ internal val Route.pdf: File? get() = when (this) {
     is Route.Markup -> document.file
     is Route.Find -> document.file
     is Route.Extract -> document.file
+    is Route.Compress -> document.file
     is Route.EditableFormats -> document.file
     is Route.PreparePrint -> setup.sources.firstOrNull()?.takeIf { setup.protectedInput }
     else -> null
@@ -201,6 +202,8 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         is Route.Merge -> screen("merge", "share" to route.draft.shareId, "staged" to route.draft.staged.paths(),
             "first" to route.draft.initial.paths(), "files" to route.draft.files.paths())
         is Route.Extract -> screen("extract", "document" to document(route.document))
+        is Route.Compress -> screen("compress", "document" to document(route.document), "level" to route.choice.level.name,
+            "limit" to route.choice.limit?.name, "tried" to route.choice.tried?.name)
         is Route.Detail -> screen("detail", "document" to document(route.document), "page" to route.reader.page, "saved" to route.saved?.name,
             "before" to route.reduction?.before, "after" to route.reduction?.after, "notes" to route.officeNotes.toJson())
         is Route.Edit -> edit(route)
@@ -365,6 +368,10 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             staged += value.files("staged")
         })
         "extract" -> document(value)?.let { Route.Extract(it) }
+        "compress" -> document(value)?.let { document ->
+            Route.Compress(document, CompressionChoice(PdfCompression.valueOf(value.getString("level")),
+                value.text("limit")?.let(CompressionLimit::valueOf), value.text("tried")?.let(PdfCompression::valueOf)))
+        }
         "detail" -> document(value)?.let { document ->
             val reduction = if (value.has("before")) PdfSizeReduction(value.getLong("before"), value.getLong("after")) else null
             Route.Detail(document, reduction, value.getJSONArray("notes").strings(),

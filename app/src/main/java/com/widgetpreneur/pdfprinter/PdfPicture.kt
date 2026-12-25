@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  * for example a palette, and it reads only 1 or 8 bits for each colour.
  */
 internal class PdfPicture private constructor(
-    private val stream: COSStream, val width: Int, val height: Int, private val bits: Int, private val colors: PictureColors, decode: List<Float>?,
+    private val stream: COSStream, val width: Int, val height: Int, val bits: Int, private val colors: PictureColors, decode: List<Float>?,
 ) {
     /** The kind of colours that [read] returns, in the words of the PDF. */
     val space: COSBase get() = colors.space

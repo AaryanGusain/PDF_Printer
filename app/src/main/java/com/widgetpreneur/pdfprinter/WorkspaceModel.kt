@@ -100,6 +100,7 @@ sealed interface Route {
     data class ImageOrder(val draft: ImagePdfDraft) : Route
     data class Merge(val draft: PdfMergeDraft) : Route
     data class Extract(val document: OpenDocument) : Route
+    data class Compress(val document: OpenDocument, val choice: CompressionChoice = CompressionChoice()) : Route
     data class Detail(
         val document: OpenDocument,
         val reduction: PdfSizeReduction? = null,
@@ -331,7 +332,6 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             return (opened.mapNotNull(indexed::get) + items.filter { it.id !in opened }).take(5)
         }
     var error by mutableStateOf<String?>(null)
-    var notice by mutableStateOf<String?>(null)
     var saveConfirmation by mutableStateOf(0L)
     var saveConfirmationMessage = ""
         private set
@@ -529,7 +529,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     private fun deliverNextShare() {
         if (!inboxRestored || phase != SessionPhase.WORKSPACE || job != null || pendingMode != null || awaitingExportDestination ||
-            intakeJobs.isNotEmpty() || error != null || notice != null || routes.any {
+            intakeJobs.isNotEmpty() || error != null || routes.any {
                 it is Route.UnlockPdf || (it is Route.ImageOrder && it.draft.shareId != null) ||
                     (it is Route.Merge && it.draft.shareId != null) || (it is Route.PreparePrint && it.setup.packet != null)
             }
@@ -1082,13 +1082,25 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun compress(document: OpenDocument) {
-        if (allowed(document, PdfUse.COMPRESS)) perform("Compressing PDF…", { prepareCompression(document) }, ::complete)
-    }
+    fun compress(document: OpenDocument) { if (allowed(document, PdfUse.COMPRESS)) push(Route.Compress(document)) }
 
-    fun dismissNotice() {
-        notice = null
-        deliverNextShare()
+    fun saveSmallerCopy(document: OpenDocument, choice: CompressionChoice) {
+        val level = choice.level
+        perform("Compressing PDF…", {
+            val scratch = library.scratch()
+            try {
+                val output = File(scratch, cleanName(document.title, 160) + " Compressed.pdf")
+                var limit: CompressionLimit? = null
+                engine.compressPdf(document.file, output, level) { limit = it }
+                    ?.let { reduction -> keepCopy(document, output, document.pages) to reduction } to limit
+            } finally { scratch.deleteRecursively() }
+        }) { (result, limit) ->
+            if (result == null) choice.stopped(level, limit)
+            else {
+                pop()
+                openSaved(result.first, SavedFile.COPY, result.second)
+            }
+        }
     }
 
     fun rename(item: LibraryFile, name: String) = perform("Renaming file…", { library.rename(item.id, name) }) {}
@@ -1457,8 +1469,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         data class OfficePdf(val document: OpenDocument, val notes: List<String>) : Outcome
         data class FillDocument(val document: OpenDocument, val session: FillSession) : Outcome
         data class ChoosePages(val document: OpenDocument) : Outcome
-        data class Compressed(val document: OpenDocument, val reduction: PdfSizeReduction) : Outcome
-        data object NoSizeReduction : Outcome
+        data class ChooseCompression(val document: OpenDocument) : Outcome
         data class SetupPrint(val setup: PrintSetup) : Outcome
     }
 
@@ -1519,7 +1530,6 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         when (mode) {
             SourceMode.PDF_TO_IMAGES -> return exportImages(file)
             SourceMode.PRINT -> return Outcome.SetupPrint(prepareSetup(listOf(file)))
-            SourceMode.COMPRESS -> return prepareCompression(OpenDocument(file, kind, 0))
             else -> Unit
         }
         val count = engine.check(file, kind)
@@ -1527,6 +1537,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val stored = item ?: library.add(listOf(file), destinationFolder = folder).first()
         val document = OpenDocument(stored.file, kind, count, stored.id, signed = signed)
         if (mode == SourceMode.EXTRACT) return Outcome.ChoosePages(document)
+        if (mode == SourceMode.COMPRESS) return Outcome.ChooseCompression(document)
         if (mode == SourceMode.EXPORT_EDITABLE) return Outcome.ChooseFormat(document)
         if (mode == SourceMode.FILL) return Outcome.FillDocument(document, engine.readFill(stored.file))
         return Outcome.Open(document, editor = edit)
@@ -1542,19 +1553,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             SourceMode.EXTRACT -> Outcome.ChoosePages(document)
             SourceMode.EXPORT_EDITABLE -> Outcome.ChooseFormat(document)
             SourceMode.PDF_TO_IMAGES -> exportImages(document.file)
-            SourceMode.COMPRESS -> prepareCompression(document)
+            SourceMode.COMPRESS -> Outcome.ChooseCompression(document)
             else -> Outcome.Open(document, editor = null)
         }
-    }
-
-    private suspend fun prepareCompression(document: OpenDocument): Outcome {
-        val scratch = library.scratch()
-        try {
-            val name = cleanName(document.title, 160) + " Compressed.pdf"
-            val output = File(scratch, name)
-            val reduction = engine.compressPdf(document.file, output) ?: return Outcome.NoSizeReduction
-            return Outcome.Compressed(keepCopy(document, output, engine.check(output, FileKind.PDF)), reduction)
-        } finally { scratch.deleteRecursively() }
     }
 
     private suspend fun exportImages(file: File): Outcome.Exports {
@@ -1616,10 +1617,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             is Outcome.MergeFiles -> (route as? Route.Merge ?: Route.Merge(PdfMergeDraft()).also(::push))
                 .draft.add(outcome.files, outcome.staged)
             is Outcome.ChoosePages -> push(Route.Extract(outcome.document))
-            is Outcome.Compressed -> {
-                openSaved(outcome.document, SavedFile.COPY, outcome.reduction)
-            }
-            Outcome.NoSizeReduction -> notice = "The original is already as small as this tool can make it."
+            is Outcome.ChooseCompression -> push(Route.Compress(outcome.document))
             is Outcome.SetupPrint -> push(Route.PreparePrint(outcome.setup))
         }
     }

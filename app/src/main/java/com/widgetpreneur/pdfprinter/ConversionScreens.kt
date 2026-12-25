@@ -5,7 +5,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
@@ -13,9 +15,11 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Slideshow
@@ -27,8 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,21 +187,77 @@ fun EditableFormatScreen(document: OpenDocument, export: (ExportFormat) -> Unit)
                     ExportFormat.TEXT -> ActionTone.VIOLET
                     ExportFormat.CSV -> ActionTone.AQUA
                 }
-                Surface(shape = RoundedCornerShape(15.dp), color = if (option == format) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surface, onClick = { format = option }) {
-                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        IconBox(icon, 38.dp, tone)
-                        Column(Modifier.weight(1f)) {
-                            Text(option.label, fontWeight = FontWeight.SemiBold)
-                            Text(option.description, style = MaterialTheme.typography.bodySmall)
-                        }
-                        RadioButton(option == format, onClick = null, modifier = Modifier.padding(12.dp))
-                    }
-                }
+                ChoiceCard(option.label, option.description, icon, tone, option == format) { format = option }
             }
         }
         PrimaryAction("Export ${format.extension.uppercase()}", icon = Icons.Rounded.Save) { export(format) }
+    }
+}
+
+/** One of a few ways to do something. */
+@Composable
+private fun ChoiceCard(title: String, description: String, icon: ImageVector, tone: ActionTone, selected: Boolean, choose: () -> Unit) {
+    Surface(selected, choose, Modifier.semantics { role = Role.RadioButton }, shape = RoundedCornerShape(15.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            IconBox(icon, 38.dp, tone)
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(description, style = MaterialTheme.typography.bodySmall)
+            }
+            RadioButton(selected, onClick = null, modifier = Modifier.padding(12.dp))
+        }
+    }
+}
+
+/** What people chose for a smaller copy, and what came of it when there was nothing to gain. */
+@Stable
+class CompressionChoice(level: PdfCompression = PdfCompression.SMALLER, limit: CompressionLimit? = null, tried: PdfCompression? = null) {
+    var level by mutableStateOf(level)
+    var limit by mutableStateOf(limit)
+        private set
+    var tried by mutableStateOf(tried)
+        private set
+
+    /** Why another try would be of no use. A picture that is small enough for one level may still be too large for the next. */
+    val reason: String? get() {
+        val tried = tried ?: return null
+        return when {
+            limit == CompressionLimit.ALREADY_SMALL && level > tried -> null
+            limit == CompressionLimit.ALREADY_SMALL && tried < PdfCompression.entries.last() ->
+                "“${tried.label}” would not make this PDF smaller. “${PdfCompression.entries[tried.ordinal + 1].label}” may still help."
+            else -> limit?.reason
+        }
+    }
+
+    fun stopped(level: PdfCompression, limit: CompressionLimit?) { tried = level; this.limit = limit }
+}
+
+@Composable
+fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: () -> Unit) {
+    val size = Formatter.formatShortFileSize(LocalContext.current, document.file.length())
+    val list = rememberLazyListState()
+    LaunchedEffect(choice.reason) {
+        // With large text, the reason is below the part of the list that people see.
+        if (choice.reason != null) list.animateScrollToItem(PdfCompression.entries.size + 1)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text(document.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("$size now. Pictures become smaller, text stays as it is.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            items(PdfCompression.entries) { level ->
+                ChoiceCard(level.label, level.description, if (level == PdfCompression.SMALLER) Icons.Rounded.Print else Icons.Rounded.Email,
+                    if (level == PdfCompression.SMALLER) ActionTone.INDIGO else ActionTone.AQUA, level == choice.level) { choice.level = level }
+            }
+            choice.reason?.let { reason ->
+                item { Text(reason, Modifier.padding(4.dp).semantics { liveRegion = LiveRegionMode.Polite }, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        PrimaryAction("Save smaller copy", enabled = choice.reason == null, icon = Icons.Rounded.Save, onClick = save)
     }
 }
 

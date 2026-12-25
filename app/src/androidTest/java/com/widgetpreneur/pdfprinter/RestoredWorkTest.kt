@@ -202,6 +202,21 @@ class RestoredWorkTest {
         }
     }
 
+    @Test fun theSizeOfASmallerCopyAndWhyThereIsNoneComeBack() {
+        val document = stored()
+        home {
+            onUi { model.compress(document) }
+            visible("Smallest").performClick()
+            removeFromMemory()
+            visible("Smallest").assertIsSelected()
+            visible("Save smaller copy").performClick()
+            visible("This PDF has no pictures. Compress PDF only makes pictures smaller.").assertIsDisplayed()
+            removeFromMemory()
+            visible("This PDF has no pictures. Compress PDF only makes pictures smaller.").assertIsDisplayed()
+            visible("Save smaller copy").assertIsNotEnabled()
+        }
+    }
+
     @Test fun aPrintJobKeepsItsPagesAndTheResultOfAnOpenPickerIsAddedToIt() {
         val files = listOf("A", "B").map { uri(makeTextPdf(work.resolve("$tag $it.pdf"))) }
         home {

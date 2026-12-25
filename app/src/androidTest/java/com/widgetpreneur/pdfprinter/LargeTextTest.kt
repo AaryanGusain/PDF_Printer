@@ -203,6 +203,9 @@ class LargeTextTest : WorkspaceTest() {
             onUi { content.edit(item) }
             type("Edit existing text", "Apply", "Cancel"); closeDialog()
             onUi { model.pop(); model.push(Route.Extract(source)) }; look("Extract pages")
+            onUi { model.pop(); model.compress(source) }; look("Compress")
+            visible("Smallest").performClick(); visible("Save smaller copy").reach().performClick()
+            visible("This PDF has no pictures", substring = true).assertIsDisplayed(); look("Compress without pictures")
             onUi { model.pop(); model.push(Route.RedactPdf(source, RedactionSession().apply { add(0, PageRegion(.1f, .1f, .5f, .2f)) })) }
             described("Redaction page 1"); look("Redact")
             onUi { model.pop(); model.push(Route.Find(source)) }; look("Find")

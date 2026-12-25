@@ -66,6 +66,24 @@ class WebPrintSession(address: String = "") {
     var page by mutableStateOf<String?>(null)
 }
 
+/**
+ * One address that is being loaded, with the view that shows it. The next address gets an object of its own, so a view
+ * that is on its way out can only report to its own, which nobody looks at any more.
+ */
+private class PageLoad {
+    var view by mutableStateOf<WebView?>(null)
+    var visible by mutableStateOf(false)
+    var failure by mutableStateOf<String?>(null)
+    /** Pages opened in this view so far: the address itself and every link that was followed. */
+    var opened by mutableIntStateOf(0)
+    /** Which of them has stopped changing, so that it can be printed. */
+    var quiet by mutableIntStateOf(0)
+    val ready get() = opened > 0 && quiet == opened && failure == null
+
+    fun start() { opened++; visible = false; failure = null }
+    fun show() { if (failure == null) visible = true }
+}
+
 private const val NO_CONNECTION = "Couldn’t load this page. Check the address or connection."
 
 /** Many pages write their text and pictures after they have loaded. This tells how far one is, and asks for the pictures it saves for scrolling. */
@@ -80,7 +98,10 @@ private suspend fun WebView.pageState(): String = suspendCancellableCoroutine { 
     evaluateJavascript(PAGE_STATE) { if (waiting.isActive) waiting.resume(it.orEmpty().trim('"')) }
 }
 
-/** Waits until nothing has changed on the page for a while. Some pages never stop, and those are taken as they are. */
+/**
+ * Waits until the page has loaded and nothing has changed on it for a while. Some pages never stop, never get their last
+ * picture or never answer, and those are taken as they are after ten seconds.
+ */
 private suspend fun WebView.waitUntilQuiet() {
     withTimeoutOrNull(10_000) {
         var last = ""
@@ -96,32 +117,23 @@ private suspend fun WebView.waitUntilQuiet() {
 
 @Composable
 fun WebPrintScreen(session: WebPrintSession, model: WorkspaceModel) {
-    // Every load gets a view of its own, so that the page before it cannot report anything about it.
-    var request by remember { mutableIntStateOf(0) }
-    var finished by remember { mutableStateOf(false) }
-    var ready by remember { mutableStateOf(false) }
-    var visible by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var view by remember { mutableStateOf<WebView?>(null) }
+    var current by remember { mutableStateOf(PageLoad()) }
     val focus = LocalFocusManager.current
     val activity = LocalActivity.current
-
-    fun started() { finished = false; ready = false; visible = false; failure = null }
-    fun fail(message: String) { failure = message; finished = false; ready = false }
 
     fun load() {
         val target = printableWebAddress(session.address) ?: return
         focus.clearFocus()
-        started()
         session.page = target.toString()
-        request++
+        current = PageLoad()
     }
 
-    LaunchedEffect(view, finished) {
-        val page = view
-        if (page != null && finished) {
-            page.waitUntilQuiet()
-            ready = true
+    val shown = current
+    LaunchedEffect(shown, shown.opened, shown.visible) {
+        val number = shown.opened
+        if (shown.visible) {
+            shown.view?.waitUntilQuiet()
+            shown.quiet = number
         }
     }
 
@@ -139,22 +151,20 @@ fun WebPrintScreen(session: WebPrintSession, model: WorkspaceModel) {
             Text("Open a web page to print it or save it as a PDF.", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             // Kept in place when it is done, so that the page doesn’t jump.
-            Box(Modifier.fillMaxWidth().height(4.dp)) { if (!ready && failure == null) LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            Box(Modifier.fillMaxWidth().height(4.dp)) { if (!shown.ready && shown.failure == null) LinearProgressIndicator(Modifier.fillMaxWidth()) }
             // A web view paints outside its own area unless it is held to it.
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
-                if (failure != PAGE_CRASHED) key(request) {
-                    WebPage(page, onView = { view = it }, onAddress = { session.page = it }, onStart = ::started,
-                        onVisible = { visible = true }, onFinish = { if (failure == null) finished = true }, onFailure = ::fail)
-                }
-                if (!visible || failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(20.dp)
+                val failure = shown.failure
+                if (failure != PAGE_CRASHED) key(shown) { WebPage(page, shown) { if (current === shown) session.page = it } }
+                if (!shown.visible || failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(20.dp)
                     .verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
                     Text(failure ?: "Loading ${Uri.parse(page).host}…", textAlign = TextAlign.Center,
                         color = if (failure == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                 }
             }
         }
-        PrimaryAction("Print or save as PDF", icon = Icons.Rounded.Print, enabled = ready && activity != null) {
-            val webView = view
+        PrimaryAction("Print or save as PDF", icon = Icons.Rounded.Print, enabled = shown.ready && activity != null) {
+            val webView = shown.view
             val manager = activity?.getSystemService(PrintManager::class.java)
             if (webView == null || manager == null) {
                 model.error = "Couldn’t open Android’s print sheet."
@@ -174,10 +184,7 @@ private const val PAGE_CRASHED = "This page needs more memory than your phone ca
 // Pages come from the address the user typed. They run without access to files or to anything else in the app.
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebPage(
-    address: String, onView: (WebView?) -> Unit, onAddress: (String) -> Unit, onStart: () -> Unit, onVisible: () -> Unit,
-    onFinish: () -> Unit, onFailure: (String) -> Unit,
-) {
+private fun WebPage(address: String, load: PageLoad, onAddress: (String) -> Unit) {
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -190,7 +197,7 @@ private fun WebPage(
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
                 setDownloadListener { _, _, _, _, _ ->
-                    onFailure("This address is a file, not a web page. Download it in your browser, then open it here.")
+                    load.failure = "This address is a file, not a web page. Download it in your browser, then open it here."
                 }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -198,28 +205,28 @@ private fun WebPage(
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         if (printableWebAddress(url) != null) onAddress(url)
-                        onStart()
+                        load.start()
                     }
 
-                    override fun onPageCommitVisible(view: WebView, url: String) = onVisible()
-                    override fun onPageFinished(view: WebView, url: String) = onFinish()
+                    override fun onPageCommitVisible(view: WebView, url: String) = load.show()
+                    override fun onPageFinished(view: WebView, url: String) = load.show()
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) onFailure(NO_CONNECTION)
+                        if (request.isForMainFrame) load.failure = NO_CONNECTION
                     }
 
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                        onFailure(PAGE_CRASHED)
+                        load.failure = PAGE_CRASHED
                         return true
                     }
                 }
-                onView(this)
+                load.view = this
                 loadUrl(address)
             }
         },
         modifier = Modifier.fillMaxSize(),
         onRelease = {
-            onView(null)
+            load.view = null
             it.stopLoading()
             it.destroy()
         },

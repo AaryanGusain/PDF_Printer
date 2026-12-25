@@ -49,8 +49,21 @@ class WebPageTest : WorkspaceTest() {
 
     private fun load(path: String) {
         onUi { model.push(Route.WebPrint()) }
-        compose.onNode(hasSetTextAction()).performTextInput(address + path)
+        loadNext(address + path)
+    }
+
+    /** Types an address where another one may already stand. */
+    private fun loadNext(address: String) {
+        compose.onNode(hasSetTextAction()).performTextReplacement(address)
         visible("Load").performClick()
+    }
+
+    private val printable = hasText("Print or save as PDF") and isEnabled()
+
+    private fun waitUntilPrintable(words: String, limit: Long = 20_000) {
+        compose.waitUntil("\"$words\" can be printed", limit) { compose.onAllNodes(printable).fetchSemanticsNodes().isNotEmpty() }
+        val text = pageText()
+        assertTrue(text, words in text)
     }
 
     private fun pageText(): String {
@@ -63,6 +76,11 @@ class WebPageTest : WorkspaceTest() {
         }
         assertTrue(done.await(10, TimeUnit.SECONDS))
         return text
+    }
+
+    private fun runOnPage(script: String) = onUi {
+        androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).firstNotNullOf { webView(it.window.decorView) }.evaluateJavascript(script, null)
     }
 
     private fun webView(view: View): WebView? = view as? WebView
@@ -94,6 +112,83 @@ class WebPageTest : WorkspaceTest() {
             compose.waitUntil(20_000) { compose.onAllNodesWithText("Loading 127.0.0.1…").fetchSemanticsNodes().isEmpty() }
             compose.waitUntil(20_000) { compose.onAllNodes(hasText("Print or save as PDF") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             assertTrue("At last" in pageText())
+        }
+    }
+
+    @Test fun everyAddressLoadedOnTheSameScreenCanBePrinted() {
+        pages["/first"] = 0L to "<html><body><h1>First page</h1></body></html>"
+        pages["/second"] = 0L to "<html><body><h1>Second page</h1></body></html>"
+        home {
+            load("/first")
+            waitUntilPrintable("First page")
+            loadNext("$address/second")
+            waitUntilPrintable("Second page")
+            loadNext("$address/first")
+            waitUntilPrintable("First page")
+        }
+    }
+
+    @Test fun aGoodAddressAfterAMistypedOneCanBePrinted() {
+        pages["/"] = 0L to "<html><body><h1>The right page</h1></body></html>"
+        home {
+            onUi { model.push(Route.WebPrint()) }
+            loadNext("http://127.0.0.1:1/")
+            visible("Couldn’t load this page.", substring = true).assertIsDisplayed()
+            compose.onAllNodes(printable).assertCountEquals(0)
+            loadNext("$address/")
+            waitUntilPrintable("The right page")
+        }
+    }
+
+    @Test fun aLinkOnThePageCanBeFollowedAndPrinted() {
+        pages["/"] = 0L to "<html><body><h1>Contents</h1><a href='/chapter'>Chapter</a></body></html>"
+        pages["/chapter"] = 0L to "<html><body><h1>Chapter one</h1></body></html>"
+        home {
+            load("/")
+            waitUntilPrintable("Contents")
+            repeat(3) {
+                runOnPage("document.querySelector('a').click()")
+                compose.waitUntil(20_000) { "Chapter one" in pageText() }
+                waitUntilPrintable("Chapter one")
+                runOnPage("history.back()")
+                compose.waitUntil(20_000) { "Contents" in pageText() }
+                waitUntilPrintable("Contents")
+            }
+        }
+    }
+
+    @Test fun thePageCanStillBePrintedAfterTurningThePhone() {
+        pages["/first"] = 0L to "<html><body><h1>First page</h1></body></html>"
+        pages["/second"] = 0L to "<html><body><h1>Second page</h1></body></html>"
+        home {
+            load("/first")
+            waitUntilPrintable("First page")
+            turned {
+                waitUntilPrintable("First page")
+                loadNext("$address/second")
+                waitUntilPrintable("Second page")
+            }
+            waitUntilPrintable("Second page")
+        }
+    }
+
+    @Test fun aPictureThatNeverArrivesDoesNotKeepThePageFromBeingPrinted() {
+        pages["/"] = 0L to "<html><body><h1>Opening hours</h1><img src='/never.png'></body></html>"
+        pages["/never.png"] = 90_000L to ""
+        home {
+            load("/")
+            waitUntilPrintable("Opening hours", 25_000)
+        }
+    }
+
+    @Test fun aPageThatDoesNotAnswerCanBePrintedAfterTenSeconds() {
+        // Keeps the page busy, so that it answers no question of the app in this time.
+        pages["/"] = 0L to """<html><body><h1>Busy page</h1><script>
+            setTimeout(function() { var end = Date.now() + 40000; while (Date.now() < end) {} }, 500);
+        </script></body></html>"""
+        home {
+            load("/")
+            compose.waitUntil("The button is active", 25_000) { compose.onAllNodes(printable).fetchSemanticsNodes().isNotEmpty() }
         }
     }
 

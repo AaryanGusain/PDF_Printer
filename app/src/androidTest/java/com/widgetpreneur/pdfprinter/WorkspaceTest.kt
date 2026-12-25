@@ -1,6 +1,8 @@
 package com.widgetpreneur.pdfprinter
 
 import android.app.Application
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
@@ -62,6 +64,22 @@ abstract class WorkspaceTest {
     }
 
     protected fun onUi(action: () -> Unit) { launched.onActivity { action() }; compose.waitForIdle() }
+
+    /** Holds the phone sideways during these steps. Android builds the window again on each turn. */
+    protected fun turned(steps: () -> Unit) {
+        turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        try { steps() } finally { turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT) }
+    }
+
+    private fun turn(request: Int, orientation: Int) {
+        launched.onActivity { it.requestedOrientation = request }
+        var now = 0
+        compose.waitUntil("The phone is turned", 20_000) {
+            launched.onActivity { now = it.resources.configuration.orientation }
+            now == orientation
+        }
+        compose.waitForIdle()
+    }
 
     /** Opens a screen in the way its button does and waits for it. */
     internal inline fun <reified T : Route> open(crossinline start: WorkspaceModel.() -> Unit): T {

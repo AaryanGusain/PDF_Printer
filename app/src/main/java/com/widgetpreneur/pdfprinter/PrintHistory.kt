@@ -155,7 +155,7 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
                             IconBox(Icons.Rounded.Print, 38.dp, if (entry.status == PrintJobInfo.STATE_COMPLETED) ActionTone.MINT else ActionTone.VIOLET)
                             Column(Modifier.weight(1f)) {
                                 Text(entry.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                                Text(entry.statusLabel + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.time)),
+                                Text(entry.statusLabel + " · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.time)),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (!largeText) Column(horizontalAlignment = Alignment.End) { buttons() }

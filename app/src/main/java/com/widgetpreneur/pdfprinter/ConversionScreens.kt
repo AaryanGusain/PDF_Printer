@@ -275,7 +275,8 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
         saved()
         IconBox(Icons.Rounded.Description, 60.dp, ActionTone.INDIGO)
         SectionLabel(item.title)
-        Text("${format?.label.orEmpty()} · ${format?.extension.orEmpty().uppercase()} · ${Formatter.formatFileSize(LocalContext.current, item.file.length())}")
+        Text(listOfNotNull(format?.label, format?.extension?.uppercase()).distinct().joinToString(" · ") + " · " +
+            Formatter.formatShortFileSize(LocalContext.current, item.file.length()))
         if (recognizedPages != null && recognizedPages > 0) {
             Text("Text recognized on ${recognizedPages} scanned ${if (recognizedPages == 1) "page" else "pages"}. Review the result before using it.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

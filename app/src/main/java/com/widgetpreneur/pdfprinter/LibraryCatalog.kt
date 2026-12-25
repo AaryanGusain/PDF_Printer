@@ -78,13 +78,13 @@ internal class LibraryCatalog(root: File) {
         }
         val bytes = JSONObject().put("folders", folders).put("files", placements).toString().toByteArray()
         val stream = try { file.startWrite() }
-        catch (_: IOException) { throw FileProblem("Couldn’t save My Files information. Check available storage.") }
+        catch (failure: IOException) { throw failure.asProblem("Couldn’t save My Files information.") }
         try {
             stream.write(bytes)
             file.finishWrite(stream)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             file.failWrite(stream)
-            throw FileProblem("Couldn’t save My Files information. Check available storage.")
+            throw failure.asProblem("Couldn’t save My Files information.")
         }
     }
 }

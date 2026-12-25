@@ -9,7 +9,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -23,8 +22,6 @@ enum class FileKind(val label: String) { PDF("PDF"), IMAGE("Image"), EDITABLE("E
 data class LibraryFile(val id: String, val file: File, val kind: FileKind) {
     val title: String get() = file.nameWithoutExtension
 }
-
-open class FileProblem(message: String) : IOException(message)
 
 fun fileKind(file: File): FileKind? {
     val extension = file.extension.lowercase(Locale.ROOT)
@@ -319,8 +316,4 @@ class DocumentLibrary(private val context: Context) {
             val file = folder.listFiles()?.singleOrNull { it.isFile } ?: return@mapNotNull null
             fileKind(file)?.let { LibraryFile(folder.name, file, it) }
         }
-}
-
-private fun File.makeDirectory() {
-    if (!isDirectory && !mkdirs()) throw FileProblem("Couldn’t open local storage.")
 }

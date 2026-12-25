@@ -576,8 +576,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 queuedShares.removeAll { it.id == staged?.id }
             } catch (failure: FileProblem) {
                 error = failure.message
-            } catch (_: Exception) {
-                error = "Couldn’t read the shared files. Share them again from the original app."
+            } catch (failure: Exception) {
+                reportFailure("Opening shared files", failure)
+                error = failure.asProblem("Couldn’t read the shared files. Share them again from the original app.").message
             } finally {
                 coroutineContext[Job]?.let(intakeJobs::remove)
                 deliverNextShare()
@@ -1254,8 +1255,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 library.exportFile(file, destination)
             } catch (canceled: CancellationException) {
                 throw canceled
-            } catch (_: Exception) {
-                throw FileProblem("Couldn’t save this copy. Choose a writable location and try again.")
+            } catch (failure: Exception) {
+                throw FileProblem(if (failure.isFullStorage()) "There isn’t enough free space in the place you chose. Free some space there or choose another place."
+                    else "Couldn’t save this copy. Choose a writable location and try again.", failure)
             }
         }) {
             confirmSaved("Copy saved to Files")
@@ -1516,7 +1518,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     internal fun scanNetworkDevice(device: SavedNetworkDevice, options: ScanSource, feeder: Boolean) {
-        perform("Scanning from " + device.name + "…", {
+        perform("Scanning from " + device.name + "…", "Scanning from a network scanner", {
             keepScan { scratch ->
                 val files = reachingDevice { scanFromDevice(java.net.URI(device.address), options, feeder, scratch) }
                 val pdf = File(scratch, datedName("Scan") + ".pdf")
@@ -1543,7 +1545,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                     page.canvas.drawText("PDF Printer test page", 52f, 90f, heading)
                     page.canvas.drawText("Choose an available printer in the Android print sheet.", 52f, 128f, body)
                     pdf.finishPage(page)
-                    sample.outputStream().use(pdf::writeTo)
+                    sample.writeBy(pdf::writeTo)
                 } finally { pdf.close() }
                 PrintRequest(sample, 1, "PDF Printer test page", printStore.archive(sample))
             } catch (failure: Exception) {
@@ -1770,7 +1772,10 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         super.onCleared()
     }
 
-    private fun <T> perform(message: String, work: suspend () -> T, completed: (T) -> Unit) {
+    private fun <T> perform(message: String, work: suspend () -> T, completed: (T) -> Unit) = perform(message, message, work, completed)
+
+    /** [action] is what the developers learn when it fails. A [message] with a name in it needs one without. */
+    private fun <T> perform(message: String, action: String, work: suspend () -> T, completed: (T) -> Unit) {
         if (job != null) return
         workMessage = message
         job = viewModelScope.launch(start = CoroutineStart.LAZY) {
@@ -1782,13 +1787,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } catch (_: CancellationException) {
                 // Canceled operations leave the current screen available for another selection. The file may already be saved.
                 withContext(NonCancellable) { libraryState = withContext(Dispatchers.IO) { library.snapshot() } }
-            } catch (problem: FileProblem) {
-                error = problem.message
-            } catch (_: Exception) {
-                error = "Couldn’t complete this action. Check the file and available storage."
-            } catch (_: OutOfMemoryError) {
-                // What the failed work held is free again, so the app and everything that is open can carry on.
-                error = "Your phone doesn’t have enough free memory for this. Try again with fewer or smaller files."
+            } catch (failure: Exception) {
+                // A refusal with nothing behind it is an answer and not a failure.
+                if (failure !is FileProblem || failure.cause != null) reportFailure(action, failure)
+                error = explain(failure)
+            } catch (failure: OutOfMemoryError) {
+                reportFailure(action, failure)
+                error = explain(failure)
             } finally {
                 workMessage = null
                 job = null

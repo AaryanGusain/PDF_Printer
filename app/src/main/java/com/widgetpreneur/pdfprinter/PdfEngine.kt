@@ -330,7 +330,7 @@ class PdfEngine(context: Context) {
                 val suffix = (index + 1).toString().padStart(width, '0')
                 val output = File(folder, "$prefix - page $suffix.jpg")
                 try {
-                    output.outputStream().use { stream ->
+                    output.writeBy { stream ->
                         if (!image.compress(Bitmap.CompressFormat.JPEG, 89, stream)) throw FileProblem("Couldn’t export this page.")
                     }
                 } finally { image.recycle() }
@@ -454,8 +454,8 @@ class PdfEngine(context: Context) {
         PDDocument.load(file, password, memoryUsage())
     } catch (_: InvalidPasswordException) {
         throw PdfPasswordRequired()
-    } catch (_: IOException) {
-        throw FileProblem("Couldn’t open this PDF. It may be damaged.")
+    } catch (failure: IOException) {
+        throw failure.asProblem("Couldn’t open this PDF. It may be damaged.")
     }
 
     private fun openRenderer(file: File, password: String? = null): PdfRenderer {
@@ -467,9 +467,9 @@ class PdfEngine(context: Context) {
         } catch (_: SecurityException) {
             descriptor.close()
             throw PdfPasswordRequired()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             descriptor.close()
-            throw FileProblem("Couldn’t open this PDF. It may be damaged.")
+            throw failure.asProblem("Couldn’t open this PDF. It may be damaged.")
         }
         return renderer
     }
@@ -497,7 +497,7 @@ class PdfEngine(context: Context) {
             val scale = min(1f, maximum.toFloat() / max(width, height))
             decoder.setTargetSize(max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()))
         }
-    } catch (_: IOException) {
-        throw FileProblem("Couldn’t read this image. Choose a supported image file.")
+    } catch (failure: IOException) {
+        throw failure.asProblem("Couldn’t read this image. It may be damaged. Choose a supported image file.")
     }
 }

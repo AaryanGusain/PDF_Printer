@@ -65,7 +65,7 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
         if (uris.isEmpty() || uris.any { it.scheme != "content" }) {
             throw FileProblem("Share a PDF, photo, or Office document from another app.")
         }
-        if (!root.isDirectory && !root.mkdirs()) throw FileProblem("Couldn’t open local storage.")
+        root.makeDirectory()
         val id = UUID.randomUUID().toString()
         val work = File(root, ".$id")
         val ready = File(root, id)

@@ -78,7 +78,7 @@ internal class PrintHistoryStore(context: Context) {
         val id = UUID.randomUUID().toString()
         val target = source(id)
         try {
-            target.parentFile?.mkdirs()
+            target.parentFile?.makeDirectory()
             file.copyTo(target)
             return id
         } catch (failure: Exception) {

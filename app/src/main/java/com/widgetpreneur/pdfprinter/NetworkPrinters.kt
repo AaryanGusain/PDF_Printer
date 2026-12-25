@@ -417,7 +417,7 @@ internal inline fun <T> reachingDevice(use: () -> T): T = try { use() }
 
 /** A full phone is not the scanner’s fault. */
 private inline fun <T> storing(use: () -> T): T = try { use() }
-    catch (_: IOException) { throw FileProblem("Couldn’t save the scanned page. Check available storage.") }
+    catch (failure: IOException) { throw failure.asProblem("Couldn’t save the scanned page.") }
 
 private fun childAddress(root: URI, path: String) = URI(root.toASCIIString().trimEnd('/') + "/" + path)
 

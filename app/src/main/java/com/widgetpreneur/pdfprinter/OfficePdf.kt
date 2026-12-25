@@ -83,7 +83,7 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
             }
             job.ensureActive()
             if (outputPages.count == 0) throw FileProblem("There are no visible pages to convert.")
-            output.outputStream().use(pdf::writeTo)
+            output.writeBy(pdf::writeTo)
         } catch (problem: ZipException) {
             throw FileProblem("This Office file is damaged or password-protected.")
         } finally {

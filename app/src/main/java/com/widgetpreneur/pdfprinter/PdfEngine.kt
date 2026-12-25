@@ -23,6 +23,7 @@ import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp
@@ -279,18 +280,7 @@ class PdfEngine(context: Context) {
                         val h = bitmap.height * scale
                         val quality = options.quality.jpeg
                         val imageObject = if (quality == null) LosslessFactory.createFromImage(pdf, bitmap)
-                            else if (!bitmap.hasAlpha()) JPEGFactory.createFromImage(pdf, bitmap, quality)
-                            else {
-                                val opaque = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
-                                try {
-                                    Canvas(opaque).apply {
-                                        drawColor(Color.WHITE)
-                                        drawBitmap(bitmap, 0f, 0f, null)
-                                    }
-                                    opaque.setHasAlpha(false)
-                                    JPEGFactory.createFromImage(pdf, opaque, quality)
-                                } finally { opaque.recycle() }
-                            }
+                            else jpegPhoto(pdf, bitmap, quality)
                         PDPageContentStream(pdf, page).use { content ->
                             content.drawImage(imageObject, (width - w) / 2, (height - h) / 2, w, h)
                         }
@@ -304,6 +294,20 @@ class PdfEngine(context: Context) {
             output.delete()
             throw error
         }
+    }
+
+    /** JPEG has no transparency, so see-through parts get the white of the paper. */
+    internal fun jpegPhoto(pdf: PDDocument, bitmap: Bitmap, quality: Float): PDImageXObject {
+        if (!bitmap.hasAlpha()) return JPEGFactory.createFromImage(pdf, bitmap, quality)
+        val opaque = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        return try {
+            Canvas(opaque).apply {
+                drawColor(Color.WHITE)
+                drawBitmap(bitmap, 0f, 0f, null)
+            }
+            opaque.setHasAlpha(false)
+            JPEGFactory.createFromImage(pdf, opaque, quality)
+        } finally { opaque.recycle() }
     }
 
     suspend fun pdfToImages(file: File, folder: File): List<File> {
@@ -462,7 +466,7 @@ class PdfEngine(context: Context) {
         page.annotations = page.annotations.filterNot { it.isTextBox() }
     }
 
-    private fun noteImage(document: PDDocument, note: PdfNote): com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject {
+    private fun noteImage(document: PDDocument, note: PdfNote): PDImageXObject {
         val bitmap = notePreviewBitmap(note)
         return try { LosslessFactory.createFromImage(document, bitmap) } finally { bitmap.recycle() }
     }

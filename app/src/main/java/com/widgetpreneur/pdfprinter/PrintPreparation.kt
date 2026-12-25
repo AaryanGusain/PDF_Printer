@@ -8,8 +8,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
@@ -127,30 +127,37 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
 
 private suspend fun PdfEngine.layoutPhotosForPrint(sources: List<File>, output: File, options: PrintLayout,
                                                    selected: List<Int>) {
-    val pdf = PdfDocument()
-    try {
+    // One photo is in memory at a time. Android’s own PDF writer keeps every picture, uncompressed, until the last page.
+    PDDocument(memoryUsage()).use { pdf ->
         val settings = options.copy(paper = options.paper ?: PdfPaper.LETTER,
             orientation = if (options.orientation == PrintRotation.AUTO) photoOrientation(sources, selected.first(), options) else options.orientation)
         val sheet = sheetSize(settings, 0f, 0f)
         val slots = printSlots(sheet, options)
-        for ((index, group) in selected.chunked(options.perSheet).withIndex()) {
-            coroutineContext.ensureActive()
-            val max = if (output.name.startsWith("preview-")) 1200 else 2200
-            val page = pdf.startPage(PdfDocument.PageInfo.Builder(sheet.width.roundToInt(), sheet.height.roundToInt(), index + 1).create())
-            try {
-                page.canvas.drawColor(Color.WHITE)
+        val max = if (output.name.startsWith("preview-")) 1200 else 2200
+        for (group in selected.chunked(options.perSheet)) {
+            val page = PDPage(PDRectangle(sheet.width.roundToInt().toFloat(), sheet.height.roundToInt().toFloat())).also(pdf::addPage)
+            PDPageContentStream(pdf, page).use { content ->
                 for ((slot, photo) in slots.zip(group)) {
                     coroutineContext.ensureActive()
                     val bitmap = thumbnail(sources.getOrNull(photo) ?: throw FileProblem("A selected image is unavailable."),
                         maximum = max)
-                    try { renderPhoto(page.canvas, slot, bitmap, options) }
-                    finally { bitmap.recycle() }
+                    val shown = try { preparedPhoto(bitmap, options.photo) } catch (failure: Throwable) { bitmap.recycle(); throw failure }
+                    try {
+                        content.saveGraphicsState()
+                        content.addRect(slot.left, page.mediaBox.height - slot.bottom, slot.width(), slot.height())
+                        content.clip()
+                        content.drawImage(jpegPhoto(pdf, shown, .92f), photoPlace(slot, shown, options).onPaper(page.mediaBox.height))
+                        content.restoreGraphicsState()
+                    } finally {
+                        shown.recycle()
+                        bitmap.recycle()
+                    }
                 }
-            } finally { pdf.finishPage(page) }
+            }
         }
         coroutineContext.ensureActive()
-        output.outputStream().use(pdf::writeTo)
-    } finally { pdf.close() }
+        pdf.save(output)
+    }
 }
 
 /** Auto turns the paper the way that prints the first photo larger. Every sheet of a job has the same size. */
@@ -178,42 +185,47 @@ internal fun adjustedPhoto(bitmap: Bitmap, settings: PhotoPrintSettings): Bitmap
     val (width, height) = turnedSize(settings.crop.width * bitmap.width, settings.crop.height * bitmap.height, settings.angle)
     return Bitmap.createBitmap(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
         it.eraseColor(Color.WHITE)
-        renderPhoto(Canvas(it), RectF(0f, 0f, it.width.toFloat(), it.height.toFloat()), bitmap, PrintLayout(photo = settings))
+        val shown = preparedPhoto(bitmap, settings)
+        val place = photoPlace(RectF(0f, 0f, it.width.toFloat(), it.height.toFloat()), shown, PrintLayout(photo = settings))
+        Canvas(it).apply {
+            translate(place.centerX, place.centerY)
+            rotate(place.degrees)
+            drawBitmap(shown, null, RectF(-place.width / 2, -place.height / 2, place.width / 2, place.height / 2),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        }
+        if (shown !== bitmap) shown.recycle()
     }
 }
 
-private fun renderPhoto(canvas: Canvas, slot: RectF, bitmap: Bitmap, options: PrintLayout) {
-    val crop = options.photo.crop.bounded()
+/** Where a picture goes on a sheet, measured from the top left, and how far it is turned clockwise. */
+private data class PhotoPlace(val centerX: Float, val centerY: Float, val width: Float, val height: Float, val degrees: Float) {
+    /** The same place for PDF, which measures from the bottom left and turns the other way. */
+    fun onPaper(paperHeight: Float): Matrix {
+        val radians = Math.toRadians(-degrees.toDouble())
+        val (acrossX, acrossY) = (width * cos(radians)).toFloat() to (width * sin(radians)).toFloat()
+        val (upX, upY) = (-height * sin(radians)).toFloat() to (height * cos(radians)).toFloat()
+        return Matrix(acrossX, acrossY, upX, upY, centerX - (acrossX + upX) / 2, paperHeight - centerY - (acrossY + upY) / 2)
+    }
+}
+
+private fun photoPlace(slot: RectF, photo: Bitmap, options: PrintLayout): PhotoPlace {
+    val degrees = options.photo.angle.coerceIn(-360f, 360f)
+    val (turnedWidth, turnedHeight) = turnedSize(photo.width.toFloat(), photo.height.toFloat(), degrees)
+    val target = place(slot, turnedWidth, turnedHeight, options.fit)
+    val scale = target.width() / turnedWidth
+    return PhotoPlace(target.centerX(), target.centerY(), photo.width * scale, photo.height * scale, degrees)
+}
+
+/** Cropped, brightened and filtered, but not turned yet. This is [bitmap] itself when there is nothing to change. */
+private fun preparedPhoto(bitmap: Bitmap, settings: PhotoPrintSettings): Bitmap {
+    val crop = settings.crop.bounded()
     val x1 = (crop.left * bitmap.width).roundToInt().coerceIn(0, bitmap.width - 1)
     val y1 = (crop.top * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
     val x2 = (crop.right * bitmap.width).roundToInt().coerceIn(x1 + 1, bitmap.width)
     val y2 = (crop.bottom * bitmap.height).roundToInt().coerceIn(y1 + 1, bitmap.height)
     val source = Rect(x1, y1, x2, y2)
-    val degrees = options.photo.angle.coerceIn(-360f, 360f)
-    val width = source.width().toFloat()
-    val height = source.height().toFloat()
-    val (unrotatedWidth, unrotatedHeight) = turnedSize(width, height, degrees)
-    val target = place(slot, unrotatedWidth, unrotatedHeight, options.fit)
-    val scale = target.width() / unrotatedWidth
-    val drawWidth = width * scale
-    val drawHeight = height * scale
-    val adjusted = photoFilter(bitmap, source, options.photo)
-    try {
-        val original = adjusted === bitmap
-        val sourceRect = if (original) source else null
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.save()
-        canvas.clipRect(slot)
-        canvas.translate(target.centerX(), target.centerY())
-        canvas.rotate(degrees)
-        canvas.drawBitmap(adjusted, sourceRect, RectF(-drawWidth / 2, -drawHeight / 2, drawWidth / 2, drawHeight / 2), paint)
-        canvas.restore()
-    } finally { if (adjusted !== bitmap) adjusted.recycle() }
-}
-
-private fun photoFilter(bitmap: Bitmap, source: Rect, settings: PhotoPrintSettings): Bitmap {
     val brightness = settings.brightness.coerceIn(-80f, 80f)
-    if (settings.tone == PhotoTone.ORIGINAL && brightness == 0f) return bitmap
+    if (settings.tone == PhotoTone.ORIGINAL && brightness == 0f) return Bitmap.createBitmap(bitmap, x1, y1, source.width(), source.height())
     val color = ColorMatrix().apply {
         if (settings.tone != PhotoTone.ORIGINAL) setSaturation(0f)
         val contrast = if (settings.tone == PhotoTone.DOCUMENT) 1.5f else 1f

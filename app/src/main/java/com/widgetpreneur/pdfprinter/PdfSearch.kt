@@ -3,21 +3,37 @@ package com.widgetpreneur.pdfprinter
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorN
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorSpace
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceCMYKColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceGrayColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceRGBColor
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.font.PDType3Font
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.util.IdentityHashMap
 import kotlin.coroutines.coroutineContext
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-data class PdfWord(val text: String, val bounds: PageRegion)
+/** [look] is only known when it was asked for. [turn] is the direction of the text, clockwise. Scanners add text that is not [painted]. */
+data class PdfWord(
+    val text: String, val bounds: PageRegion, val look: WordLook? = null, val turn: Int = 0, val painted: Boolean = true,
+)
 
-data class PdfTextPage(val index: Int, val lines: List<List<PdfWord>>, val fromScan: Boolean = false) {
+/** [width] and [height] are in points, as the page is shown. */
+data class PdfTextPage(
+    val index: Int, val lines: List<List<PdfWord>>, val width: Float, val height: Float, val fromScan: Boolean = false,
+) {
     private val words = lines.flatten()
     private val starts = IntArray(words.size)
     private val text = buildString {
@@ -63,16 +79,16 @@ data class PdfTextIndex(val pages: List<PdfTextPage>, val mayMakeCopy: Boolean) 
 private val searchSpacing = Regex("[\\s\\p{Z}]+")
 
 internal suspend fun PdfEngine.indexPdf(
-    file: File, recognizeScans: Boolean = true, progress: suspend (page: Int, total: Int) -> Unit = { _, _ -> },
+    file: File, recognizeScans: Boolean = true, looks: Boolean = false, progress: suspend (page: Int, total: Int) -> Unit = { _, _ -> },
 ): PdfTextIndex {
     val (native, allowed) = load(file).use { pdf ->
         if (!pdf.currentAccessPermission.canExtractContent()) {
             throw FileProblem("This PDF doesn’t allow searching its text.")
         }
         val job = coroutineContext
-        val reader = SearchTextReader(pdf.numberOfPages) { job.ensureActive() }
+        val reader = SearchTextReader(pdf.numberOfPages, looks) { job.ensureActive() }
         pdf.writeTextTo(reader)
-        reader.pages.mapIndexed { i, lines -> PdfTextPage(i, lines) }.toMutableList() to (PdfRight.CHANGE in pdf.rights)
+        reader.pages.mapIndexed { i, lines -> PdfPageLayout(pdf.getPage(i)).let { PdfTextPage(i, lines, it.width, it.height) } }.toMutableList() to (PdfRight.CHANGE in pdf.rights)
     }
     if (recognizeScans && native.any { it.lines.isEmpty() }) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
@@ -90,10 +106,11 @@ internal suspend fun PdfEngine.indexPdf(
                             val box = element.boundingBox ?: return@elements null
                             if (box.isEmpty || element.text.isBlank()) null else PdfWord(
                                 element.text, PageRegion(box.left / width, box.top / height, box.right / width, box.bottom / height).bounded(),
+                                WordLook(((line.boundingBox ?: box).height() / height * native[page].height / .95f).roundToInt().coerceAtLeast(4).toFloat()),
                             )
                         }.takeIf { it.isNotEmpty() }
                     }.sortedWith(compareBy({ it.first().bounds.top }, { it.first().bounds.left }))
-                    native[page] = PdfTextPage(page, lines, fromScan = lines.isNotEmpty())
+                    native[page] = native[page].copy(lines = lines, fromScan = lines.isNotEmpty())
                 } finally { image.recycle() }
             }
         }
@@ -119,12 +136,35 @@ private fun com.tom_roush.pdfbox.pdmodel.PDDocument.writeTextTo(reader: PDFTextS
     })
 }
 
-private class SearchTextReader(pageCount: Int, private val checkActive: () -> Unit) : PDFTextStripper() {
+private class SearchTextReader(pageCount: Int, private val looks: Boolean = false, private val checkActive: () -> Unit) : PDFTextStripper() {
     val pages = List(pageCount) { mutableListOf<List<PdfWord>>() }
     private lateinit var layout: PdfPageLayout
     private val row = mutableListOf<PdfWord>()
 
-    init { sortByPosition = true }
+    private val inks = IdentityHashMap<TextPosition, Int>()
+    private var ink: PDColor? = null
+    private var rgb = 0
+
+    init {
+        sortByPosition = true
+        if (looks) listOf(SetNonStrokingColorSpace(), SetNonStrokingColor(), SetNonStrokingColorN(), SetNonStrokingDeviceGrayColor(),
+            SetNonStrokingDeviceRGBColor(), SetNonStrokingDeviceCMYKColor()).forEach(::addOperator)
+    }
+
+    override fun processTextPosition(text: TextPosition) {
+        if (looks) {
+            val state = graphicsState
+            if (state.nonStrokingColor !== ink) {
+                ink = state.nonStrokingColor
+                rgb = ink?.takeUnless { it.isPattern }?.let { color ->
+                    // Text in a colour that can’t be read is still text.
+                    try { color.toRGB() } catch (_: java.io.IOException) { 0 }
+                } ?: 0
+            }
+            inks[text] = if (state.textState.renderingMode == RenderingMode.NEITHER) NOT_PAINTED else rgb
+        }
+        super.processTextPosition(text)
+    }
 
     override fun startPage(page: PDPage) {
         checkActive()
@@ -132,7 +172,7 @@ private class SearchTextReader(pageCount: Int, private val checkActive: () -> Un
     }
 
     override fun writeLineSeparator() { flush() }
-    override fun endPage(page: PDPage) { flush() }
+    override fun endPage(page: PDPage) { flush(); inks.clear() }
 
     override fun writeString(text: String, positions: List<TextPosition>) {
         if (text.isBlank() || positions.isEmpty()) return
@@ -169,7 +209,10 @@ private class SearchTextReader(pageCount: Int, private val checkActive: () -> Un
                 point(0f, -height * .22f), point(advance, -height * .22f))
         }
         val bounds = PageRegion.around(corners).bounded()
-        row.add(PdfWord(text, bounds))
+        val glyph = positions.first()
+        val color = inks[glyph] ?: 0
+        row.add(PdfWord(text, bounds, if (looks) glyph.look(if (color == NOT_PAINTED) 0 else color) else null,
+            ((layout.rotation - glyph.dir.roundToInt()) % 360 + 360) % 360, color != NOT_PAINTED))
     }
 
     private fun flush() {
@@ -177,6 +220,27 @@ private class SearchTextReader(pageCount: Int, private val checkActive: () -> Un
         pages[currentPageNo - 1].add(row.toList())
         row.clear()
     }
+}
+
+private const val NOT_PAINTED = -1
+
+private fun TextPosition.look(color: Int): WordLook {
+    val descriptor = font.fontDescriptor
+    val name = font.name.orEmpty().substringAfter('+').lowercase()
+    fun named(vararg parts: String) = parts.any { it in name }
+    // The letters of a Type 3 font are drawings, in units of their own.
+    val size = if (font is PDType3Font || !textMatrix.scalingFactorY.isFinite()) heightDir / .7f else textMatrix.scalingFactorY
+    return WordLook(
+        ((size * 2).roundToInt() / 2f).coerceIn(1f, 400f),
+        bold = named("bold", "black", "heavy", "-medi", "cmbx") || descriptor != null && (descriptor.isForceBold || descriptor.fontWeight >= 600f),
+        italic = named("italic", "oblique", "cmti") || descriptor != null && (descriptor.isItalic || descriptor.italicAngle != 0f),
+        font = when {
+            named("courier", "mono", "consol", "cmtt") || descriptor?.isFixedPitch == true -> WordFont.MONO
+            !named("sans", "arial", "helvetica") && (named("times", "serif", "roman", "georgia", "garamond", "cambria", "nimbusrom") || descriptor?.isSerif == true) -> WordFont.SERIF
+            else -> WordFont.SANS
+        },
+        color = color and 0xFFFFFF,
+    )
 }
 
 internal suspend fun PdfEngine.makeSearchable(

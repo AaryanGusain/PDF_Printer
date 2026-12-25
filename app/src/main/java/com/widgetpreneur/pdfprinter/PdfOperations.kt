@@ -21,7 +21,7 @@ internal suspend fun PdfEngine.mergePdfs(inputs: List<File>, output: File): File
         inputs.forEach { file ->
             coroutineContext.ensureActive()
             load(file).use { source ->
-                if (source.isEncrypted) throw FileProblem(protectedInMerge(file))
+                if (source.isEncrypted) throw FileProblem(protectedInMerge(listOf(file)))
                 merger.appendDocument(destination, source)
             }
         }
@@ -79,5 +79,5 @@ internal suspend fun PdfEngine.extractPages(file: File, selected: Set<Int>, outp
     return output
 }
 
-internal fun protectedInMerge(file: File) =
-    "“${file.nameWithoutExtension}” is protected, and a merged PDF would lose that protection. Choose PDFs that aren’t protected."
+internal fun protectedInMerge(files: List<File>) = files.joinToString { "“${it.nameWithoutExtension}”" } +
+    (if (files.size == 1) " is" else " are") + " protected, and a merged PDF would lose that protection. Choose PDFs that aren’t protected."

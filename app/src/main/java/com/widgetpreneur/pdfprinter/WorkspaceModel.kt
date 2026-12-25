@@ -1653,7 +1653,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val files: List<ImageInput>, val mode: SourceMode, val staged: File? = null, val shareId: String? = null
         ) : Outcome
         data class SharedMerge(val batch: SharedBatch) : Outcome
-        data class MergeFiles(val files: List<File>, val staged: File) : Outcome
+        data class MergeFiles(val files: List<File>, val staged: File, val leftOut: List<File>) : Outcome
         data class AppendImages(val files: List<ImageInput>, val staged: File) : Outcome
         data class ChooseFormat(val document: OpenDocument) : Outcome
         data class OfficeFile(val item: LibraryFile, val mode: SourceMode) : Outcome
@@ -1678,10 +1678,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val protected = try { engine.pdfAccess(sources.single()).protected } catch (_: PdfPasswordRequired) { true }
                 if (protected) return prepare(sources.single(), FileKind.PDF, mode, null, folder)
             }
+            val leftOut = mutableListOf<File>()
             sources.zip(kinds).forEach { (file, kind) ->
                 if (mode.multiple && kind == FileKind.PDF) {
                     val protected = try { engine.pdfAccess(file).protected } catch (_: PdfPasswordRequired) { true }
-                    if (protected) throw FileProblem(if (mode == SourceMode.MERGE) protectedInMerge(file) else printsAlone(file))
+                    if (protected && mode == SourceMode.MERGE && sources.size > 1) { leftOut += file; return@forEach }
+                    if (protected) throw FileProblem(if (mode == SourceMode.MERGE) protectedInMerge(listOf(file)) else printsAlone(file))
                 }
                 engine.check(file, kind)
             }
@@ -1690,9 +1692,10 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 keep = true
                 return Outcome.SetupPrint(setup)
             }
+            if (leftOut.size == sources.size) throw FileProblem(protectedInMerge(leftOut))
             if (mode.multiple) {
                 keep = true
-                if (mode == SourceMode.MERGE) return Outcome.MergeFiles(sources, scratch)
+                if (mode == SourceMode.MERGE) return Outcome.MergeFiles(sources - leftOut.toSet(), scratch, leftOut)
                 if (mode == SourceMode.ADD_IMAGES) return Outcome.AppendImages(sources.map { ImageInput(it, it.name) }, scratch)
                 return Outcome.Ordered(sources.map { ImageInput(it, it.name) }, mode, scratch)
             }
@@ -1808,8 +1811,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id, outcome.batch.files).apply {
                 staged.add(outcome.batch.directory)
             }))
-            is Outcome.MergeFiles -> (route as? Route.Merge ?: Route.Merge(PdfMergeDraft()).also(::push))
-                .draft.add(outcome.files, outcome.staged)
+            is Outcome.MergeFiles -> {
+                (route as? Route.Merge ?: Route.Merge(PdfMergeDraft()).also(::push)).draft.add(outcome.files, outcome.staged)
+                if (outcome.leftOut.isNotEmpty()) error = protectedInMerge(outcome.leftOut) +
+                    if (outcome.files.size == 1) " The other PDF was added." else " The other ${outcome.files.size} PDFs were added."
+            }
             is Outcome.ChoosePages -> push(Route.Extract(outcome.document))
             is Outcome.ChooseCompression -> push(Route.Compress(outcome.document))
             is Outcome.SetupPrint -> push(Route.PreparePrint(outcome.setup))

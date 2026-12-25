@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -197,6 +198,7 @@ fun loadPreview(vararg keys: Any?, dispatcher: CoroutineDispatcher = Dispatchers
 fun DocumentScreen(
     document: OpenDocument, model: WorkspaceModel, share: (List<File>) -> Unit,
     reader: PdfReaderState, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList(), filesOnly: Boolean = false,
+    deleteScan: (() -> Unit)? = null,
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.4f
     var showNotes by remember(document.file) { mutableStateOf(false) }
@@ -273,6 +275,12 @@ fun DocumentScreen(
             if (documentLabel != null) {
                 Text(documentLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            }
+            if (deleteScan != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text("Saved to My Files", style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = deleteScan) { Text("Delete scan") }
+                }
             }
             if (document.id == null) {
                 PrimaryAction("Save PDF", icon = Icons.Rounded.Save) { model.saveScan(document) }

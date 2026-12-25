@@ -1,4 +1,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="library" path="library/" />
+    <files-path name="drafts" path="drafts/" />
     <cache-path name="transfers" path="transfers/" />
 </paths>

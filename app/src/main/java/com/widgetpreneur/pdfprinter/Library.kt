@@ -58,6 +58,7 @@ fun datedName(prefix: String): String =
 class DocumentLibrary(private val context: Context) {
     private val root = File(context.filesDir, "library")
     private val transfers = File(context.cacheDir, "transfers")
+    private val drafts = File(context.filesDir, "drafts")
     private val catalog = LibraryCatalog(root)
 
     private companion object {
@@ -67,9 +68,13 @@ class DocumentLibrary(private val context: Context) {
 
     fun scratch(): File = File(transfers, UUID.randomUUID().toString()).apply { makeDirectory() }
 
-    fun clearOldTransfers() {
+    /** Files that belong to unfinished work. Unlike scratch files, Android can’t clear them when storage runs low. */
+    fun draftFolder(): File = File(drafts, UUID.randomUUID().toString()).apply { makeDirectory() }
+
+    fun clearOldTransfers(reserved: Set<File> = emptySet()) {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1_000
-        transfers.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        listOf(transfers, drafts).flatMap { it.listFiles().orEmpty().toList() }
+            .filter { it.lastModified() < cutoff && it !in reserved }.forEach { it.deleteRecursively() }
         root.listFiles()?.filter { it.isDirectory && it.name.startsWith('.') && it.lastModified() < cutoff }
             ?.forEach { it.deleteRecursively() }
     }

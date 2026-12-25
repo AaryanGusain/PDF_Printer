@@ -260,7 +260,8 @@ private fun Workspace(
                         merge = { model.merge(route.draft) }
                     )
                     is Route.Extract -> ExtractPagesScreen(route.document, model.engine) { model.extract(route.document, it) }
-                    is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.reduction, route.officeNotes, filesOnly)
+                    is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.reduction, route.officeNotes, filesOnly,
+                        deleteScan = if (route.scan && route.document.id != null) ({ model.deleteScan(route) }) else null)
                     is Route.UnlockPdf -> UnlockPdfScreen(route) { model.unlockPdf(route, it) }
                     is Route.ProtectPdf -> ProtectPdfScreen(route.document) { model.protectPdf(route.document, it) }
                     is Route.RedactPdf -> RedactPdfScreen(route.document, route.session, model.engine) { model.redactPdf(route.document, route.session) }

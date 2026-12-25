@@ -125,6 +125,73 @@ class LostWorkTest {
         }
     }
 
+    // Scans
+
+    @Test fun scansAreInMyFilesAsSoonAsTheyArrive() {
+        val pages = uri(makeTextPdf(work.resolve("$tag.pdf")))
+        home { model ->
+            onUi { model().push(Route.Scan); model().acceptScan(pages) }
+            compose.waitUntil(20_000) { newFiles().size == 1 && model().route is Route.Detail }
+            assertEquals("The open scan is the saved file", newFiles().single().id, (model().route as Route.Detail).document.id)
+            compose.onNodeWithContentDescription("Back").performClick()
+            visible("Scan a document").assertIsDisplayed()
+            assertEquals(1, newFiles().size)
+        }
+    }
+
+    @Test fun scansFromPhotosAndForAPrintJobAreKeptToo() {
+        val photo = runBlocking { makeFixture(engine, work, "unused.pdf") }.let { File(work, "Portrait.png") }
+        val pages = uri(makeTextPdf(work.resolve("$tag.pdf")))
+        home { model ->
+            onUi { model().push(Route.ImageOrder(ImagePdfDraft(listOf(ImageInput(photo, "Portrait")), SourceMode.SCAN_PHOTOS, null, null).apply { name = tag })) }
+            onUi { model().convertImages((model().route as Route.ImageOrder).draft) }
+            compose.waitUntil(20_000) { newFiles().any { it.title == tag } }
+            onUi { while (model().route != null) model().pop(); model().acceptScan(pages, forPrintJob = true) }
+            compose.waitUntil(20_000) { model().currentPrintPacket?.pages?.size == 2 }
+            assertEquals("Photos and paper", 2, newFiles().size)
+        }
+    }
+
+    @Test fun aScanIsKeptWhileTheAppIsBusy() {
+        val pages = uri(makeTextPdf(work.resolve("$tag.pdf")))
+        home { model ->
+            onUi { model().createFolder(tag); model().acceptScan(pages) }
+            compose.waitUntil(20_000) { newFiles().size == 1 }
+            runBlocking { library.snapshot().folders.first { it.name == tag }.let { library.deleteFolder(it.id) } }
+        }
+    }
+
+    @Test fun aScanIsKeptWhenTheSubscriptionEndsWhileTheCameraIsOpen() {
+        val pages = uri(makeTextPdf(work.resolve("$tag.pdf")))
+        access.edit().putBoolean("preview_unlocked", false).commit()
+        val seenIntroduction = workspace.getBoolean("onboarding_finished", false)
+        workspace.edit().putBoolean("onboarding_finished", true).commit()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { launched ->
+                scenario = launched
+                visible("Open My Files").assertIsDisplayed()
+                val model = model(launched)
+                onUi { model.acceptScan(pages) }
+                compose.waitUntil(20_000) { newFiles().size == 1 && model.route is Route.Detail }
+                visible("Page 1 of 2").assertIsDisplayed()
+            }
+        } finally { workspace.edit().putBoolean("onboarding_finished", seenIntroduction).commit() }
+    }
+
+    @Test fun anUnwantedScanCanBeDeletedWhereItOpens() {
+        val pages = uri(makeTextPdf(work.resolve("$tag.pdf")))
+        home { model ->
+            onUi { model().push(Route.Scan); model().acceptScan(pages) }
+            visible("Delete scan").performClick()
+            visible("Scan a document").assertIsDisplayed()
+            compose.waitUntil(20_000) { newFiles().isEmpty() }
+            assertTrue("Still in Recently Deleted", runBlocking { library.snapshot().recentlyDeleted.any { it.id !in previousIds } })
+            runBlocking { library.snapshot().recentlyDeleted.filter { it.id !in previousIds }.forEach { library.delete(it.id) } }
+        }
+    }
+
+    private fun newFiles() = runBlocking { library.files().filter { it.id !in previousIds } }
+
     // Results that arrive after Android removed the app from memory
 
     @Test fun pickedFilesReopenTheirToolWhenTheAppWasRestarted() {

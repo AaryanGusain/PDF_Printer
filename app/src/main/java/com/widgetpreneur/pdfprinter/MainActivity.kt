@@ -4,8 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.Settings
-import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +42,13 @@ class MainActivity : ComponentActivity() {
             if (source != null && destination != null) model.saveToFiles(source, destination)
             else model.error = "Couldn’t save this copy. Open the file and try again."
         }
+        model.resumeSharedFiles()
+    }
+    /** The picker starts here, because Android lets nobody choose the start page of the storage or Download. */
+    private val documents = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { place ->
+        model.awaitingExportDestination = false
+        if (place != null) model.saveAllFiles(place)
         model.resumeSharedFiles()
     }
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
@@ -113,6 +120,7 @@ class MainActivity : ComponentActivity() {
                     printSettings = ::printSettings,
                     share = ::share,
                     saveToFiles = ::saveToFiles,
+                    saveAll = ::saveAll,
                     openExternal = ::openExternal,
                     purchase = { model.subscriptions.purchase(this, it) },
                     manageSubscription = ::manageSubscription,
@@ -258,11 +266,16 @@ class MainActivity : ComponentActivity() {
         }) {
             exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = ExportFormat.forFile(file)?.mime ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
-                    ?: "application/octet-stream"
+                type = mimeType(file)
                 putExtra(Intent.EXTRA_TITLE, file.name)
             })
         }
+    }
+
+    private fun saveAll() {
+        if (pendingExport != null) return
+        model.awaitingExportDestination = true
+        safelyLaunch("Couldn’t open Android’s folder picker.", onFailure = { model.awaitingExportDestination = false }) { folderPicker.launch(documents) }
     }
 
     /** Opens another app’s page. Until that is on the screen, further taps still land here, and must not open it again. */

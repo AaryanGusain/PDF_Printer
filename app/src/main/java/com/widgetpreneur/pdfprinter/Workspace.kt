@@ -56,6 +56,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -102,7 +103,7 @@ import java.io.File
 @Composable
 internal fun PdfPrinterApp(
     model: WorkspaceModel, browse: (SourceMode) -> Unit, photos: (SourceMode) -> Unit,
-    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
+    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit, saveAll: () -> Unit,
     openExternal: (File) -> Unit, purchase: (BillingPeriod) -> Unit, manageSubscription: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -124,9 +125,9 @@ internal fun PdfPrinterApp(
             SessionPhase.OFFER -> Box(Modifier.safeDrawingPadding().widthIn(max = 580.dp)) {
                 OfferScreen(model, purchase, manageSubscription, printSettings)
             }
-            SessionPhase.WORKSPACE -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles,
+            SessionPhase.WORKSPACE -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles, saveAll,
                 openExternal, manageSubscription)
-            SessionPhase.FILES_ONLY -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles,
+            SessionPhase.FILES_ONLY -> Workspace(model, browse, photos, scan, printSettings, share, saveToFiles, saveAll,
                 openExternal, manageSubscription, filesOnly = true)
         }
     }
@@ -137,7 +138,14 @@ internal fun PdfPrinterApp(
     model.busy?.let { message ->
         // A stray touch beside the dialog must not cancel minutes of work. Back and Cancel still do.
         AlertDialog(onDismissRequest = model::cancel, properties = DialogProperties(dismissOnClickOutside = false), title = { Text(message) },
-            text = { CircularProgressIndicator(Modifier.size(28.dp)) },
+            text = {
+                val progress = model.progress
+                if (progress == null) CircularProgressIndicator(Modifier.size(28.dp))
+                else Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    LinearProgressIndicator({ (progress.done - 1f) / progress.all }, Modifier.fillMaxWidth())
+                    Text("${progress.unit} ${progress.done} of ${progress.all}")
+                }
+            },
             confirmButton = { TextButton(onClick = model::cancel) { Text("Cancel") } })
     }
     model.error?.let { message ->
@@ -150,7 +158,7 @@ internal fun PdfPrinterApp(
 @Composable
 private fun Workspace(
     model: WorkspaceModel, browse: (SourceMode) -> Unit, photos: (SourceMode) -> Unit,
-    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
+    scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit, saveAll: () -> Unit,
     openExternal: (File) -> Unit, manageSubscription: () -> Unit, filesOnly: Boolean = false,
 ) {
     val route = model.route?.takeIf { !filesOnly || it.availableInMyFiles() }
@@ -238,7 +246,7 @@ private fun Workspace(
                                     model.currentFolder = null
                                     model.tab = Tab.FILES
                                 })
-                                Tab.FILES -> FilesScreen(model, share, saveToFiles, filesOnly)
+                                Tab.FILES -> FilesScreen(model, share, saveToFiles, saveAll, filesOnly)
                                 Tab.TOOLS -> ToolsTab(model::chooseTool,
                                     create = { model.push(Route.CreateTextPdf(TextPdfDraft(paper = model.paper))) },
                                     web = { model.push(Route.WebPrint()) },

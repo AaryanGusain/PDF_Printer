@@ -25,7 +25,7 @@ import java.io.File
 private enum class FileFilter(val label: String) { ALL("All files"), FAVORITES("Favorites"), TRASH("Recently Deleted") }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
+internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit, saveAll: () -> Unit,
                          filesOnly: Boolean) {
     var filter by rememberSaveable { mutableStateOf(FileFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -120,6 +120,15 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                 }
                 Box(Modifier.weight(1f))
                 TextButton(enabled = shown.isNotEmpty(), onClick = { selecting = true }) { Text("Select") }
+            }
+        }
+
+        if (state.files.isNotEmpty() && filter == FileFilter.ALL && folder == null && prompt.isEmpty() && !selecting) item("safety") {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp)) {
+                Text("These files are only on this phone, not in the cloud. If the app is removed or the phone is lost, they are gone.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = saveAll, contentPadding = PaddingValues(end = 12.dp)) { Text("Save all to a folder") }
             }
         }
 

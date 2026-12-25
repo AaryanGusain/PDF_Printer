@@ -93,6 +93,9 @@ enum class SavedFile(val detail: String? = null) {
     NEW_PASSWORD("The original still has its old password."),
 }
 
+/** For example page 12 of 240. */
+data class Progress(val unit: String, val done: Int, val all: Int)
+
 sealed interface Route {
     data class Sources(val mode: SourceMode, val destinationFolder: String? = null) : Route
     data class SavedSource(val mode: SourceMode) : Route
@@ -312,6 +315,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private var inboxRestored = false
     private var job: Job? = null
     private var workMessage by mutableStateOf<String?>(null)
+    /** How far the open work has come, if it can be counted. */
+    var progress by mutableStateOf<Progress?>(null)
+        private set
 
     private var reviewerUnlocked by mutableStateOf(false)
     val hasPremiumAccess get() = subscriptions.entitled || previewUnlocked || reviewerUnlocked
@@ -1268,14 +1274,26 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 library.exportFile(file, destination)
             } catch (canceled: CancellationException) {
                 throw canceled
-            } catch (failure: Exception) {
-                throw FileProblem(if (failure.isFullStorage()) "There isn’t enough free space in the place you chose. Free some space there or choose another place."
-                    else "Couldn’t save this copy. Choose a writable location and try again.", failure)
-            }
+            } catch (failure: Exception) { throw notSaved(failure, "Couldn’t save this copy. Choose a writable location and try again.") }
         }) {
             confirmSaved("Copy saved to Files")
         }
     }
+
+    /** Puts a copy of everything in My Files into a new folder in a [place] that people chose. */
+    fun saveAllFiles(place: Uri) {
+        val name = datedName("PDF Printer")
+        perform("Saving your files…", {
+            try {
+                getApplication<Application>().contentResolver.saveAll(library.snapshot(), place, name) { done, all -> progress = Progress("File", done, all) }
+            } catch (canceled: CancellationException) {
+                throw canceled
+            } catch (failure: Exception) { throw notSaved(failure, "Couldn’t save your files there. Choose another folder and try again.") }
+        }) { count -> confirmSaved((if (count == 1) "1 file" else "$count files") + " saved to “$name”") }
+    }
+
+    private fun notSaved(failure: Exception, words: String) = FileProblem(if (failure.isFullStorage())
+        "There isn’t enough free space in the place you chose. Free some space there or choose another place." else words, failure)
 
     fun print(document: OpenDocument) {
         val refusal = document.security?.printRefusal
@@ -1797,6 +1815,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private fun <T> perform(message: String, action: String, work: suspend () -> T, completed: (T) -> Unit) {
         if (job != null) return
         workMessage = message
+        progress = null
         job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val (result, refreshed) = withContext(Dispatchers.IO) { work() to library.snapshot() }

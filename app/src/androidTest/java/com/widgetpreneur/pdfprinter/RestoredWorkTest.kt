@@ -162,6 +162,22 @@ class RestoredWorkTest {
         }
     }
 
+    @Test fun aRemovedPageAndTheLookOfNewTextComeBack() {
+        val document = stored()
+        home {
+            onUi { model.edit(document) }
+            compose.waitUntil(20_000) { model.route is Route.Edit }
+            val style = TextBoxStyle(24f, TextInk.RED, TextFill.YELLOW)
+            onUi { (model.route as Route.Edit).session.apply { delete(0); this.style = style; dialog = Draft(null, "Paid") } }
+            removeFromMemory()
+            visible("Paid").assertIsDisplayed()
+            val session = (model.route as Route.Edit).session
+            assertEquals(style, session.style)
+            onUi { session.undoDelete() }
+            assertFalse(session.dirty)
+        }
+    }
+
     @Test fun redactionBoxesAndContentChangesComeBack() {
         val document = stored()
         home {

@@ -173,6 +173,8 @@ class PdfMergeDraft(val shareId: String? = null, val initial: List<File> = empty
     }
 }
 
+internal class RemovedPage(val index: Int, val page: EditablePage)
+
 class EditorState(source: EditSource) {
     val initial = source.pages
     val canAnnotate = source.canAnnotate
@@ -180,6 +182,7 @@ class EditorState(source: EditSource) {
     var pages by mutableStateOf(source.pages)
     var selectedSource by mutableStateOf(source.pages.first().source)
     var lastSaved by mutableStateOf(source.pages)
+    internal var removed by mutableStateOf<List<RemovedPage>>(emptyList())
     /** Text that is being typed, and text that still needs its place on the page. */
     internal var dialog by mutableStateOf<Draft<PdfNote?>?>(null)
     internal var placement by mutableStateOf<Placement?>(null)
@@ -202,8 +205,16 @@ class EditorState(source: EditSource) {
     fun delete(index: Int) {
         if (!canOrganize || pages.size <= 1 || index !in pages.indices) return
         val removing = pages[index]
+        removed = removed + RemovedPage(index, removing)
         pages = pages.toMutableList().apply { removeAt(index) }
         if (removing.source == selectedSource) select(index.coerceAtMost(pages.lastIndex))
+    }
+
+    /** Brings back the page that was removed last, in its old place. */
+    fun undoDelete() {
+        val last = removed.lastOrNull() ?: return
+        removed = removed.dropLast(1)
+        pages = pages.toMutableList().apply { add(last.index.coerceAtMost(size), last.page) }
     }
 
     fun putNote(note: PdfNote) {

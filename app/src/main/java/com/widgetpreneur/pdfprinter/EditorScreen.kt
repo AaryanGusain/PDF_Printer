@@ -3,17 +3,11 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RotateRight
@@ -36,7 +30,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -127,7 +120,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             }
         }
     })
-    if (pagesOpen) PageOrganizer(session) { pagesOpen = false }
+    if (pagesOpen) PageOrganizer(document.file, session, model.engine) { pagesOpen = false }
     session.dialog?.let { typing ->
         val existing = typing.subject
         TextNoteDialog(session, typing, onDismiss = { session.dialog = null },
@@ -149,7 +142,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
 private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, onTap: (x: Float, y: Float, reachX: Float, reachY: Float) -> Unit) {
     val updatedTap = rememberUpdatedState(onTap)
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    Canvas(Modifier.aspectRatio((page.displayedWidth / page.displayedHeight).coerceIn(.15f, 7f))
+    Canvas(Modifier.aspectRatio(page.shape)
         .background(Color.White).semantics { contentDescription = description }
         .pointerInput(page.source) {
             detectTapGestures { tap ->
@@ -157,19 +150,25 @@ private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, 
                 updatedTap.value((tap.x / size.width).coerceIn(0f, 1f), (tap.y / size.height).coerceIn(0f, 1f), reach / size.width, reach / size.height)
             }
         }) {
-        val delta = (page.rotation - page.originalRotation).toFloat()
-        drawTurned(image, delta, Offset(size.width / 2, size.height / 2), size.width, size.height)
-        page.notes.forEach { note ->
-            val region = page.placement(note)
-            val scale = size.width / page.displayedWidth
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.withSave {
-                    translate(region.centerX() * size.width, region.centerY() * size.height)
-                    rotate((page.rotation - note.angle).toFloat())
-                    scale(scale, scale)
-                    translate(-note.uprightWidth / 2, -note.uprightHeight / 2)
-                    note.draw(this)
-                }
+        drawEdited(page, image)
+    }
+}
+
+internal val EditablePage.shape: Float get() = (displayedWidth / displayedHeight).coerceIn(.15f, 7f)
+
+/** The page as it will be saved: turned, and with its text boxes. */
+internal fun DrawScope.drawEdited(page: EditablePage, image: ImageBitmap) {
+    drawTurned(image, (page.rotation - page.originalRotation).toFloat(), Offset(size.width / 2, size.height / 2), size.width, size.height)
+    val scale = size.width / page.displayedWidth
+    page.notes.forEach { note ->
+        val region = page.placement(note)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.withSave {
+                translate(region.centerX() * size.width, region.centerY() * size.height)
+                rotate((page.rotation - note.angle).toFloat())
+                scale(scale, scale)
+                translate(-note.uprightWidth / 2, -note.uprightHeight / 2)
+                note.draw(this)
             }
         }
     }
@@ -183,36 +182,6 @@ private fun DrawScope.drawTurned(image: ImageBitmap, degrees: Float, pivot: Offs
         drawImage(image, dstOffset = IntOffset((pivot.x - width / 2).roundToInt(), (pivot.y - height / 2).roundToInt()),
             dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)))
     }
-}
-
-@Composable
-private fun PageOrganizer(session: EditorState, onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text("Pages") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(session.pages.size) { index ->
-                    val name = "Page " + (index + 1)
-                    Row(
-                        Modifier.fillMaxWidth().background(
-                            if (session.currentIndex == index) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            RoundedCornerShape(10.dp)
-                        ).padding(start = 7.dp), verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(name, Modifier.weight(1f).clickable { session.select(index); onClose() }.padding(vertical = 14.dp),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        IconButton(enabled = session.canOrganize && index > 0, onClick = { session.move(index, -1) }) {
-                            Icon(Icons.Rounded.ArrowUpward, "Move " + name.lowercase() + " up")
-                        }
-                        IconButton(enabled = session.canOrganize && index < session.pages.lastIndex, onClick = { session.move(index, 1) }) {
-                            Icon(Icons.Rounded.ArrowDownward, "Move " + name.lowercase() + " down")
-                        }
-                        IconButton(enabled = session.canOrganize && session.pages.size > 1, onClick = { session.delete(index) }) {
-                            Icon(Icons.Rounded.DeleteOutline, "Remove " + name.lowercase())
-                        }
-                    }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = onClose) { Text("Done") } })
 }
 
 @Composable

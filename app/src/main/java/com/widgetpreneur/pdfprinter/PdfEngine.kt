@@ -153,7 +153,7 @@ class PdfEngine(context: Context) {
     internal fun printSheet(file: File): Bitmap = openRenderer(file).use { renderPage(it, 0, 1200) }
 
     /** The page without its text boxes. The editor draws those itself. */
-    fun editorThumbnail(file: File, page: EditablePage): Bitmap = showPage(file, page.source, 1600, PageView.EDIT)
+    fun editorThumbnail(file: File, page: EditablePage, maximum: Int = 1600): Bitmap = showPage(file, page.source, maximum, PageView.EDIT)
 
     /** The page without text that was added in this app. That text can be read from the file. */
     internal fun ocrThumbnail(file: File, page: Int): Bitmap = showPage(file, page, 2300, PageView.SCAN)

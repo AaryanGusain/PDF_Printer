@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 class PdfFindSession {
     var query by mutableStateOf("")
@@ -61,6 +66,11 @@ class PdfFindSession {
     var progress by mutableStateOf("Reading PDF text…")
     var error by mutableStateOf<String?>(null)
 }
+
+private class Found(val query: String = "", val matches: List<PdfSearchMatch> = emptyList())
+
+/** Nobody waits for the matches of half a word. */
+private const val TYPING_PAUSE = 200L
 
 @Composable
 fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: WorkspaceModel) {
@@ -79,7 +89,15 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
         }
     }
     val index = session.index
-    val matches = remember(session.query, index) { index?.find(session.query).orEmpty() }
+    // What was found last stays until the new words have been looked for, a moment after the last letter.
+    val found by produceState(Found(), session.query, index) {
+        val query = session.query
+        if (index != null && query.isNotBlank()) {
+            if (value.query.isNotEmpty()) delay(TYPING_PAUSE)
+            value = withContext(Dispatchers.Default) { Found(query, index.find(query) { ensureActive() }) }
+        } else value = Found()
+    }
+    val matches = found.matches
     val selected = session.selected.coerceIn(0, (matches.size - 1).coerceAtLeast(0))
     val result = matches.getOrNull(selected)
     val error = session.error
@@ -121,7 +139,7 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
                     TextButton(onClick = {
                         keyboard?.hide()
                         focus.clearFocus()
-                        model.openFindResultPage(result.page)
+                        model.openFindResult(result)
                     }) { Text("Open page") }
                     IconButton(enabled = matches.size > 1, onClick = {
                         focus.clearFocus()
@@ -135,7 +153,7 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
                 Text(result.excerpt, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
-            session.query.isNotBlank() -> Text("No matches for “" + session.query.trim() + "”.")
+            found.query.isNotBlank() -> Text("No matches for “" + found.query.trim() + "”.")
             index.scannedPages > 0 -> Text("Search text recognized on " + index.scannedPages +
                 if (index.scannedPages == 1) " scanned page." else " scanned pages.")
             else -> Text("Enter a word or phrase to search this PDF.")
@@ -149,7 +167,7 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
             if (bitmap == null) PreviewStatus(preview)
             else FittedPdfPage(bitmap, "Search result page " + (page + 1)) {
                 if (result != null) Canvas(Modifier.fillMaxSize()) {
-                    for (bounds in result.boxes) paintRegion(bounds, Color(0xFFFFBA2C).copy(alpha = .52f))
+                    paintFound(result.boxes)
                 }
             }
         }
@@ -185,6 +203,9 @@ internal fun FittedPdfPage(bitmap: Bitmap, description: String, zoom: PageZoom? 
         }
     }
 }
+
+/** Marks what was looked for. This is only on the screen and not in the PDF. */
+internal fun DrawScope.paintFound(boxes: List<PageRegion>) = boxes.forEach { paintRegion(it, Color(0xFFFFBA2C).copy(alpha = .52f)) }
 
 internal fun DrawScope.paintRegion(region: PageRegion, color: Color) {
     drawRect(color, Offset(region.left * size.width, region.top * size.height),

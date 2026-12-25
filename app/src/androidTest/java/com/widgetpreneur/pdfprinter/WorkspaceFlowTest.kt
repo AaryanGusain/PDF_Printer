@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -313,7 +314,13 @@ class WorkspaceFlowTest {
     private fun readerPage(page: Int): SemanticsNodeInteraction {
         visible("Page $page of 12").assertIsDisplayed()
         val image = hasContentDescription("PDF page $page")
-        compose.waitUntil(timeoutMillis = 12_000) { compose.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() }
+        try { compose.waitUntil(timeoutMillis = 12_000) { compose.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() } }
+        catch (failure: ComposeTimeoutException) {
+            // Seen once in more than a hundred runs, and not explained yet.
+            val shown = compose.onAllNodes(hasText("Page", substring = true) or hasContentDescription("page", substring = true, ignoreCase = true))
+                .fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.ContentDescription) ?: it.config.getOrNull(SemanticsProperties.Text) }
+            throw AssertionError("Page $page is not on the screen, but $shown", failure)
+        }
         return compose.onNode(image).assertIsDisplayed()
     }
 

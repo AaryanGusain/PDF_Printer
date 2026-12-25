@@ -68,13 +68,14 @@ data class PdfTextPage(
 data class PdfSearchMatch(val page: Int, val boxes: List<PageRegion>, val excerpt: String)
 
 data class PdfTextIndex(val pages: List<PdfTextPage>, val mayMakeCopy: Boolean) {
-    val scannedPages get() = pages.count { it.fromScan }
-    val hasText get() = pages.any { it.lines.isNotEmpty() }
+    val scannedPages = pages.count { it.fromScan }
+    val hasText = pages.any { it.lines.isNotEmpty() }
 
-    fun find(query: String): List<PdfSearchMatch> {
+    /** [checkActive] can stop the search before each page. */
+    fun find(query: String, checkActive: () -> Unit = {}): List<PdfSearchMatch> {
         val term = query.trim().replace(searchSpacing, " ")
         if (term.isEmpty()) return emptyList()
-        return pages.flatMap { it.find(term) }
+        return pages.flatMap { checkActive(); it.find(term) }
     }
 }
 

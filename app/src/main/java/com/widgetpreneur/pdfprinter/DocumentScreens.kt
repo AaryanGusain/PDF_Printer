@@ -225,7 +225,8 @@ fun DocumentScreen(
                                             val pageHeight = minOf(viewportHeight, viewportWidth * (image.height.toFloat() / image.width))
                                             ZoomablePreview(image, "PDF page " + (index + 1),
                                                 Modifier.fillMaxWidth().height(pageHeight)
-                                                    .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                                                    .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                marks = reader.found?.takeIf { it.page == index }?.boxes.orEmpty(), onTap = { reader.found = null }) {
                                                 model.engine.thumbnail(document.file, index, maximum = 2800)
                                             }
                                         } else {

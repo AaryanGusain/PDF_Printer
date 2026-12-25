@@ -73,6 +73,9 @@ class PdfReaderState internal constructor(initialPage: Int = 0) {
     internal val pages = LazyListState(initialPage)
     internal var page by mutableIntStateOf(initialPage)
     internal var requestedPage by mutableStateOf<Int?>(null)
+    /** What was looked for, marked on its page. The next search goes on with the same words. */
+    internal var found by mutableStateOf<PdfSearchMatch?>(null)
+    internal var search: PdfFindSession? = null
     internal val thumbnails = LruCache<Int, Bitmap>(32)
 }
 

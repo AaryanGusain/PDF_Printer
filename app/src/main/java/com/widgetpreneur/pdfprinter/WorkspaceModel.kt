@@ -535,11 +535,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         prefs.edit().putString("pdf_reading_positions", JSONObject(readingPositions).toString()).apply()
     }
 
-    internal fun openFindResultPage(page: Int) {
+    internal fun openFindResult(match: PdfSearchMatch) {
         val find = route as? Route.Find ?: return
         val detail = routes.getOrNull(routes.lastIndex - 1) as? Route.Detail ?: return
-        if (find.document.file == detail.document.file && page in 0 until detail.document.pages) {
-            detail.reader.requestedPage = page
+        if (find.document.file == detail.document.file && match.page in 0 until detail.document.pages) {
+            detail.reader.requestedPage = match.page
+            detail.reader.found = match
+            detail.reader.search = find.session
             pop()
         }
     }
@@ -1037,7 +1039,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         else error = "This PDF has no form fields, and its owner doesn’t allow adding text or a signature."
     }
 
-    fun find(document: OpenDocument) { if (allowed(document, PdfUse.FIND)) push(Route.Find(document)) }
+    fun find(document: OpenDocument) {
+        if (!allowed(document, PdfUse.FIND)) return
+        val reader = (route as? Route.Detail)?.reader
+        reader?.found = null
+        push(Route.Find(document, reader?.search ?: PdfFindSession()))
+    }
 
     fun markup(document: OpenDocument) {
         if (allowed(document, PdfUse.MARKUP)) perform("Opening markup…", {

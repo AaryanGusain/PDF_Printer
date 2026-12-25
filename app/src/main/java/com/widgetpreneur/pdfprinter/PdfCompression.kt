@@ -41,7 +41,11 @@ enum class CompressionLimit(val reason: String) {
     ALREADY_SMALL("The pictures in this PDF are already small. A new copy would not be smaller."),
 }
 
-data class PdfSizeReduction(val before: Long, val after: Long)
+data class PdfSizeReduction(val before: Long, val after: Long) {
+    /** Hardly worth a second file. */
+    val little get() = after > before * .9
+    val percent get() = ((before - after) * 100 / before).toInt()
+}
 
 /** Null when there is nothing to gain. Then [limited] gets the reason, and there is no [output]. */
 internal suspend fun PdfEngine.compressPdf(file: File, output: File, level: PdfCompression = PdfCompression.SMALLER,

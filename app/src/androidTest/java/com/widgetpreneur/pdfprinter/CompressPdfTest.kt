@@ -147,6 +147,26 @@ class CompressPdfTest : WorkspaceTest() {
 
     private fun File.picture() = engine.load(this).use { pdf -> pdf.getPage(0).resources.let { it.getXObject(it.xObjectNames.single()) as PDImageXObject }.let { it.cosObject.toString() + it.cosObject.getDictionaryObject(COSName.COLORSPACE) } }
 
+    @Test fun aCopyThatIsHardlySmallerIsOnlySavedAfterAYes() {
+        val source = stored(pdf("Paper", 72f, 54f) {
+            // Like a paper that is mostly fonts.
+            documentCatalog.cosObject.setItem(COSName.getPDFName("Extra"), document.createCOSStream().apply { createOutputStream().use { it.write(ByteArray(3_000_000).also(Random(3)::nextBytes)) } })
+            picture(300, 225, COSName.DEVICERGB, 8, scene(300, 225).rgb())
+        }, 1)
+        home {
+            open<Route> { compress(source) }
+            visible("Save smaller copy").performClick()
+            visible("Little to gain").assertIsDisplayed()
+            visible("smaller:", substring = true).assertIsDisplayed()
+            assertEquals("No copy was made", 1, newFiles().size)
+            visible("Cancel").performClick()
+            visible("Save smaller copy").performClick()
+            visible("Save it anyway").performClick()
+            assertTrue(arrived<Route.Detail>().document.file.length() < source.file.length())
+            assertEquals(2, newFiles().size)
+        }
+    }
+
     @Test fun aPhotoWithAColourProfileBecomesSmallerAndKeepsTheProfile() {
         val source = pdf("Mac photo") { picture(2400, 1800, wideColors(), 8, scene(2400, 1800).rgb()) }
         val output = assertSmallerAndAlike(source, .5)

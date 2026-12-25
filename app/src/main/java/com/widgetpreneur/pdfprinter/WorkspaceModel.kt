@@ -1226,21 +1226,21 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun compress(document: OpenDocument) { if (allowed(document, PdfUse.COMPRESS)) push(Route.Compress(document)) }
 
-    fun saveSmallerCopy(document: OpenDocument, choice: CompressionChoice) {
+    fun saveSmallerCopy(document: OpenDocument, choice: CompressionChoice, evenIfLittle: Boolean = false) {
         val level = choice.level
         perform("Compressing PDF…", {
             val scratch = library.scratch()
             try {
                 val output = File(scratch, "Compressed.pdf")
                 var limit: CompressionLimit? = null
-                engine.compressPdf(document.file, output, level) { limit = it }
-                    ?.let { reduction -> keepCopy(document, output, FileChange.COMPRESSED) to reduction } to limit
+                val reduction = engine.compressPdf(document.file, output, level) { limit = it }
+                val copy = if (reduction == null || (reduction.little && !evenIfLittle)) null else keepCopy(document, output, FileChange.COMPRESSED)
+                Triple(copy, reduction, limit)
             } finally { scratch.deleteRecursively() }
-        }) { (result, limit) ->
-            if (result == null) choice.stopped(level, limit)
-            else {
-                openCopy(result.first, document, reduction = result.second, page = pageBeingRead(document))
-            }
+        }) { (copy, reduction, limit) ->
+            if (copy != null) openCopy(copy, document, reduction = reduction, page = pageBeingRead(document))
+            else if (reduction != null) choice.little = reduction
+            else choice.stopped(level, limit)
         }
     }
 

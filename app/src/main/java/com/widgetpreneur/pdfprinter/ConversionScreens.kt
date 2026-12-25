@@ -221,11 +221,15 @@ class CompressionChoice(level: PdfCompression = PdfCompression.SMALLER, limit: C
     }
 
     fun stopped(level: PdfCompression, limit: CompressionLimit?) { tried = level; this.limit = limit }
+
+    /** A copy that would only be a little smaller. People decide whether they want it all the same. */
+    var little by mutableStateOf<PdfSizeReduction?>(null)
 }
 
 @Composable
-fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: () -> Unit) {
-    val size = Formatter.formatShortFileSize(LocalContext.current, document.file.length())
+fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: (evenIfLittle: Boolean) -> Unit) {
+    val context = LocalContext.current
+    val size = Formatter.formatShortFileSize(context, document.file.length())
     val list = rememberLazyListState()
     LaunchedEffect(choice.reason) {
         // With large text, the reason is below the part of the list that people see.
@@ -246,7 +250,15 @@ fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: () -
                 item { Text(reason, Modifier.padding(4.dp).semantics { liveRegion = LiveRegionMode.Polite }, fontWeight = FontWeight.SemiBold) }
             }
         }
-        PrimaryAction("Save smaller copy", enabled = choice.reason == null, icon = Icons.Rounded.Save, onClick = save)
+        PrimaryAction("Save smaller copy", enabled = choice.reason == null, icon = Icons.Rounded.Save) { save(false) }
+    }
+    choice.little?.let { little ->
+        fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
+        val gain = if (little.percent == 0) "less than 1%" else "only ${little.percent}%"
+        AppDialog("Little to gain", { choice.little = null }, dismissButton = { TextButton({ choice.little = null }) { Text("Cancel") } },
+            confirmButton = { TextButton({ choice.little = null; save(true) }) { Text("Save it anyway") } }) {
+            Text("The copy would be $gain smaller: ${size(little.after)} instead of ${size(little.before)}. Most of this PDF is not pictures, or they are small already.")
+        }
     }
 }
 

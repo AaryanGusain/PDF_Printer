@@ -285,7 +285,7 @@ private fun Workspace(
                         merge = { model.merge(route.draft) }
                     )
                     is Route.Extract -> ExtractPagesScreen(route.document, model.engine) { model.extract(route.document, it) }
-                    is Route.Compress -> CompressScreen(route.document, route.choice) { model.saveSmallerCopy(route.document, route.choice) }
+                    is Route.Compress -> CompressScreen(route.document, route.choice) { model.saveSmallerCopy(route.document, route.choice, it) }
                     is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.officeNotes, filesOnly) {
                         route.saved?.let { saved ->
                             route.document.id?.let { id ->

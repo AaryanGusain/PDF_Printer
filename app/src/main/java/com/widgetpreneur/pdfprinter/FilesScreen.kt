@@ -1,6 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -64,11 +66,14 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
     BackHandler(selecting || folder != null || filter != FileFilter.ALL) {
         if (selecting) reset() else { filter = FileFilter.ALL; returnToRoot() }
     }
+    // Without a plan nothing can be brought in, so an empty library stays empty and needs no controls.
+    val nothingToManage = filesOnly && state.files.isEmpty() && state.recentlyDeleted.isEmpty() && state.folders.isEmpty()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
+        if (filesOnly) PlanCard(model.waitingNotice, model::closeSavedFiles)
+        if (!nothingToManage) OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Search files") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
             shape = RoundedCornerShape(16.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!nothingToManage) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (option in FileFilter.entries) FilterChip(filter == option, {
                 filter = option
                 returnToRoot()
@@ -102,9 +107,9 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                     TextButton(enabled = chosen.isNotEmpty(), onClick = { model.trashFiles(chosenIds); reset() }) { Text("Trash") }
                 }
             }
-        } else {
+        } else if (!nothingToManage) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (filter == FileFilter.ALL && folder == null) TextButton(onClick = { newFolder() }) {
+                if (filter == FileFilter.ALL && folder == null && (!filesOnly || state.files.isNotEmpty())) TextButton(onClick = { newFolder() }) {
                     Icon(Icons.Rounded.CreateNewFolder, null, Modifier.padding(end = 6.dp))
                     Text("New folder")
                 }
@@ -119,6 +124,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                 filter == FileFilter.TRASH -> EmptyCard("Recently Deleted is empty", "Deleted files appear here until you restore or permanently delete them.")
                 filter == FileFilter.FAVORITES -> EmptyCard("No favorites yet", "Favorite a file from its actions menu.")
                 folder != null -> EmptyCard("This folder is empty", "Import files here or move files from My Files.")
+                filesOnly -> EmptyCard("No saved files", "Nothing was saved on this phone yet.")
                 else -> EmptyCard("No saved files", "Imported documents and PDFs you create will appear here.")
             }
             if (!filesOnly && filter == FileFilter.ALL && prompt.isEmpty()) TextButton(onClick = model::openLibraryImporter) { Text("Import a file") }
@@ -217,6 +223,20 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }) {
             Text("These files will be removed from this app and can’t be restored.")
         }
+    }
+}
+
+/** Tells people without a plan why the tools are not here, and what is left for them. */
+@Composable
+private fun PlanCard(waiting: String?, seePlans: () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+            if (waiting != null) Text(waiting, fontWeight = FontWeight.SemiBold)
+            Text("The tools need a plan. Files you saved earlier stay here. You can read, share, and save them at any time.",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        Button(onClick = seePlans, modifier = Modifier.heightIn(min = 48.dp)) { Text("See plans") }
     }
 }
 

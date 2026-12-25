@@ -176,7 +176,6 @@ private fun Workspace(
                         }
                     },
                     actions = {
-                        if (filesOnly && route == null) TextButton(onClick = model::closeSavedFiles) { Text("See plans") }
                         if (!filesOnly && route == null && model.tab == Tab.FILES) IconButton(
                             onClick = model::openLibraryImporter
                         ) { Icon(Icons.Rounded.Add, "Import") }

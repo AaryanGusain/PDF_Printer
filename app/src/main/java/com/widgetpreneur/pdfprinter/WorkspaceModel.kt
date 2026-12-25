@@ -267,8 +267,18 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private val window = state.get<String>("window") ?: java.util.UUID.randomUUID().toString().also { state["window"] = it }
     private val searchCache = LruCache<String, PdfTextIndex>(3)
     private val inbox = IncomingShares(application, library, engine)
-    private val queuedShares = mutableListOf<SharedBatch>()
-    private var sharedTextDraft: TextPdfDraft? = null
+    private val queuedShares = mutableStateListOf<SharedBatch>()
+    private var sharedTextDraft by mutableStateOf<TextPdfDraft?>(null)
+    /** Names what was opened or shared with the app and has to wait for a plan. Without this it looks lost. */
+    val waitingNotice: String? get() {
+        val names = queuedShares.flatMap { it.files }.map { it.name }
+        val waiting = when {
+            names.isEmpty() -> if (sharedTextDraft == null) return null else "Your shared text is"
+            names.size == 1 -> names.single() + " is"
+            else -> names.first() + (if (names.size == 2) " and 1 more file are" else " and ${names.size - 1} more files are")
+        }
+        return "$waiting ready to open as soon as you start or restore your plan."
+    }
     private val knownShareIds = mutableSetOf<String>()
     private val intakeJobs = mutableStateListOf<Job>()
     private class WaitingResult(val needsAccess: Boolean, val deliver: () -> Unit)

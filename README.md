@@ -28,6 +28,8 @@ Edit existing content lets you change or remove supported text blocks and replac
 
 Prepare print previews the layout, page range, paper, and orientation before opening Android’s print sheet. Photo preparation includes cropping, rotation, filters, and multiple photos per sheet. Print History shows jobs reported by Android, keeps reprint copies, and offers cancellation or restart when the current job supports it. Printer and scanner connections can read supply levels from compatible IPP printers and receive scans from AirScan devices.
 
+The introduction has three pages and can be skipped on each. A file that is opened or shared before there is a plan waits for up to 24 hours. The page with the prices and My Files name it, and it opens once the plan is started or restored.
+
 My Files supports folders, favorites, and multi-select actions. Files moved to Recently Deleted can be restored to their previous folder until permanently deleted. Existing files appear in My Files without migration.
 
 Open password-protected PDFs with their password. Print and Find follow the PDF’s permissions. Protected copies use AES-256, and print jobs from protected PDFs do not keep a decrypted reprint copy. Passwords are held in memory while needed for the open document.
@@ -39,5 +41,7 @@ Permanent redaction creates a separate image-only PDF. It replaces masked pixels
 Release builds use the PDF Printer RevenueCat project. Google Play provides localized prices, checkout, and trial eligibility. The `default` RevenueCat offering maps `pdf_printer_premium:weekly` and `pdf_printer_premium:yearly` to the `premium` entitlement. Weekly accepts the Play offer `three-day-trial`. Set the U.S. base prices in Play Console to $6.99/week and $49.99/year.
 
 Debug builds use local test access by default. For a store-backed debug build, set `PDF_PRINTER_REVENUECAT_ANDROID_KEY` to the project's public Google Play SDK key as an environment variable or a Gradle property. Google Play license testers can check checkout on the internal track. RevenueCat manages purchase verification with the app-specific Google service-account connection.
+
+For Google’s reviewers, hold the title “PRINT. SCAN. GET IT DONE.” on the page with the prices for a second. A window asks for the reviewer code. Nothing on the page points to it, because customers have no code. Owner step: write this, together with the code, into Play Console under App content > App access.
 
 Before rolling out, verify checkout and restore with a license tester and confirm all regional prices against the approved Stoic Widgets adjustments.

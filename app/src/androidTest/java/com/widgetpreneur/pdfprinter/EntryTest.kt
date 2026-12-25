@@ -133,6 +133,37 @@ class EntryTest : WorkspaceTest() {
         compose.waitUntil(10_000) { runCatching { shown(prices) }.getOrDefault(false) }
     }
 
+    @Test fun purchasesCanBeRestoredWithoutScrolling() {
+        shell("wm size 1080x2340")
+        shell("wm density 450")
+        Thread.sleep(1_500)
+        try {
+            withoutPlan {
+                visible(prices).assertIsDisplayed()
+                val restore = compose.onNodeWithText("Restore purchases").assertIsEnabled().fetchSemanticsNode()
+                assertEquals("Restore purchases is in sight in full", restore.size.height.toFloat(), restore.boundsInRoot.height, 1f)
+                visible("Restore purchases").performClick()
+                visible("Scan document").assertIsDisplayed()
+            }
+        } finally {
+            shell("wm size reset")
+            shell("wm density reset")
+            Thread.sleep(1_500)
+        }
+    }
+
+    @Test fun reviewAccessIsOpenedByHoldingTheTitle() = withoutPlan {
+        visible(prices)
+        assertFalse("Customers see Review access", shown("Review access"))
+        val title = compose.onNodeWithText("PRINT. SCAN.\nGET IT DONE.")
+        title.performClick()
+        compose.waitForIdle()
+        assertFalse("A short tap opens it", shown("Reviewer code"))
+        title.performTouchInput { longClick() }
+        visible("Reviewer code").assertIsDisplayed()
+        visible("Review access").assertIsDisplayed()
+    }
+
     // A file that was opened with the app
 
     private fun shared(file: File, action: String = Intent.ACTION_VIEW): Intent {
@@ -141,7 +172,64 @@ class EntryTest : WorkspaceTest() {
             .apply { clipData = ClipData.newRawUri("Test share", uri) }
     }
 
+    @Test fun thePricePageNamesTheFileThatWaits() {
+        val file = makeTextPdf(work.resolve("$tag.pdf"))
+        withoutPlan(intent = shared(file)) {
+            visible(prices)
+            visible("$tag.pdf is ready to open", substring = true).assertIsDisplayed()
+            visible(prices).performClick()
+            visible(tag).assertIsDisplayed()
+            visible("Page 1 of 2").assertIsDisplayed()
+        }
+    }
+
+    @Test fun aRestoredPlanOpensTheFileThatWaits() {
+        val file = makeTextPdf(work.resolve("$tag.pdf"))
+        withoutPlan(intent = shared(file)) {
+            visible("$tag.pdf is ready to open", substring = true).assertIsDisplayed()
+            visible("Restore purchases").performClick()
+            visible(tag).assertIsDisplayed()
+            visible("Page 1 of 2").assertIsDisplayed()
+        }
+    }
+
+    @Test fun myFilesNamesTheFileThatWaits() {
+        val file = makeTextPdf(work.resolve("$tag.pdf"))
+        withoutPlan(intent = shared(file)) {
+            visible("Open My Files").performClick()
+            visible("$tag.pdf is ready to open", substring = true).assertIsDisplayed()
+            visible("See plans").performClick()
+            visible(prices).performClick()
+            visible("Page 1 of 2").assertIsDisplayed()
+        }
+    }
+
     // My Files without a plan
+
+    @Test fun myFilesSaysWhyThereIsNothingToDo() {
+        val present = runBlocking { library.files().map { it.id }.toSet() }
+        runBlocking { library.trash(present) }
+        try {
+            withoutPlan {
+                visible("Open My Files").performClick()
+                visible("tools need a plan", substring = true).assertIsDisplayed()
+                visible("saved earlier stay here", substring = true).assertIsDisplayed()
+                assertFalse("A folder has no use yet", shown("New folder"))
+                assertEquals("One way to the plans", 1, compose.onAllNodesWithText("See plans").fetchSemanticsNodes().size)
+                visible("See plans").assertHasClickAction().performClick()
+                visible(prices).assertIsDisplayed()
+            }
+        } finally { runBlocking { library.restore(present) } }
+    }
+
+    @Test fun savedFilesCanStillBePutIntoFoldersWithoutAPlan() {
+        stored(makeTextPdf(work.resolve("$tag.pdf")), 2)
+        withoutPlan {
+            visible("Open My Files").performClick()
+            visible(tag).assertIsDisplayed()
+            visible("New folder").assertIsDisplayed()
+        }
+    }
 
     // Names
 

@@ -2,6 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -81,8 +83,9 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
             if (preview) Text("Demo only. No purchase or trial starts.", textAlign = TextAlign.Center,
                 color = EntrySecondary, style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                OfferLink("Restore purchases", enabled = !purchasing && (preview || subscriptions.configured),
+                    onClick = if (preview) model::unlockPreview else subscriptions::restore)
                 OfferLink("Open My Files", onClick = model::openSavedFiles)
-                OfferLink("Check printer setup", onClick = printSettings)
             }
         }
     }
@@ -90,12 +93,19 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(top = 10.dp, bottom = 7.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EntryArtwork(R.drawable.entry_trial, Modifier.fillMaxWidth().height(if (largeText) 106.dp else 149.dp))
+            model.waitingNotice?.let {
+                Text(it, Modifier.fillMaxWidth().background(Color(0xFF1E4A45), RoundedCornerShape(14.dp)).padding(12.dp), color = EntryText,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            EntryArtwork(R.drawable.entry_trial, Modifier.fillMaxWidth().height(92.dp))
             if (preview) {
                 Text("SUBSCRIPTION PREVIEW · EXAMPLE U.S. PRICES", color = Color(0xFFAABEFF),
                     fontWeight = FontWeight.Bold, letterSpacing = .7.sp, style = MaterialTheme.typography.labelSmall)
             }
-            EntryHeadline("PRINT. SCAN.\nGET IT DONE.", compact = true)
+            // Google’s testers open the tools with a code. Customers have none, so nothing on the page points to it.
+            Box(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { reviewDialog = true }) }) {
+                EntryHeadline("PRINT. SCAN.\nGET IT DONE.", compact = true)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PremiumBenefit("Print documents and photos")
                 PremiumBenefit("Scan paper and build multipage PDFs")
@@ -119,15 +129,11 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
                 }
                 Text("A subscription unlocks Premium tools. Saved files remain available.", color = EntrySecondary,
                     style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (error != null && subscriptions.configured) OfferLink("Retry prices", onClick = subscriptions::loadPlans)
-                    OfferLink("Restore purchases", enabled = !purchasing && subscriptions.configured,
-                        onClick = subscriptions::restore)
-                    OfferLink("Manage subscription", enabled = !purchasing, onClick = manage)
-                }
+                if (error != null && subscriptions.configured) OfferLink("Retry prices", onClick = subscriptions::loadPlans)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                OfferLink("Review access") { reviewDialog = true }
+                OfferLink("Check printer setup", onClick = printSettings)
+                if (!preview) OfferLink("Manage subscription", enabled = !purchasing, onClick = manage)
                 for ((label, url) in helpLinks) OfferLink(label, onClick = {
                     runCatching { uriHandler.openUri(url) }.onFailure { model.error = "Couldn’t open the browser." }
                 })

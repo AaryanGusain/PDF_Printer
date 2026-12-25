@@ -193,6 +193,8 @@ class ChangeTextTest : WorkspaceTest() {
             onUi { content.session.edit(lines(content.document.file).single()) }
             compose.onNode(hasSetTextAction()).performTextReplacement("Price 250")
             visible("Apply").performClick()
+            // The button waits until the page is drawn with the change.
+            compose.waitUntil(30_000) { compose.onAllNodes(hasText("Save edited copy") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             visible("Save edited copy").performClick()
             compose.waitUntil(60_000) { model.route is Route.Detail }
             val text = read(arrived<Route.Detail>().document.file)

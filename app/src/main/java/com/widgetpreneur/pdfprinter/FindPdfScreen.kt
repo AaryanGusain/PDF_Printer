@@ -163,15 +163,23 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
     }
 }
 
+/**
+ * A page in the middle of its room, with [overlay] on top of it. With [zoom] it can be enlarged, and [detail] draws the sharper
+ * picture that this needs.
+ */
 @Composable
-internal fun FittedPdfPage(bitmap: Bitmap, description: String, overlay: @Composable () -> Unit) {
-    val image = remember(bitmap) { bitmap.asImageBitmap() }
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val ratio = bitmap.width.toFloat() / bitmap.height
-        val width = minOf(maxWidth, maxHeight * ratio)
+internal fun FittedPdfPage(bitmap: Bitmap, description: String, zoom: PageZoom? = null, draws: Boolean = false, detail: (() -> Bitmap)? = null,
+                           overlay: @Composable () -> Unit) {
+    val sharp = if (detail != null && zoom != null && zoom.scale > 1.2f) loadPreview(bitmap, render = detail).image else null
+    val shown = sharp ?: bitmap
+    val image = remember(shown) { shown.asImageBitmap() }
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (zoom == null) Modifier else Modifier.zoomGestures(zoom, bitmap.shape, draws)),
+        contentAlignment = Alignment.Center) {
+        val width = minOf(maxWidth, maxHeight * bitmap.shape)
         if (width > 0.dp) {
-            Box(Modifier.size(width, width / ratio).clip(RoundedCornerShape(2.dp)).background(Color.White)) {
-                Image(image, description, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            Box((if (zoom == null) Modifier else Modifier.zoomed(zoom)).size(width, width / bitmap.shape)
+                .clip(RoundedCornerShape(2.dp)).background(Color.White)) {
+                Image(image, description, Modifier.fillMaxSize().then(if (zoom == null) Modifier else Modifier.zoomState(zoom)), contentScale = ContentScale.FillBounds)
                 overlay()
             }
         }

@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.Comment
@@ -100,15 +98,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
     PageWorkspace(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), above = {
         FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { session.page-- }, enabled = page > 0) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous page")
-                }
-                Text("Page " + (page + 1) + " of " + document.pages, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                IconButton(onClick = { session.page++ }, enabled = page + 1 < document.pages) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
-                }
-            }
+            PageStepper(page, document.pages) { session.page = it }
             Row {
                 IconButton(enabled = session.canUndo, onClick = session::undo) {
                     Icon(Icons.AutoMirrored.Rounded.Undo, "Undo")
@@ -148,7 +138,8 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
-            else FittedPdfPage(bitmap, "Markup page " + (page + 1)) {
+            else FittedPdfPage(bitmap, "Markup page " + (page + 1), rememberPageZoom(page), draws = tool != MarkupTool.COMMENT,
+                detail = { model.engine.thumbnail(session.base, page, 2800) }) {
                 MarkupCanvas(
                     session = session, tool = tool, page = page, highlight = highlightColor, ink = inkColor,
                     lines = textPages.getOrNull(page)?.lines.orEmpty(), onComment = { point ->

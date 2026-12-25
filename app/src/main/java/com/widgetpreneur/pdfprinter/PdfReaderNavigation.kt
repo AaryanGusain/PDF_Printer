@@ -123,19 +123,8 @@ private fun LazyListState.visiblePage(): Int? {
 @Composable
 internal fun PdfPageControls(document: OpenDocument, reader: PdfReaderState, page: Int, engine: PdfEngine) {
     var showThumbnails by rememberSaveable(document.file) { mutableStateOf(false) }
-    var showJump by rememberSaveable(document.file) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(enabled = page > 0, onClick = { reader.requestedPage = page - 1 }) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page")
-        }
-        OutlinedButton(onClick = { showJump = true }, modifier = Modifier.weight(1f, fill = false),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-            Text("Page ${page + 1} of ${document.pages}", textAlign = TextAlign.Center)
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
-        }
-        IconButton(enabled = page < document.pages - 1, onClick = { reader.requestedPage = page + 1 }) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
-        }
+        PageStepper(page, document.pages, Modifier.weight(1f, fill = false)) { reader.requestedPage = it }
         IconButton(onClick = { showThumbnails = true }) {
             Icon(Icons.Rounded.GridView, "Page thumbnails")
         }
@@ -146,11 +135,32 @@ internal fun PdfPageControls(document: OpenDocument, reader: PdfReaderState, pag
             reader.requestedPage = it
         }
     }
-    if (showJump) {
-        GoToPageDialog(document.pages, onDismiss = { showJump = false }) {
-            showJump = false
-            reader.requestedPage = it
+}
+
+/** Says which page is shown. One page back or on, or straight to a number. A single page needs none of that. */
+@Composable
+internal fun PageStepper(page: Int, pages: Int, modifier: Modifier = Modifier, go: (Int) -> Unit) {
+    var showJump by rememberSaveable { mutableStateOf(false) }
+    if (pages == 1) {
+        Text("Page 1 of 1", modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge)
+        return
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(enabled = page > 0, onClick = { go(page - 1) }) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page")
         }
+        OutlinedButton(onClick = { showJump = true }, modifier = Modifier.weight(1f, fill = false),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+            Text("Page ${page + 1} of $pages", textAlign = TextAlign.Center)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+        }
+        IconButton(enabled = page < pages - 1, onClick = { go(page + 1) }) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
+        }
+    }
+    if (showJump) GoToPageDialog(pages, onDismiss = { showJump = false }) {
+        showJump = false
+        go(it)
     }
 }
 

@@ -7,8 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Visibility
@@ -24,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -122,22 +119,16 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
     val overlay = Color(0xFF251A37)
 
     PageWorkspace(Modifier.padding(horizontal = 15.dp, vertical = 9.dp), spacing = 9.dp, above = {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { session.page-- }, enabled = page > 0) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous page")
-            }
-            Text("Page " + (page + 1) + " of " + document.pages, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            IconButton(onClick = { session.page++ }, enabled = page + 1 < document.pages) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
-            }
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            PageStepper(page, document.pages) { session.page = it }
         }
     }, page = { room ->
         Box(room.clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
-            else FittedPdfPage(bitmap, "Redaction page " + (page + 1)) {
+            else FittedPdfPage(bitmap, "Redaction page " + (page + 1), rememberPageZoom(page), draws = true,
+                detail = { engine.thumbnail(document.file, page, 2800) }) {
                 Canvas(Modifier.fillMaxSize().pointerInput(page) {
                     fun Offset.point() = PagePoint((x / size.width).coerceIn(0f, 1f), (y / size.height).coerceIn(0f, 1f))
                     detectStrokes(onStart = { start = it.point() }, onMove = { position ->

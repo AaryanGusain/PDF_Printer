@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.FilterChip
@@ -46,7 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -136,13 +132,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
     PageWorkspace(Modifier.padding(14.dp), above = {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { session.page-- }, enabled = page > 0) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous page")
-            }
-            Text("Page " + (page + 1) + " of " + document.pages, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            IconButton(onClick = { session.page++ }, enabled = page + 1 < document.pages) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
-            }
+            PageStepper(page, document.pages, Modifier.weight(1f)) { session.page = it }
             IconButton(onClick = { showList = true }, enabled = editable.isNotEmpty()) {
                 Icon(Icons.AutoMirrored.Rounded.ListAlt, "List editable objects")
             }
@@ -157,7 +147,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap == null) PreviewStatus(preview)
-            else FittedPdfPage(bitmap, "Edit content page " + (page + 1)) {
+            else FittedPdfPage(bitmap, "Edit content page " + (page + 1), rememberPageZoom(page)) {
                 Canvas(Modifier.fillMaxSize().pointerInput(page, images) {
                     detectTapGestures { point -> session.edit(current.at(PagePoint(point.x / size.width, point.y / size.height))) }
                 }) {

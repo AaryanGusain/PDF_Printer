@@ -849,7 +849,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { folder.deleteRecursively() }
         }) { saved ->
             pop()
-            openSaved(saved, if (document.security == null) SavedFile.PROTECTED else SavedFile.NEW_PASSWORD)
+            openSaved(saved, if (document.security == null) SavedFile.PROTECTED else SavedFile.NEW_PASSWORD, page = pageBeingRead(document))
         }
     }
 
@@ -867,7 +867,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { folder.deleteRecursively() }
         }) { saved ->
             pop()
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = session.page)
         }
     }
 
@@ -884,14 +884,22 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         return false
     }
 
+    /** The page of a PDF that is being read. Every tool starts there. */
+    private fun pageBeingRead(document: OpenDocument): Int =
+        (routes.lastOrNull { it is Route.Detail && it.document.file == document.file } as? Route.Detail)?.reader?.run { requestedPage ?: page }
+            ?.coerceIn(0, (document.pages - 1).coerceAtLeast(0)) ?: 0
+
     fun edit(document: OpenDocument) {
+        val page = pageBeingRead(document)
         if (allowed(document, PdfUse.EDIT)) perform("Opening editor…", { engine.readEdits(document.file) }) { edit ->
-            push(Route.Edit(document, EditorState(edit)))
+            push(Route.Edit(document, EditorState(edit).apply { select(page) }))
         }
     }
 
+    fun redact(document: OpenDocument) = push(Route.RedactPdf(document, RedactionSession().apply { page = pageBeingRead(document) }))
+
     /** [at] is a place on the page where people tapped to change what stands there. */
-    fun editContent(document: OpenDocument, page: Int = 0, at: PagePoint? = null) {
+    fun editContent(document: OpenDocument, page: Int = pageBeingRead(document), at: PagePoint? = null) {
         if (allowed(document, PdfUse.CONTENT)) perform("Opening content editor…", { PdfContentSession(library.draftFolder()) }) {
             push(Route.ContentEdit(document, it.starting(page, at)))
         }
@@ -904,7 +912,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val page = session.currentIndex
         perform("Saving edited copy…", { saveEditedCopy(document, pages) to PdfContentSession(library.draftFolder()) }) { (saved, content) ->
             session.lastSaved = pages
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = page)
             push(Route.ContentEdit(saved, content.starting(page, at)))
         }
     }
@@ -954,14 +962,16 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val output = File(scratch, cleanName(document.title, 150) + " Content Edited.pdf")
                 keepCopy(document, engine.saveContentChanges(document.file, output, changes))
             } finally { scratch.deleteRecursively() }
-        }) { document ->
+        }) { saved ->
             pop()
-            openSaved(document, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = session.page)
         }
     }
 
     fun fill(document: OpenDocument) {
-        if (allowed(document, PdfUse.FILL)) perform("Opening Fill & Sign…", { engine.readFill(document.file) }) { openFill(document, it) }
+        if (allowed(document, PdfUse.FILL)) perform("Opening Fill & Sign…", { engine.readFill(document.file) }) {
+            openFill(document, it.apply { page = pageBeingRead(document) })
+        }
     }
 
     private fun openFill(document: OpenDocument, session: FillSession) {
@@ -974,7 +984,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.draftFolder()
             try { engine.openMarkup(document.file, scratch) }
             catch (failure: Exception) { scratch.deleteRecursively(); throw failure }
-        }) { session -> push(Route.Markup(document, session)) }
+        }) { session -> push(Route.Markup(document, session.apply { page = pageBeingRead(document) })) }
     }
 
     fun saveMarkup(document: OpenDocument, session: MarkupSession) {
@@ -987,7 +997,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = session.page)
         }
     }
 
@@ -1011,7 +1021,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 keepCopy(document, engine.makeSearchable(document.file, output, index))
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = pageBeingRead(document))
         }
     }
 
@@ -1026,7 +1036,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = session.page)
         }
     }
 
@@ -1057,7 +1067,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val pages = session.pages
         perform("Saving edited copy…", { saveEditedCopy(document, pages) }) { saved ->
             session.lastSaved = pages
-            openSaved(saved, SavedFile.COPY)
+            openSaved(saved, SavedFile.COPY, page = session.currentIndex)
         }
     }
 
@@ -1126,7 +1136,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             if (result == null) choice.stopped(level, limit)
             else {
                 pop()
-                openSaved(result.first, SavedFile.COPY, result.second)
+                openSaved(result.first, SavedFile.COPY, result.second, page = pageBeingRead(document))
             }
         }
     }
@@ -1651,8 +1661,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     /** The end of every tool that makes a PDF: opens it and says where it is. */
-    private fun openSaved(document: OpenDocument, saved: SavedFile, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList()) {
+    private fun openSaved(document: OpenDocument, saved: SavedFile, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList(), page: Int = 0) {
         rememberOpened(document.id)
+        rememberPdfPage(document, page)
         push(detail(document, reduction, officeNotes).copy(saved = saved))
     }
 

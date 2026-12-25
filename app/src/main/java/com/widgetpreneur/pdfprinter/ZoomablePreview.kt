@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -22,6 +21,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -52,17 +52,23 @@ internal class PageZoom(scale: Float = 1f) {
     }
 }
 
-/** Enlarges the page inside with two fingers and moves it with one. Goes around the page, which gets [zoomed]. */
-internal fun Modifier.zoomGestures(zoom: PageZoom, page: Bitmap): Modifier = clipToBounds().pointerInput(zoom, page.width, page.height) {
+/**
+ * Enlarges the page inside with two fingers and moves it with one. Goes around the page, which gets [zoomed]. [shape] is its width
+ * divided by its height. Where one finger [draws], it takes two to move the page, and the second one ends what the first one began.
+ */
+internal fun Modifier.zoomGestures(zoom: PageZoom, shape: Float, draws: Boolean = false): Modifier = clipToBounds().pointerInput(zoom, shape, draws) {
+    val pass = if (draws) PointerEventPass.Initial else PointerEventPass.Main
+    val needed = if (draws) 2 else 1
     awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false)
+        awaitFirstDown(requireUnconsumed = false, pass = pass)
         var moved = Offset.Zero
         var moves = false
         do {
-            val event = awaitPointerEvent()
+            val event = awaitPointerEvent(pass)
             if (event.changes.any { it.isConsumed }) break
             val moving = event.changes.count { it.pressed && it.previousPressed }
-            if (moving >= 2 || (moving == 1 && zoom.scale > 1f)) {
+            if (draws && event.changes.count { it.pressed } >= 2) event.changes.forEach { it.consume() }
+            if (moving >= 2 || (moving >= needed && zoom.scale > 1f)) {
                 val pan = event.calculatePan()
                 moved += pan
                 // A finger is never perfectly still. Within the usual slop it is still a tap.
@@ -73,7 +79,7 @@ internal fun Modifier.zoomGestures(zoom: PageZoom, page: Bitmap): Modifier = cli
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val pivot = event.calculateCentroid(useCurrent = false) - center
                 val nextOffset = zoom.offset + pan + (pivot - zoom.offset) * (1f - nextScale / previousScale)
-                zoom.set(nextScale, nextOffset.clampToPage(size, page, nextScale))
+                zoom.set(nextScale, nextOffset.clampToPage(size, shape, nextScale))
                 event.changes.filter { it.positionChanged() }.forEach { it.consume() }
             }
         } while (event.changes.any { it.pressed })
@@ -87,6 +93,18 @@ internal fun Modifier.zoomed(zoom: PageZoom): Modifier = graphicsLayer {
     translationY = zoom.offset.y
 }
 
+/** Tells a screen reader how large the page is, and lets it zoom without two fingers. */
+internal fun Modifier.zoomState(zoom: PageZoom): Modifier = semantics {
+    stateDescription = "${(zoom.scale * 100).roundToInt()}% zoom"
+    customActions = zoom.actions
+}
+
+/** Every page starts at its full size. */
+@Composable
+internal fun rememberPageZoom(page: Int): PageZoom = rememberSaveable(page, saver = PageZoom.Saver) { PageZoom() }
+
+internal val Bitmap.shape: Float get() = width.toFloat() / height
+
 @Composable
 internal fun ZoomablePreview(
     preview: Bitmap,
@@ -97,19 +115,16 @@ internal fun ZoomablePreview(
     val zoom = rememberSaveable(saver = PageZoom.Saver) { PageZoom() }
     val detail = if (zoom.scale > 1.2f) loadPreview(preview, render = renderDetail).image else null
 
-    Box(modifier.zoomGestures(zoom, preview)) {
+    Box(modifier.zoomGestures(zoom, preview.shape)) {
         Image((detail ?: preview).asImageBitmap(), description, Modifier.fillMaxSize()
-            .semantics {
-                stateDescription = "${(zoom.scale * 100).roundToInt()}% zoom"
-                customActions = zoom.actions
-            }
+            .zoomState(zoom)
             .zoomed(zoom), contentScale = ContentScale.Fit)
     }
 }
 
-private fun Offset.clampToPage(viewport: IntSize, image: Bitmap, zoom: Float): Offset {
-    val fit = minOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
-    val maxX = ((image.width * fit * zoom - viewport.width) / 2).coerceAtLeast(0f)
-    val maxY = ((image.height * fit * zoom - viewport.height) / 2).coerceAtLeast(0f)
+private fun Offset.clampToPage(viewport: IntSize, shape: Float, zoom: Float): Offset {
+    val width = minOf(viewport.width.toFloat(), viewport.height * shape)
+    val maxX = ((width * zoom - viewport.width) / 2).coerceAtLeast(0f)
+    val maxY = ((width / shape * zoom - viewport.height) / 2).coerceAtLeast(0f)
     return Offset(x.coerceIn(-maxX, maxX), y.coerceIn(-maxY, maxY))
 }

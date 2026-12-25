@@ -14,14 +14,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Draw
@@ -30,7 +26,6 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +62,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
     val pending = session.pending
     val currentPage = session.page
     val preview = formPage(document, currentPage, session.changesOn(currentPage), model)
-    val zoom = rememberSaveable(currentPage, saver = PageZoom.Saver) { PageZoom() }
+    val zoom = rememberPageZoom(currentPage)
     val boxes = remember(session.fields, currentPage) {
         session.fields.flatMap { field -> field.boxes.filter { it.page == currentPage }.map { field to it } }
     }
@@ -79,25 +74,17 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
     }
 
     PageWorkspace(Modifier.padding(horizontal = 15.dp, vertical = 8.dp), above = {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Page ${currentPage + 1} of ${document.pages}", fontWeight = FontWeight.Bold)
-                Text(pending?.let { "Tap the page to place ${it.label.lowercase()}." }
-                    ?: if (boxes.isNotEmpty()) "Tap a shaded box to fill it in. Pinch to zoom." else "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { session.page-- }, enabled = currentPage > 0) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page")
-            }
-            IconButton(onClick = { session.page++ }, enabled = currentPage + 1 < document.pages) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
-            }
+        Column(Modifier.fillMaxWidth()) {
+            PageStepper(currentPage, document.pages) { session.page = it }
+            Text(pending?.let { "Tap the page to place ${it.label.lowercase()}." }
+                ?: if (boxes.isNotEmpty()) "Tap a shaded box to fill it in. Pinch to zoom." else "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }, page = { room ->
         val image = preview.image
         BoxWithConstraints(room
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(8.dp)
-            .then(if (image == null) Modifier else Modifier.zoomGestures(zoom, image)),
+            .then(if (image == null) Modifier else Modifier.zoomGestures(zoom, image.shape)),
             contentAlignment = Alignment.Center) {
             if (image == null) PreviewStatus(preview)
             else {

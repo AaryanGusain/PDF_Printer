@@ -376,7 +376,7 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                     DropdownMenuItem(text = { Text("Redact permanently") },
                         leadingIcon = { IconBox(Icons.Rounded.HideSource, 33.dp, ActionTone.ROSE) }, onClick = {
                             expanded = false
-                            model.push(Route.RedactPdf(document))
+                            model.redact(document)
                         })
                 } else {
                     DropdownMenuItem(text = { Text("Unlock as owner") }, onClick = {

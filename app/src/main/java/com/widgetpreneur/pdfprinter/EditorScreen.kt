@@ -6,8 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RotateRight
@@ -84,9 +82,10 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
     }
 
     PageWorkspace(spacing = 0.dp, page = { room ->
-        Box(room.padding(12.dp), contentAlignment = Alignment.Center) {
+        val zoom = rememberPageZoom(page.source)
+        Box(room.padding(12.dp).zoomGestures(zoom, page.shape), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
-            if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y, reachX, reachY ->
+            if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview", zoom) { x, y, reachX, reachY ->
                 val note = if (session.canAnnotate && placement == null) page.noteNear(x, y, reachX, reachY) else null
                 when {
                     placement != null -> place(x, y)
@@ -106,15 +105,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                     TextButton(onClick = { place(.5f, .5f) }) { Text("Place in center") }
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IconButton(enabled = session.currentIndex > 0, onClick = { session.select(session.currentIndex - 1) }) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page")
-                    }
-                    Text("Page " + (session.currentIndex + 1) + " of " + session.pages.size)
-                    IconButton(enabled = session.currentIndex < session.pages.lastIndex, onClick = { session.select(session.currentIndex + 1) }) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
-                    }
-                }
+                PageStepper(session.currentIndex, session.pages.size, go = session::select)
                 if (lines.isNotEmpty()) Text("Tap a line on the page to change its words.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val actions = @Composable {
@@ -178,11 +169,11 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
 }
 
 @Composable
-private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, onTap: (x: Float, y: Float, reachX: Float, reachY: Float) -> Unit) {
+private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, zoom: PageZoom, onTap: (x: Float, y: Float, reachX: Float, reachY: Float) -> Unit) {
     val updatedTap = rememberUpdatedState(onTap)
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    Canvas(Modifier.aspectRatio(page.shape)
-        .background(Color.White).semantics { contentDescription = description }
+    Canvas(Modifier.zoomed(zoom).aspectRatio(page.shape)
+        .background(Color.White).semantics { contentDescription = description }.zoomState(zoom)
         .pointerInput(page.source) {
             detectTapGestures { tap ->
                 val reach = 24.dp.toPx()

@@ -63,6 +63,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -283,9 +286,15 @@ private fun PhotoOptionsDialog(setup: PrintSetup, draft: PhotoDraft, model: Work
             TextButton(onClick = { draft.turns = (draft.turns + 1) % 4 }) { Text("Rotate 90°") }
         }
         Text("Straighten " + draft.straighten.roundToInt() + "°", style = MaterialTheme.typography.labelLarge)
-        Slider(draft.straighten, { draft.straighten = it }, valueRange = -15f..15f)
+        Slider(draft.straighten, { draft.straighten = it }, Modifier.semantics {
+            contentDescription = "Straighten"
+            stateDescription = "${draft.straighten.roundToInt()}°"
+        }, valueRange = -15f..15f)
         Text("Brightness", style = MaterialTheme.typography.labelLarge)
-        Slider(settings.brightness, { draft.settings = settings.copy(brightness = it) }, valueRange = -60f..60f)
+        Slider(settings.brightness, { draft.settings = settings.copy(brightness = it) }, Modifier.semantics {
+            contentDescription = "Brightness"
+            stateDescription = settings.brightness.roundToInt().toString()
+        }, valueRange = -60f..60f)
         Text("Filter", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (tone in PhotoTone.entries)

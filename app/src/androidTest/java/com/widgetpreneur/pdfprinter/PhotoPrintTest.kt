@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
@@ -12,12 +16,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.abs
 
 /** Several photos in one print job: every sheet can be seen, and each photo can be changed and moved by itself. */
 @RunWith(AndroidJUnit4::class)
@@ -51,6 +56,16 @@ class PhotoPrintTest : WorkspaceTest() {
     }
 
     private fun next() = described("Next print sheet").performClick()
+
+    @Test fun aScreenReaderNamesTheSliders() = home {
+        print(listOf(photo(1)))
+        visible("Adjust photo").performClick()
+        for ((name, value, said) in listOf(Triple("Straighten", 5f, "5°"), Triple("Brightness", 20f, "20"))) {
+            described(name).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+            described(name).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, said))
+        }
+        visible("Straighten 5°").assertExists()
+    }
 
     @Test fun everySheetCanBeSeenBeforePrinting() = home {
         // The first photo is wide, so all sheets are wide, also the last one with its tall photo.

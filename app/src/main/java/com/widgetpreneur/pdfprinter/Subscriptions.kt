@@ -48,10 +48,9 @@ internal class Subscriptions(application: Application, private val scope: Corout
             .entitlementVerificationMode(EntitlementVerificationMode.INFORMATIONAL).build())
     }
     val configured get() = sdk != null
-    var checkingAccess by mutableStateOf(configured)
-        private set
-    var entitled by mutableStateOf(false)
-        private set
+    private val access = PremiumAccess(scope, configured) { policy -> checkNotNull(sdk).awaitCustomerInfo(policy) }
+    val checkingAccess get() = access.checking
+    val entitled get() = access.entitled
     var plans by mutableStateOf<Map<BillingPeriod, SubscriptionPlan>>(emptyMap())
         private set
     var loadingPlans by mutableStateOf(false)
@@ -63,36 +62,14 @@ internal class Subscriptions(application: Application, private val scope: Corout
     var message by mutableStateOf<String?>(null)
         private set
 
-    private var lastCustomerInfo = Long.MIN_VALUE
-    private var expiresAt: Long? = null
-    private var refreshJob: Job? = null
-    private var expirationJob: Job? = null
-
     init {
         sdk?.updatedCustomerInfoListener = UpdatedCustomerInfoListener { info ->
-            scope.launch { updateEntitlement(info) }
+            scope.launch { access.update(info) }
         }
     }
 
-    fun refreshAccess(policy: CacheFetchPolicy = CacheFetchPolicy.NOT_STALE_CACHED_OR_CURRENT) {
-        val purchases = sdk ?: return
-        if (refreshJob?.isActive == true || action != null) return
-        refreshJob = scope.launch {
-            try {
-                if (checkingAccess) {
-                    try {
-                        updateEntitlement(purchases.awaitCustomerInfo(CacheFetchPolicy.CACHE_ONLY))
-                    } catch (_: PurchasesException) {
-                        // A fresh install has no cached receipt to restore access from.
-                    }
-                }
-                updateEntitlement(purchases.awaitCustomerInfo(policy))
-            } catch (_: PurchasesException) {
-                if (expiresAt?.let { it <= System.currentTimeMillis() } == true) entitled = false
-            } finally {
-                checkingAccess = false
-            }
-        }
+    fun refreshAccess() {
+        if (sdk != null && action == null) access.refresh()
     }
 
     fun loadPlans() {
@@ -122,7 +99,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
         val plan = plans[period] ?: return
         runAction("Opening Google Play…") {
             val purchase = purchases.awaitPurchase(PurchaseParams.Builder(activity, plan.option).build())
-            updateEntitlement(purchase.customerInfo)
+            access.update(purchase.customerInfo)
             if (!entitled) message = "Google Play is still verifying this purchase. Try Restore purchases in a moment."
         }
     }
@@ -130,7 +107,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
     fun restore() {
         val purchases = sdk ?: return
         runAction("Restoring purchases…") {
-            updateEntitlement(purchases.awaitRestore())
+            access.update(purchases.awaitRestore())
             message = if (entitled) "Subscription restored."
                 else "No active subscription was found for this Google Play account."
         }
@@ -146,7 +123,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
         if (action != null) return
         action = label
         message = null
-        refreshJob?.cancel()
+        access.stopRefresh()
         scope.launch {
             try {
                 work()
@@ -164,33 +141,76 @@ internal class Subscriptions(application: Application, private val scope: Corout
             }
         }
     }
+}
 
-    private fun updateEntitlement(info: CustomerInfo) {
-        if (info.requestDate.time < lastCustomerInfo) return
-        lastCustomerInfo = info.requestDate.time
-        val now = System.currentTimeMillis()
-        val expiry = verifiedPremiumExpiry(info.entitlements.active[PREMIUM_ENTITLEMENT], now)
-        expiresAt = expiry
-        entitled = expiry != null
-        expirationJob?.cancel()
-        if (expiry != null) {
-            expirationJob = scope.launch {
-                delay((expiry - now).coerceAtLeast(1))
-                // The usual reason for reaching this date is a renewal, so ask Google Play before closing anything.
-                refreshJob?.join()
-                refreshAccess(CacheFetchPolicy.FETCH_CURRENT)
-                refreshJob?.join()
-                if (expiresAt?.let { it > System.currentTimeMillis() } != true) entitled = false
+/**
+ * Whether the paid tools are open. RevenueCat decides that, also without a connection: its copy on the phone stays good for a few
+ * days, because a renewal can fall on a day in a plane. This class only asks at the right moments.
+ */
+internal class PremiumAccess(
+    private val scope: CoroutineScope, configured: Boolean, private val ask: suspend (CacheFetchPolicy) -> CustomerInfo,
+) {
+    var checking by mutableStateOf(configured)
+        private set
+    var entitled by mutableStateOf(false)
+        private set
+    private var lastCustomerInfo = Long.MIN_VALUE
+    private var refreshJob: Job? = null
+    private var nextCheck: Job? = null
+
+    fun refresh(policy: CacheFetchPolicy = CacheFetchPolicy.NOT_STALE_CACHED_OR_CURRENT) {
+        if (refreshJob?.isActive == true) return
+        refreshJob = scope.launch {
+            try {
+                if (checking) updateFromPhone()
+                update(ask(policy))
+            } catch (_: PurchasesException) {
+                updateFromPhone()
+            } finally {
+                checking = false
             }
         }
     }
+
+    private suspend fun updateFromPhone() {
+        try {
+            update(ask(CacheFetchPolicy.CACHE_ONLY))
+        } catch (_: PurchasesException) {
+            // A fresh install has no copy to restore access from.
+        }
+    }
+
+    fun stopRefresh() { refreshJob?.cancel() }
+
+    fun update(info: CustomerInfo) {
+        if (info.requestDate.time < lastCustomerInfo) return
+        lastCustomerInfo = info.requestDate.time
+        val before = entitled
+        val premium = info.entitlements.active[PREMIUM_ENTITLEMENT]
+        entitled = unlocksPremium(premium)
+        nextCheck?.cancel()
+        if (!entitled && !before) return
+        // The next news is due at the renewal. Around that date it can take a while: the phone may be offline, or the store late.
+        val now = System.currentTimeMillis()
+        val renewal = verifiedPremiumExpiry(premium, now)
+        nextCheck = scope.launch {
+            delay(if (renewal != null) renewal - now else RECHECK_MILLIS)
+            refreshJob?.join()
+            refresh(CacheFetchPolicy.FETCH_CURRENT)
+        }
+    }
+
+    private companion object { const val RECHECK_MILLIS = 5 * 60_000L }
 }
 
+internal fun unlocksPremium(entitlement: EntitlementInfo?): Boolean =
+    entitlement != null && entitlement.isActive && entitlement.verification.isVerified && entitlement.store == Store.PLAY_STORE
+        && entitlement.productIdentifier == PREMIUM_PRODUCT
+        && entitlement.productPlanIdentifier in setOf(BillingPeriod.WEEKLY.id, BillingPeriod.YEARLY.id)
+
+/** The date of the next renewal or the end, while it is still ahead. */
 internal fun verifiedPremiumExpiry(entitlement: EntitlementInfo?, now: Long): Long? =
-    entitlement?.takeIf { it.isActive && it.verification.isVerified && it.store == Store.PLAY_STORE
-        && it.productIdentifier == PREMIUM_PRODUCT
-        && it.productPlanIdentifier in setOf(BillingPeriod.WEEKLY.id, BillingPeriod.YEARLY.id) }
-        ?.expirationDate?.time?.takeIf { it > now }
+    entitlement?.takeIf(::unlocksPremium)?.expirationDate?.time?.takeIf { it > now }
 
 private fun subscriptionPlan(packageInfo: Package?, period: BillingPeriod): SubscriptionPlan? {
     val product = packageInfo?.product ?: return null

@@ -201,7 +201,8 @@ class PdfMergeDraft(val shareId: String? = null, val initial: List<File> = empty
     val changed get() = files != initial
 
     fun add(inputs: List<File>, folder: File? = null) {
-        files = (files + inputs).distinct()
+        // The same file may come twice, for example a form in two copies.
+        files = files + inputs
         if (folder != null) staged.add(folder)
     }
 

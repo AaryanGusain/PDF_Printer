@@ -60,7 +60,7 @@ fun MergePdfScreen(draft: PdfMergeDraft, saved: () -> Unit, browse: () -> Unit, 
             if (draft.files.isEmpty()) {
                 item { EmptyCard("No PDFs selected", "Choose a source to add files.") }
             }
-            itemsIndexed(draft.files, key = { _, file -> file.path }) { index, file ->
+            itemsIndexed(draft.files, key = { index, file -> file.path + ":" + draft.files.take(index).count { it == file } }) { index, file ->
                 Row(
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(15.dp))
                         .padding(start = 10.dp),

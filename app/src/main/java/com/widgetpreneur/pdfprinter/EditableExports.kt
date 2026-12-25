@@ -23,8 +23,9 @@ enum class ExportFormat(val extension: String, val label: String, val descriptio
     }
 }
 
-internal suspend fun PdfEngine.exportEditable(source: File, output: File, format: ExportFormat): Int {
-    val index = indexPdf(source, looks = true)
+/** [progress] hears what is being done, on which page, and of how many. */
+internal suspend fun PdfEngine.exportEditable(source: File, output: File, format: ExportFormat, progress: (Progress) -> Unit = {}): Int {
+    val index = indexPdf(source, looks = true) { page, all -> progress(Progress("Reading page", page, all)) }
     if (!index.hasText) throw FileProblem("No readable text was found. Try a clearer document.")
     when (format) {
         ExportFormat.WORD, ExportFormat.POWERPOINT -> load(source).use { pdf ->
@@ -37,6 +38,7 @@ internal suspend fun PdfEngine.exportEditable(source: File, output: File, format
                 val fonts = CopyFonts()
                 val pages = index.pages.map { page ->
                     coroutineContext.ensureActive()
+                    progress(Progress("Page", page.index + 1, index.pages.size))
                     page.withDrawings(this, source, pdf, media, fonts, slide = !word)
                 }
                 if (word) zip.writeWord(pages) else zip.writeSlides(pages)

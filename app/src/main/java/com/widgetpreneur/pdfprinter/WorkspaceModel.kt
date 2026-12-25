@@ -1139,7 +1139,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.scratch()
             try {
                 val output = File(scratch, cleanName(document.title, 160) + "." + format.extension)
-                val recognized = engine.exportEditable(document.file, output, format)
+                val recognized = engine.exportEditable(document.file, output, format) { progress = it }
                 Route.EditableResult(library.add(listOf(output)).single(), recognized, saved = SavedFile.COPY, made = true)
             } finally { scratch.deleteRecursively() }
         }) { result ->

@@ -63,12 +63,23 @@ class PageExportTest : WorkspaceTest() {
         assertTrue(state.folders.none { it.name.startsWith(title) })
     }
 
-    @Test fun theCountIsShownWhileThePagesAreSaved() = home {
+    private fun seenProgress(work: () -> Unit): Set<Progress> {
         val seen = ConcurrentHashMap.newKeySet<Progress>()
         var watching = true
         val watcher = thread { while (watching) { model.progress?.let(seen::add); Thread.sleep(1) } }
-        try { export(25) } finally { watching = false; watcher.join() }
+        try { work() } finally { watching = false; watcher.join() }
+        return seen
+    }
+
+    @Test fun theCountIsShownWhileThePagesAreSaved() = home {
+        val seen = seenProgress { export(25) }
         assertTrue("Seen: $seen", seen.any { it.unit == "Page" && it.done in 1..25 && it.all == 25 })
+    }
+
+    @Test fun theCountIsShownWhileAWordFileIsMade() = home {
+        val document = stored(asset("irs_fw9.pdf"), 6)
+        val seen = seenProgress { open<Route.EditableResult> { exportEditable(document, ExportFormat.WORD) } }
+        assertTrue("Seen: $seen", seen.any { it.unit == "Page" && it.all == 6 })
     }
 
     @SdkSuppress(minSdkVersion = 29)

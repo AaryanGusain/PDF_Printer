@@ -60,33 +60,42 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
     }
     // Without a plan nothing can be brought in, so an empty library stays empty and needs no controls.
     val nothingToManage = filesOnly && state.files.isEmpty() && state.recentlyDeleted.isEmpty() && state.folders.isEmpty()
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (filesOnly) PlanCard(model.waitingNotice, model::closeSavedFiles, discard = { discarding = true }.takeIf { model.workIsSetAside })
-        if (!nothingToManage) OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Search files") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            shape = RoundedCornerShape(16.dp))
-        if (!nothingToManage) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (option in FileFilter.entries) FilterChip(filter == option, {
-                filter = option
-                returnToRoot()
-            }, { Text(option.label) })
+    // Everything scrolls with the files. Sideways or with large text, fixed controls would leave no room for them.
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (filesOnly) item("plan") {
+            PlanCard(model.waitingNotice, model::closeSavedFiles, discard = { discarding = true }.takeIf { model.workIsSetAside })
         }
-        if (folder != null) {
+        if (!nothingToManage) {
+            item("search") {
+                OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Search files") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    shape = RoundedCornerShape(16.dp))
+            }
+            item("filters") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (option in FileFilter.entries) FilterChip(filter == option, {
+                        filter = option
+                        returnToRoot()
+                    }, { Text(option.label) })
+                }
+            }
+        }
+        if (folder != null) item("folder") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = ::returnToRoot) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to folders") }
                 Box(Modifier.weight(1f)) { SectionLabel(folder.name) }
                 FolderMenu(folder, onRename = { renaming = folder.id }, onRemove = { removing = folder.id })
             }
         }
-        if (selecting) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(chosen.size.toString() + " selected", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        if (selecting) stickyHeader("selection") {
+            // One line where there is room for it.
+            FlowRow(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background), itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(chosen.size.toString() + " selected", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleSmall)
                 TextButton(enabled = shown.isNotEmpty(), onClick = {
                     selected = if (chosen.size == shown.size) emptySet() else shown.mapTo(linkedSetOf()) { it.id }
                 }) { Text(if (chosen.isNotEmpty() && chosen.size == shown.size) "Clear selection" else "Select all") }
                 TextButton(onClick = ::reset) { Text("Done") }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (filter == FileFilter.TRASH) {
                     TextButton(enabled = chosen.isNotEmpty(), onClick = { model.restoreFiles(chosenIds); reset() }) { Text("Restore") }
                     TextButton(enabled = chosen.isNotEmpty(), onClick = { deleting = chosenIds }) { Text("Delete permanently") }
@@ -99,7 +108,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                     TextButton(enabled = chosen.isNotEmpty(), onClick = { model.trashFiles(chosenIds); reset() }) { Text("Trash") }
                 }
             }
-        } else if (!nothingToManage) {
+        } else if (!nothingToManage) item("actions") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (filter == FileFilter.ALL && folder == null && (!filesOnly || state.files.isNotEmpty())) TextButton(onClick = { newFolder = true }) {
                     Icon(Icons.Rounded.CreateNewFolder, null, Modifier.padding(end = 6.dp))
@@ -110,7 +119,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             }
         }
 
-        if (shown.isEmpty() && folders.isEmpty()) {
+        if (shown.isEmpty() && folders.isEmpty()) item("empty") {
             when {
                 prompt.isNotEmpty() -> EmptyCard("No matching files", "Try a different name.")
                 filter == FileFilter.TRASH -> EmptyCard("Recently Deleted is empty", "Deleted files appear here until you restore or permanently delete them.")
@@ -120,55 +129,52 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                 else -> EmptyCard("No saved files", "Imported documents and PDFs you create will appear here.")
             }
             if (!filesOnly && filter == FileFilter.ALL && prompt.isEmpty()) TextButton(onClick = model::openLibraryImporter) { Text("Import a file") }
-        } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(folders, key = { it.id }) { entry ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            val count = state.files.count { state.placement(it.id).folderId == entry.id }
-                            ActionRow(entry.name, if (count == 1) "1 file" else "$count files", Icons.Rounded.Folder,
-                                tone = ActionTone.VIOLET) { reset(); model.currentFolder = entry.id }
-                        }
-                        FolderMenu(entry, onRename = { renaming = entry.id }, onRemove = { removing = entry.id })
-                    }
+        }
+        items(folders, key = { it.id }) { entry ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    val count = state.files.count { state.placement(it.id).folderId == entry.id }
+                    ActionRow(entry.name, if (count == 1) "1 file" else "$count files", Icons.Rounded.Folder,
+                        tone = ActionTone.VIOLET) { reset(); model.currentFolder = entry.id }
                 }
-                items(shown, key = { it.id }) { item ->
-                    val location = state.placement(item.id)
-                    val folderLabel = if (folder == null) state.folders.firstOrNull { it.id == location.folderId }?.name else null
-                    val detail = if (filter == FileFilter.TRASH) location.trashedAt?.let {
-                        "Deleted " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it))
-                    } else folderLabel
-                    if (selecting) {
-                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, selected = item.id in selected, detail = detail,
-                            onOpen = { selected = if (item.id in selected) selected - item.id else selected + item.id })
+                FolderMenu(entry, onRename = { renaming = entry.id }, onRemove = { removing = entry.id })
+            }
+        }
+        items(shown, key = { it.id }) { item ->
+            val location = state.placement(item.id)
+            val folderLabel = if (folder == null) state.folders.firstOrNull { it.id == location.folderId }?.name else null
+            val detail = if (filter == FileFilter.TRASH) location.trashedAt?.let {
+                "Deleted " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it))
+            } else folderLabel
+            if (selecting) {
+                FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, selected = item.id in selected, detail = detail,
+                    onOpen = { selected = if (item.id in selected) selected - item.id else selected + item.id })
+            } else {
+                FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, detail = detail,
+                    onOpen = { if (filter == FileFilter.TRASH) { selected = setOf(item.id); selecting = true } else model.open(item) }) { close ->
+                    if (filter == FileFilter.TRASH) {
+                        DropdownMenuItem(text = { Text("Restore") }, onClick = { close(); model.restoreFiles(setOf(item.id)) })
+                        DropdownMenuItem(text = { Text("Delete permanently") }, onClick = { close(); deleting = setOf(item.id) })
                     } else {
-                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, detail = detail,
-                            onOpen = { if (filter == FileFilter.TRASH) { selected = setOf(item.id); selecting = true } else model.open(item) }) { close ->
-                            if (filter == FileFilter.TRASH) {
-                                DropdownMenuItem(text = { Text("Restore") }, onClick = { close(); model.restoreFiles(setOf(item.id)) })
-                                DropdownMenuItem(text = { Text("Delete permanently") }, onClick = { close(); deleting = setOf(item.id) })
-                            } else {
-                                if (!filesOnly) {
-                                    DropdownMenuItem(text = { Text("Print") }, onClick = {
-                                        close()
-                                        model.useSaved(listOf(item), SourceMode.PRINT)
-                                    })
-                                    if (item.kind == FileKind.EDITABLE) DropdownMenuItem(text = { Text("Convert to PDF") }, onClick = {
-                                        close()
-                                        model.useSaved(listOf(item), SourceMode.OFFICE_TO_PDF)
-                                    })
-                                }
-                                DropdownMenuItem(text = { Text(if (location.favorite) "Remove from favorites" else "Add to favorites") },
-                                    onClick = { close(); model.favoriteFiles(setOf(item.id), !location.favorite) })
-                                DropdownMenuItem(text = { Text("Move to folder") }, onClick = { close(); moving = setOf(item.id) })
-                                DropdownMenuItem(text = { Text("Rename") }, onClick = { close(); renaming = item.id })
-                                DropdownMenuItem(text = { Text("Share") }, onClick = { close(); share(listOf(item.file)) })
-                                DropdownMenuItem(text = { Text("Save to Files") }, onClick = { close(); saveToFiles(item.file) })
-                                DropdownMenuItem(text = { Text("Move to Recently Deleted") }, onClick = {
-                                    close(); model.trashFiles(setOf(item.id))
-                                })
-                            }
+                        if (!filesOnly) {
+                            DropdownMenuItem(text = { Text("Print") }, onClick = {
+                                close()
+                                model.useSaved(listOf(item), SourceMode.PRINT)
+                            })
+                            if (item.kind == FileKind.EDITABLE) DropdownMenuItem(text = { Text("Convert to PDF") }, onClick = {
+                                close()
+                                model.useSaved(listOf(item), SourceMode.OFFICE_TO_PDF)
+                            })
                         }
+                        DropdownMenuItem(text = { Text(if (location.favorite) "Remove from favorites" else "Add to favorites") },
+                            onClick = { close(); model.favoriteFiles(setOf(item.id), !location.favorite) })
+                        DropdownMenuItem(text = { Text("Move to folder") }, onClick = { close(); moving = setOf(item.id) })
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { close(); renaming = item.id })
+                        DropdownMenuItem(text = { Text("Share") }, onClick = { close(); share(listOf(item.file)) })
+                        DropdownMenuItem(text = { Text("Save to Files") }, onClick = { close(); saveToFiles(item.file) })
+                        DropdownMenuItem(text = { Text("Move to Recently Deleted") }, onClick = {
+                            close(); model.trashFiles(setOf(item.id))
+                        })
                     }
                 }
             }

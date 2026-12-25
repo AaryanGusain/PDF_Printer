@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Image
-import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +20,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,25 +33,24 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.HideSource
+import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.HideSource
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +60,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -83,8 +84,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -162,6 +167,9 @@ private fun Workspace(
         if (route?.unsaved == true) confirmBack = true else model.pop()
     }
     BackHandler(route != null) { back() }
+    val tabs = route == null && !filesOnly
+    val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.run { height.toDp() < 480.dp && width.toDp() >= 560.dp } }
+    fun choose(tab: Tab) { Analytics.tap("navigation", tab.name.lowercase()); model.tab = tab }
     val steps = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     Scaffold(
@@ -190,32 +198,35 @@ private fun Workspace(
             }
         },
         bottomBar = {
-            if (route == null && !filesOnly) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    Tab.entries.forEach { tab ->
-                        val icon = when (tab) {
-                            Tab.HOME -> Icons.Rounded.Home
-                            Tab.FILES -> Icons.Rounded.Folder
-                            Tab.TOOLS -> Icons.Rounded.Apps
-                        }
-                        NavigationBarItem(
-                            selected = model.tab == tab, onClick = { Analytics.tap("navigation", tab.name.lowercase()); model.tab = tab },
-                            icon = { Icon(icon, null) }, label = { Text(tab.title) },
-                            colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        )
-                    }
+            if (tabs && !low) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                Tab.entries.forEach { tab ->
+                    NavigationBarItem(selected = model.tab == tab, onClick = { choose(tab) }, icon = { Icon(tab.icon, null) }, label = { Text(tab.title) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ))
                 }
             }
         }
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 820.dp).fillMaxSize()) {
+        Row(Modifier.padding(padding).fillMaxSize()) {
+            // Sideways the height is what is missing, so the tabs stand at the side.
+            if (tabs && low) NavigationRail(containerColor = MaterialTheme.colorScheme.background, windowInsets = WindowInsets(0)) {
+                Tab.entries.forEach { tab ->
+                    NavigationRailItem(selected = model.tab == tab, onClick = { choose(tab) }, icon = { Icon(tab.icon, null) }, label = { Text(tab.title) },
+                        colors = NavigationRailItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ))
+                }
+            }
+            Box(Modifier.weight(1f).wrapContentWidth().widthIn(max = 820.dp).fillMaxSize()) {
                 when (route) {
                     null -> {
                         val tab = if (filesOnly) Tab.FILES else model.tab
@@ -601,4 +612,10 @@ fun EmptyCard(title: String, description: String) {
 fun FlowColumn(body: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) { body() }
+}
+
+private val Tab.icon get() = when (this) {
+    Tab.HOME -> Icons.Rounded.Home
+    Tab.FILES -> Icons.Rounded.Folder
+    Tab.TOOLS -> Icons.Rounded.Apps
 }

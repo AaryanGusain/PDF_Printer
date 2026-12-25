@@ -58,7 +58,8 @@ internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
     val password = route.password
     val confirm = route.confirmation
     val focus = LocalFocusManager.current
-    val valid = usableNewPassword(password) && password == confirm
+    val problem = newPasswordProblem(password)
+    val valid = problem == null && password == confirm
     FlowColumn {
         IconBox(Icons.Rounded.Lock, 54.dp, ActionTone.VIOLET)
         SectionLabel(document.title)
@@ -66,9 +67,9 @@ internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (document.signed || document.security?.signed == true) Text("A rewritten copy may invalidate digital signatures.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SecretField(password, { route.password = it }, "New password",
-            if (password.isNotEmpty() && !usableNewPassword(password)) "Enter a password of up to 127 UTF-8 bytes." else null,
-            ImeAction.Next)
+        // Too short is only an error once the next field has something in it.
+        SecretField(password, { route.password = it }, "New password", problem.takeIf { it != PASSWORD_HINT || confirm.isNotEmpty() },
+            ImeAction.Next, hint = PASSWORD_HINT)
         SecretField(confirm, { route.confirmation = it }, "Confirm password",
             if (confirm.isNotEmpty() && password != confirm) "The passwords don’t match." else null, ImeAction.Done) {
             if (valid) { focus.clearFocus(); save(password) }
@@ -82,10 +83,10 @@ internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
 
 @Composable
 private fun SecretField(value: String, update: (String) -> Unit, label: String, error: String? = null,
-                        action: ImeAction, onDone: () -> Unit = {}) {
+                        action: ImeAction, hint: String? = null, onDone: () -> Unit = {}) {
     var show by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(value, { update(it.take(1024)) }, Modifier.fillMaxWidth(), label = { Text(label) },
-        singleLine = true, isError = error != null, supportingText = error?.let { message -> { Text(message) } },
+        singleLine = true, isError = error != null, supportingText = (error ?: hint)?.let { message -> { Text(message) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),

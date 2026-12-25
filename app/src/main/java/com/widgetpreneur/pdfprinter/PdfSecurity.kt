@@ -112,10 +112,23 @@ internal fun PdfEngine.saveCopy(pdf: PDDocument, source: File, output: File, ori
     check(output, FileKind.PDF)
 }
 
-internal fun usableNewPassword(value: String): Boolean = value.isNotBlank() && value.toByteArray(Charsets.UTF_8).size <= 127
+private const val SHORTEST_PASSWORD = 6
+internal const val PASSWORD_HINT = "Use $SHORTEST_PASSWORD characters or more."
+
+/** What is wrong with a password that somebody thinks up now. One that a PDF already has may be shorter. */
+internal fun newPasswordProblem(value: String): String? = when {
+    value.length < SHORTEST_PASSWORD -> PASSWORD_HINT
+    value.isBlank() -> "Use more than spaces."
+    value.isTooLong() -> TOO_LONG
+    else -> null
+}
+
+private const val TOO_LONG = "This password is too long."
+/** A PDF keeps 127 bytes of a password. Longer ones would open with a part of them. */
+private fun String.isTooLong() = toByteArray(Charsets.UTF_8).size > 127
 
 internal fun applyPdfPassword(document: PDDocument, password: String) {
-    if (!usableNewPassword(password)) throw FileProblem("Enter a password of up to 127 UTF-8 bytes.")
+    if (password.isTooLong()) throw FileProblem(TOO_LONG)
     document.protect(StandardProtectionPolicy(password, password, AccessPermission()).apply {
         encryptionKeyLength = 256
         isPreferAES = true
@@ -125,6 +138,7 @@ internal fun applyPdfPassword(document: PDDocument, password: String) {
 internal suspend fun PdfEngine.saveProtectedCopy(source: File, output: File, password: String): File = load(source).use { pdf ->
     if (!pdf.currentAccessPermission.isOwnerPermission) throw FileProblem("Use the owner password to change protection.")
     coroutineContext.ensureActive()
+    newPasswordProblem(password)?.let { throw FileProblem(it) }
     applyPdfPassword(pdf, password)
     pdf.save(output)
     val result = pdfAccess(output, password)

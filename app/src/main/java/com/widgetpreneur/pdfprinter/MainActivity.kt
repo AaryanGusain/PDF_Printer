@@ -1,7 +1,9 @@
 package com.widgetpreneur.pdfprinter
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
         if (place != null) model.saveAllFiles(place)
         model.resumeSharedFiles()
     }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         model.consumeUris(listOfNotNull(it))
     }
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
                     openExternal = ::openExternal,
                     purchase = { model.subscriptions.purchase(this, it) },
                     manageSubscription = ::manageSubscription,
+                    askToNotify = ::askToNotify.takeIf { !WorkService.allowed(this) && !model.askedToNotify },
                 )
             }
         }
@@ -136,11 +140,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        model.returnToScreen()
         model.reloadSavedState()
         model.resumePrintPolling()
     }
 
     override fun onStop() {
+        if (!isChangingConfigurations && !isFinishing) model.leaveScreen()
         model.pausePrintPolling()
         super.onStop()
     }
@@ -163,6 +169,11 @@ class MainActivity : ComponentActivity() {
         lastLaunch = NEVER
         model.resumeSharedFiles()
         model.subscriptions.refreshAccess()
+    }
+
+    private fun askToNotify() {
+        model.askedToNotify = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun manageSubscription() {

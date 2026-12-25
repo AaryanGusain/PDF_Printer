@@ -30,6 +30,8 @@ Prepare print previews the layout, page range, paper, and orientation before ope
 
 The introduction has three pages and can be skipped on each. A file that is opened or shared before there is a plan waits for up to 24 hours. The page with the prices and My Files name it, and it opens once the plan is started or restored.
 
+Long work, such as an export of many pages, goes on while another app is open. A notification shows the page it is at and can cancel it, and another one says when it is finished. After three seconds the window with the progress offers to ask for the permission for notifications. If Android closes the app before the work is finished, the app says so at the next start.
+
 My Files supports folders, favorites, and multi-select actions. Files moved to Recently Deleted can be restored to their previous folder until permanently deleted. Existing files appear in My Files without migration.
 
 Open password-protected PDFs with their password. Print and Find follow the PDF’s permissions. Protected copies use AES-256, and print jobs from protected PDFs do not keep a decrypted reprint copy. Passwords are held in memory while needed for the open document.
@@ -45,3 +47,5 @@ Debug builds use local test access by default. For a store-backed debug build, s
 For Google’s reviewers, hold the title “PRINT. SCAN. GET IT DONE.” on the page with the prices for a second. A window asks for the reviewer code. Nothing on the page points to it, because customers have no code. Owner step: write this, together with the code, into Play Console under App content > App access.
 
 Before rolling out, verify checkout and restore with a license tester and confirm all regional prices against the approved Stoic Widgets adjustments.
+
+Owner step for the release: the app uses a foreground service of the type “data sync” for work on local files. Play Console asks for it under App content > Foreground service permissions. Choose the processing of local files, and say that people start the work themselves, for example with “PDF to Images”, and see its progress in the notification. Google also asks for a short video of this.

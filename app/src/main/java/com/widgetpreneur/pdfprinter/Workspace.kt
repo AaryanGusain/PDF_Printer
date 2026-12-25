@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,12 +97,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun PdfPrinterApp(
     model: WorkspaceModel, browse: (SourceMode) -> Unit, photos: (SourceMode) -> Unit,
     scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit, saveAll: () -> Unit,
-    openExternal: (File) -> Unit, purchase: (BillingPeriod) -> Unit, manageSubscription: () -> Unit,
+    openExternal: (File) -> Unit, purchase: (BillingPeriod) -> Unit, manageSubscription: () -> Unit, askToNotify: (() -> Unit)?,
 ) {
     val activity = LocalActivity.current
     // Back would close the window, and the work that waits for a plan with it. The app only steps into the background instead.
@@ -136,11 +138,19 @@ internal fun PdfPrinterApp(
         // A stray touch beside the dialog must not cancel minutes of work. Back and Cancel still do.
         AlertDialog(onDismissRequest = model::cancel, properties = DialogProperties(dismissOnClickOutside = false), title = { Text(message) },
             text = {
+                var takesLong by remember(message) { mutableStateOf(false) }
+                LaunchedEffect(message) { delay(3_000); takesLong = true }
                 val progress = model.progress
-                if (progress == null) CircularProgressIndicator(Modifier.size(28.dp))
-                else Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    LinearProgressIndicator({ (progress.done - 1f) / progress.all }, Modifier.fillMaxWidth())
-                    Text("${progress.unit} ${progress.done} of ${progress.all}")
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (progress == null) CircularProgressIndicator(Modifier.size(28.dp))
+                    else {
+                        LinearProgressIndicator({ (progress.done - 1f) / progress.all }, Modifier.fillMaxWidth())
+                        Text(progress.words)
+                    }
+                    if (takesLong) {
+                        Text("You can use other apps meanwhile.")
+                        if (askToNotify != null) TextButton(onClick = askToNotify, contentPadding = PaddingValues(0.dp)) { Text("Tell me when it’s done") }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = model::cancel) { Text("Cancel") } })

@@ -60,6 +60,8 @@ enum class SourceMode(val title: String, val prompt: String) {
 
     val acceptsImages get() = this in setOf(OPEN, PRINT, PRINT_JOB_FILES, PRINT_PHOTOS, IMAGES_TO_PDF, SCAN_PHOTOS)
     val multiple get() = this == MERGE || this == PRINT_JOB_FILES || imagesOnly
+    /** What the app does with the chosen file. */
+    val working get() = if (this == PDF_TO_IMAGES) "Exporting pages…" else "Preparing file…"
     /** What a PDF has to allow for this tool. */
     val use get() = when (this) {
         FILL -> PdfUse.FILL
@@ -103,7 +105,9 @@ enum class SavedFile(val detail: String? = null) {
 }
 
 /** For example page 12 of 240. */
-data class Progress(val unit: String, val done: Int, val all: Int)
+data class Progress(val unit: String, val done: Int, val all: Int) {
+    val words get() = "$unit $done of $all"
+}
 
 sealed interface Route {
     data class Sources(val mode: SourceMode, val destinationFolder: String? = null) : Route
@@ -453,6 +457,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         tab = saved.tab
         currentFolder = saved.folder
         showingSavedFiles = saved.filesOnly
+        error = saved.message
         routes.addAll(saved.routes)
         setAside = saved.setAside
         (saved.routes + saved.setAside).mapNotNull { (it as? Route.ImageOrder)?.draft?.shareId ?: (it as? Route.Merge)?.draft?.shareId }.forEach {
@@ -463,7 +468,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     private fun saveScreens() {
         try {
-            screens.save(window, SavedScreens(tab, currentFolder, showingSavedFiles, routes.toList(), setAside))
+            // Read only if Android removes the app before the work is finished.
+            val unfinished = workMessage?.let { "The app was closed before this was finished: ${it.removeSuffix("…")}. Please start it again." }
+            screens.save(window, SavedScreens(tab, currentFolder, showingSavedFiles, routes.toList(), setAside, unfinished ?: error))
         } catch (failure: java.io.IOException) {
             // Without free storage the screens only last as long as the app stays in memory.
             android.util.Log.w("PDFPrinter", "Couldn’t store the open screens", failure)
@@ -787,7 +794,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             return
         }
         val item = files.first()
-        perform("Preparing file…", { prepare(item.file, item.kind, mode, item) }, ::complete)
+        perform(mode.working, { prepare(item.file, item.kind, mode, item) }, ::complete)
     }
 
     fun convertImages(draft: ImagePdfDraft) {
@@ -1459,7 +1466,6 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun resumePrintPolling() {
-        onScreen = true
         startPrintPolling()
     }
 
@@ -1478,9 +1484,36 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
+    /** Work that goes on without its window. */
+    private var background: LongWork? = null
+
+    fun leaveScreen() {
+        onScreen = false
+        val message = workMessage ?: return
+        background = LongWork(message, { progress }, ::cancel).also { WorkService.begin(getApplication(), it) }
+    }
+
+    fun returnToScreen() {
+        onScreen = true
+        endBackgroundWork()
+        WorkService.forgetResult(getApplication())
+    }
+
+    private fun endBackgroundWork() {
+        background?.let(WorkService::end)
+        background = null
+    }
+
+    /** The result has to be there again if Android removes the app before anybody has seen it. */
+    private fun finishUnseen(message: String) {
+        saveScreens()
+        val failed = error
+        if (failed == null) WorkService.tell(getApplication(), "Finished: " + message.removeSuffix("…").replaceFirstChar(Char::lowercase), "Tap to see the result.")
+        else WorkService.tell(getApplication(), "Couldn’t complete this action", failed)
+    }
+
     /** Active jobs are followed in the background. A failed one is only watched while the app is on screen. */
     fun pausePrintPolling() {
-        onScreen = false
         if (printHistory.all { it.finished }) printPoll?.cancel()
     }
 
@@ -1819,10 +1852,17 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         prefs.edit().putString("conversions", conversionIds.joinToString(",")).apply()
     }
 
+    private var notifyChoice by mutableStateOf(prefs.getBoolean("asked_to_notify", false))
+    /** Android shows its question once or twice at most. After that a button for it would do nothing. */
+    var askedToNotify
+        get() = notifyChoice
+        set(value) { notifyChoice = value; prefs.edit().putBoolean("asked_to_notify", value).apply() }
+
     /** The window was closed for good, so there is nothing to come back to. */
     fun forgetScreens() = screens.forget(window)
 
     override fun onCleared() {
+        endBackgroundWork()
         subscriptions.close()
         inbox.release()
         engine.forgetPasswords()
@@ -1837,12 +1877,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         workMessage = message
         progress = null
         job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var canceled = false
             try {
                 val (result, refreshed) = withContext(Dispatchers.IO) { work() to library.snapshot() }
                 libraryState = refreshed
                 workMessage = null
                 completed(result)
             } catch (_: CancellationException) {
+                canceled = true
                 // Canceled operations leave the current screen available for another selection. The file may already be saved.
                 withContext(NonCancellable) { libraryState = withContext(Dispatchers.IO) { library.snapshot() } }
             } catch (failure: Exception) {
@@ -1855,6 +1897,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally {
                 workMessage = null
                 job = null
+                val unseen = background != null
+                endBackgroundWork()
+                if (unseen) if (canceled) saveScreens() else finishUnseen(message)
                 deliverResults()
                 deliverNextShare()
             }

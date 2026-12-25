@@ -8,7 +8,10 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
@@ -107,10 +110,11 @@ internal class PageDrawings(
         val down = hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)
         // Paper shows no more than 300 dots per inch.
         val step = minOf(image.width / (across / 72f * 300f), image.height / (down / 72f * 300f)).toInt().coerceAtLeast(1)
-        val source = try { if (step > 1) image.getImage(null, step) else image.image } catch (_: IOException) {
-            // Some kinds of pictures can only be read by the Android PDF viewer.
-            return fromPage(key, place, corners)
-        }
+        val source = try {
+            if (!image.hasPlainColors()) (image as? PDImageXObject)?.readColors(step) else if (step > 1) image.getImage(null, step) else image.image
+        } catch (_: IOException) { null }
+        // Some kinds of pictures can only be read by the Android PDF viewer.
+            ?: return fromPage(key, place, corners)
         val masked = image is PDImageXObject && (image.softMask != null || image.mask != null || image.colorKeyMask != null)
         val result = if (upright) source else source.placed(corners, place, across)
         val slanted = !upright && corners.any { point -> abs(point.x - place.left) > 1f && abs(point.x - place.right) > 1f }
@@ -123,9 +127,45 @@ internal class PageDrawings(
         }
     }
 
+    /** PDFBox for Android takes every other kind of colour for RGB. */
+    private fun PDImage.hasPlainColors(): Boolean {
+        val picture = cosObject as? COSDictionary ?: return false
+        val space = picture.getDictionaryObject(COSName.COLORSPACE, COSName.CS)
+        val known = when (if (space is COSArray && space.size() > 0) space.getObject(0) else space) {
+            COSName.DEVICERGB, COSName.RGB, COSName.DEVICEGRAY, COSName.G, COSName.DEVICECMYK, COSName.CMYK -> true
+            COSName.ICCBASED -> ((space as COSArray).getObject(1) as? COSDictionary)?.getDictionaryObject(COSName.ALTERNATE).let { it == null || it is COSName }
+            else -> false
+        }
+        return known && (bitsPerComponent == 1 || bitsPerComponent == 8 && (decode == null || decode.toFloatArray().withIndex().all { (i, end) -> end == (i % 2).toFloat() }))
+    }
+
+    /** A picture with a palette, for example. The part of the page behind a see-through picture stays visible. */
+    private fun PDImageXObject.readColors(step: Int): Bitmap? {
+        val across = (width / step).coerceAtLeast(1)
+        val down = (height / step).coerceAtLeast(1)
+        val shape = cosObject.getDictionaryObject(COSName.SMASK) as? COSStream
+        if (mask != null || shape?.getDictionaryObject(COSName.MATTE) != null) return null
+        val opacity = if (shape == null) null else PdfPicture.of(shape) ?: return null
+        val picture = PdfPicture.of(cosObject)?.read(across, down) ?: return null
+        if (opacity == null) return picture
+        val seen = opacity.read(minOf(across, opacity.width), minOf(down, opacity.height)) ?: return null
+        val all = Bitmap.createScaledBitmap(seen, across, down, true)
+        val row = IntArray(across)
+        val shades = IntArray(across)
+        val result = Bitmap.createBitmap(across, down, Bitmap.Config.ARGB_8888)
+        for (y in 0 until down) {
+            picture.getPixels(row, 0, across, 0, y, across, 1)
+            all.getPixels(shades, 0, across, 0, y, across, 1)
+            for (x in 0 until across) row[x] = (shades[x] and 255 shl 24) or (row[x] and 0xFFFFFF)
+            result.setPixels(row, 0, across, 0, y, across, 1)
+        }
+        listOf(picture, seen, all).distinct().forEach(Bitmap::recycle)
+        return result
+    }
+
     private fun PDImageXObject.isPlainJpeg(): Boolean {
         val space = colorSpace
-        return suffix == "jpg" && softMask == null && mask == null && colorKeyMask == null && decode == null &&
+        return suffix == "jpg" && softMask == null && mask == null && colorKeyMask == null && decode == null && hasPlainColors() &&
             (space is PDDeviceRGB || space is PDDeviceGray || space is PDICCBased && space.numberOfComponents != 4)
     }
 

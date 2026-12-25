@@ -6,14 +6,22 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSFloat
+import com.tom_roush.pdfbox.cos.COSInteger
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -155,6 +163,43 @@ class EditableCopyTest {
         val side = pictures.single { it.height > it.width }
         assertTrue("red on the right", Color.red(side.getPixel(side.width * 3 / 4, side.height / 2)) > 200)
         assertTrue("blue on the left", Color.blue(side.getPixel(side.width / 4, side.height / 2)) > 200)
+    }
+
+    @Test fun picturesWithAPaletteOrASpotColourKeepTheirColours() {
+        // Picture programs save drawings and screenshots with a palette. Here, 1 is red and 2 is blue.
+        val palette = COSArray().apply {
+            add(COSName.INDEXED); add(COSName.DEVICERGB); add(COSInteger.get(2))
+            add(COSString(byteArrayOf(-1, -1, -1, -26, 20, 20, 20, 20, -26)))
+        }
+        // Print shops mix their own inks. This one is red, and blue where there is no ink.
+        val ink = COSArray().apply {
+            fun numbers(vararg values: Float) = COSArray().apply { values.forEach { add(COSFloat(it)) } }
+            add(COSName.SEPARATION); add(COSName.getPDFName("House colour")); add(COSName.DEVICERGB)
+            add(COSDictionary().apply {
+                setInt(COSName.FUNCTION_TYPE, 2); setInt(COSName.N, 1); setItem(COSName.DOMAIN, numbers(0f, 1f))
+                setItem(COSName.C0, numbers(.08f, .08f, .9f)); setItem(COSName.C1, numbers(.9f, .08f, .08f))
+            })
+        }
+        for ((name, space, bits) in listOf(Triple("Palette 2", palette, 2), Triple("Palette 4", palette, 4), Triple("Palette 8", palette, 8), Triple("Ink", ink, 8))) {
+            val source = pdf("$name.pdf") { pdf ->
+                val line = 160 * bits / 8
+                val (top, bottom) = if (space === ink) 255 to 0 else (0 until 8 / bits).fold(0 to 0) { (one, two), _ -> (one shl bits or 1) to (two shl bits or 2) }
+                val stream = pdf.document.createCOSStream()
+                stream.createOutputStream(COSName.FLATE_DECODE).use { it.write(ByteArray(line * 120) { i -> (if (i / line < 60) top else bottom).toByte() }) }
+                stream.setItem(COSName.SUBTYPE, COSName.IMAGE); stream.setItem(COSName.COLORSPACE, space)
+                stream.setInt(COSName.WIDTH, 160); stream.setInt(COSName.HEIGHT, 120); stream.setInt(COSName.BITS_PER_COMPONENT, bits)
+                pdf.page {
+                    print("The picture below shows the colours of the house.", 72f, 700f)
+                    drawImage(PDImageXObject(PDStream(stream), null), 100f, 300f, 320f, 240f)
+                }
+            }
+            val word = export(source, ExportFormat.WORD)
+            val picture = word.picture(word.parts("word/media/").single())
+            fun shown(y: Int) = picture.getPixel(picture.width / 2, picture.height * y / 4).let { listOf(Color.red(it), Color.green(it), Color.blue(it)) }
+            for ((y, color) in listOf(1 to listOf(230, 20, 20), 3 to listOf(20, 20, 230))) {
+                assertTrue("$name at $y/4: ${shown(y)}", shown(y).zip(color).all { (a, b) -> abs(a - b) < 12 })
+            }
+        }
     }
 
     @Test fun aPagePrintedSidewaysBecomesAPageToRead() {

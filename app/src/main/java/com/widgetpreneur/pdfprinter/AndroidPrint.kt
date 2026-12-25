@@ -24,7 +24,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
-data class PrintRequest(val file: File, val pageCount: Int, val title: String, val archiveId: String,
+/** A print without an [archiveId] is not listed in Print History. */
+data class PrintRequest(val file: File, val pageCount: Int, val title: String, val archiveId: String?,
                         val preferredMedia: PrintAttributes.MediaSize? = null, val archived: Boolean = true) {
     fun discard() { file.parentFile?.deleteRecursively() }
 }

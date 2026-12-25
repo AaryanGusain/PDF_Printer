@@ -1,9 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
 import android.app.Application
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.net.nsd.NsdManager
@@ -1422,7 +1419,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun trackPrint(request: PrintRequest, job: PrintJob) {
-        val entry = PrintHistoryEntry(request.archiveId, job.id.toString(), request.title,
+        val id = request.archiveId ?: return
+        val entry = PrintHistoryEntry(id, job.id.toString(), request.title,
             request.pageCount, System.currentTimeMillis(), job.info.state, archived = request.archived)
         updatePrintHistory((listOf(entry) + printHistory).take(30))
         startPrintPolling()
@@ -1464,7 +1462,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun discardPrint(request: PrintRequest) {
         viewModelScope.launch(Dispatchers.IO) {
             request.discard()
-            if (request.archived) printStore.remove(request.archiveId)
+            if (request.archived) request.archiveId?.let(printStore::remove)
         }
     }
 
@@ -1576,19 +1574,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Opening printer picker…", {
             val scratch = library.scratch()
             try {
-                val sample = File(scratch, "Printer setup.pdf")
-                val pdf = PdfDocument()
-                try {
-                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(612, 792, 1).create())
-                    page.canvas.drawColor(Color.WHITE)
-                    val heading = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 27f }
-                    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 15f }
-                    page.canvas.drawText("PDF Printer test page", 52f, 90f, heading)
-                    page.canvas.drawText("Choose an available printer in the Android print sheet.", 52f, 128f, body)
-                    pdf.finishPage(page)
-                    sample.writeBy(pdf::writeTo)
-                } finally { pdf.close() }
-                PrintRequest(sample, 1, "PDF Printer test page", printStore.archive(sample))
+                val sample = File(scratch, "Test page.pdf")
+                writeTestPage(sample, paper)
+                PrintRequest(sample, 1, "PDF Printer test page", archiveId = null, engine.printDocumentInfo(sample).mediaSize())
             } catch (failure: Exception) {
                 scratch.deleteRecursively()
                 throw failure

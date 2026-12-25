@@ -167,8 +167,9 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
         }
         PrimaryAction("Save redacted copy", enabled = session.count > 0 && preview.image != null) { confirm = true }
     })
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Apply permanent redaction?") },
-        text = { Text("The new PDF contains only page images with the marked areas removed. Searchable text, links, form fields, and hidden document data are removed from the copy.") },
+    if (confirm) AppDialog("Apply permanent redaction?", { confirm = false },
         confirmButton = { TextButton(onClick = { confirm = false; save() }) { Text("Apply and save") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }) {
+        Text("The new PDF contains only page images with the marked areas removed. Searchable text, links, form fields, and hidden document data are removed from the copy.")
+    }
 }

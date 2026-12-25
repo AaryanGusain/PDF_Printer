@@ -163,13 +163,13 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
         }
     }
     canceling?.let { entry ->
-        AlertDialog(onDismissRequest = { canceling = null }, title = { Text("Cancel print job?") },
-            text = { Text(entry.title) },
+        AppDialog("Cancel print job?", { canceling = null },
             confirmButton = { TextButton(onClick = { canceling = null; manage(entry, false) }) { Text("Cancel job") } },
-            dismissButton = { TextButton(onClick = { canceling = null }) { Text("Keep printing") } })
+            dismissButton = { TextButton(onClick = { canceling = null }) { Text("Keep printing") } }) { Text(entry.title) }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Clear print history?") },
-        text = { Text("This clears the job list and copies kept for reprinting.") },
+    if (confirm) AppDialog("Clear print history?", { confirm = false },
         confirmButton = { TextButton(onClick = { confirm = false; clear() }) { Text("Clear") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }) {
+        Text("This clears the job list and copies kept for reprinting.")
+    }
 }

@@ -3,6 +3,8 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -199,48 +201,56 @@ fun DocumentScreen(
     var showNotes by remember(document.file) { mutableStateOf(false) }
     val page = rememberPdfPage(reader) { model.rememberPdfPage(document, it) }
     Column(Modifier.fillMaxSize()) {
-        saved()
-        if (officeNotes.isNotEmpty()) {
-            TextButton(onClick = { showNotes = true }, modifier = Modifier.padding(horizontal = 13.dp)) {
-                Text("Review conversion notes")
-            }
-        }
-        key(document.file) {
-            if (document.kind == FileKind.PDF) {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 13.dp)) {
-                    val viewportHeight = maxHeight
-                    val viewportWidth = maxWidth
-                    LazyColumn(Modifier.fillMaxSize(), state = reader.pages,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(document.pages) { index ->
-                            val preview = loadPreview(document.file, index) { model.engine.thumbnail(document.file, index) }
-                            val image = preview.image
-                            // Leave room below the final page so even a short page can align at the top.
-                            val minimum = if (index == document.pages - 1) viewportHeight else 0.dp
-                            Box(Modifier.heightIn(min = minimum)) {
-                                if (image != null) {
-                                    val pageHeight = minOf(viewportHeight, viewportWidth * (image.height.toFloat() / image.width))
-                                    ZoomablePreview(image, "PDF page " + (index + 1),
-                                        Modifier.fillMaxWidth().height(pageHeight)
-                                            .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                                        model.engine.thumbnail(document.file, index, maximum = 2800)
-                                    }
-                                } else {
-                                    val placeholderHeight = if (preview.missing) 68.dp else 420.dp
-                                    Box(Modifier.fillMaxWidth().height(minOf(placeholderHeight, viewportHeight)),
-                                        contentAlignment = Alignment.Center) { PreviewStatus(preview) }
-                                }
-                            }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val half = maxHeight / 2
+            Column(Modifier.fillMaxSize()) {
+                // At least half of the room stays for the pages, also with large text.
+                Column(Modifier.heightIn(max = half).verticalScroll(rememberScrollState())) {
+                    saved()
+                    if (officeNotes.isNotEmpty()) {
+                        TextButton(onClick = { showNotes = true }, modifier = Modifier.padding(horizontal = 13.dp)) {
+                            Text("Review conversion notes")
                         }
                     }
                 }
-            } else {
-                val preview = loadPreview(document.file) { model.engine.thumbnail(document.file) }
-                Box(Modifier.weight(1f).fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
-                    val image = preview.image
-                    if (image != null) ZoomablePreview(image, "Image preview", Modifier.fillMaxSize()) {
-                        model.engine.thumbnail(document.file, maximum = 2800)
-                    } else PreviewStatus(preview)
+                key(document.file) {
+                    if (document.kind == FileKind.PDF) {
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 13.dp)) {
+                            val viewportHeight = maxHeight
+                            val viewportWidth = maxWidth
+                            LazyColumn(Modifier.fillMaxSize(), state = reader.pages,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(document.pages) { index ->
+                                    val preview = loadPreview(document.file, index) { model.engine.thumbnail(document.file, index) }
+                                    val image = preview.image
+                                    // Leave room below the final page so even a short page can align at the top.
+                                    val minimum = if (index == document.pages - 1) viewportHeight else 0.dp
+                                    Box(Modifier.heightIn(min = minimum)) {
+                                        if (image != null) {
+                                            val pageHeight = minOf(viewportHeight, viewportWidth * (image.height.toFloat() / image.width))
+                                            ZoomablePreview(image, "PDF page " + (index + 1),
+                                                Modifier.fillMaxWidth().height(pageHeight)
+                                                    .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                                                model.engine.thumbnail(document.file, index, maximum = 2800)
+                                            }
+                                        } else {
+                                            val placeholderHeight = if (preview.missing) 68.dp else 420.dp
+                                            Box(Modifier.fillMaxWidth().height(minOf(placeholderHeight, viewportHeight)),
+                                                contentAlignment = Alignment.Center) { PreviewStatus(preview) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val preview = loadPreview(document.file) { model.engine.thumbnail(document.file) }
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+                            val image = preview.image
+                            if (image != null) ZoomablePreview(image, "Image preview", Modifier.fillMaxSize()) {
+                                model.engine.thumbnail(document.file, maximum = 2800)
+                            } else PreviewStatus(preview)
+                        }
+                    }
                 }
             }
         }
@@ -289,12 +299,8 @@ fun DocumentScreen(
         }
     }
     if (showNotes) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showNotes = false },
-            title = { Text("Review before printing") },
-            text = { Text(officeNotes.joinToString("\n\n")) },
-            confirmButton = { TextButton(onClick = { showNotes = false }) { Text("Done") } }
-        )
+        AppDialog("Review before printing", { showNotes = false },
+            confirmButton = { TextButton(onClick = { showNotes = false }) { Text("Done") } }) { Text(officeNotes.joinToString("\n\n")) }
     }
 }
 

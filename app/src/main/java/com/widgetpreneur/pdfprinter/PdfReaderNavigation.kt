@@ -30,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -221,21 +220,16 @@ private fun GoToPageDialog(pageCount: Int, onDismiss: () -> Unit, onSelect: (Int
         checked = true
         if (page != null) onSelect(page - 1)
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Go to page") },
-        text = {
-            LaunchedEffect(focus) { focus.requestFocus() }
-            OutlinedTextField(value = input, onValueChange = { input = it.take(12) },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-                label = { Text("Page number") }, supportingText = {
-                    Text(if (checked && page == null) "Page number must be between 1 and $pageCount."
-                        else "Enter a number from 1 to $pageCount.")
-                },
-                isError = checked && page == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { go() }))
-        },
-        confirmButton = { TextButton(onClick = go) { Text("Go") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+    AppDialog("Go to page", onDismiss, confirmButton = { TextButton(onClick = go) { Text("Go") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }) {
+        LaunchedEffect(focus) { focus.requestFocus() }
+        OutlinedTextField(value = input, onValueChange = { input = it.take(12) },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+            label = { Text("Page number") }, supportingText = {
+                Text(if (checked && page == null) "Page number must be between 1 and $pageCount."
+                    else "Enter a number from 1 to $pageCount.")
+            },
+            isError = checked && page == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { go() }))
+    }
 }

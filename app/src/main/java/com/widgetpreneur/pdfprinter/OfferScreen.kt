@@ -193,14 +193,7 @@ private fun ReviewerAccessDialog(model: WorkspaceModel, close: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = close, title = { Text("Review access") }, text = {
-        OutlinedTextField(value = code, onValueChange = { code = it.take(128); error = null },
-            label = { Text("Reviewer code") }, singleLine = true, enabled = !checking,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-            isError = error != null, supportingText = { error?.let { Text(it) } })
-    }, confirmButton = {
+    AppDialog("Review access", close, confirmButton = {
         TextButton(enabled = code.isNotBlank() && !checking, onClick = {
             checking = true
             scope.launch {
@@ -209,5 +202,12 @@ private fun ReviewerAccessDialog(model: WorkspaceModel, close: () -> Unit) {
                 if (error == null) close()
             }
         }) { Text(if (checking) "Checking…" else "Unlock") }
-    }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+    }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } }) {
+        OutlinedTextField(value = code, onValueChange = { code = it.take(128); error = null },
+            label = { Text("Reviewer code") }, singleLine = true, enabled = !checking,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+            isError = error != null, supportingText = { error?.let { Text(it) } })
+    }
 }

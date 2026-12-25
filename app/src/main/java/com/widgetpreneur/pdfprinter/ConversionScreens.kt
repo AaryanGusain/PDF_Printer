@@ -136,13 +136,11 @@ fun ConversionSetupScreen(draft: ImagePdfDraft, engine: PdfEngine, addPhotos: ()
         PrimaryAction("Create PDF", enabled = draft.images.isNotEmpty() && draft.outputName.isNotEmpty(),
             icon = Icons.Rounded.Description, onClick = finish)
     }
-    if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text("PDF settings") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingChoices("Paper", PdfPaper.entries, draft.options.paper, PdfPaper::label) { draft.options = draft.options.copy(paper = it) }
-            SettingChoices("Margins", PdfMargin.entries, draft.options.margin, PdfMargin::label) { draft.options = draft.options.copy(margin = it) }
-            SettingChoices("Quality", ImagePdfQuality.entries, draft.options.quality, ImagePdfQuality::label) { draft.options = draft.options.copy(quality = it) }
-        }
-    }, confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } })
+    if (settings) AppDialog("PDF settings", { settings = false }, confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } }) {
+        SettingChoices("Paper", PdfPaper.entries, draft.options.paper, PdfPaper::label) { draft.options = draft.options.copy(paper = it) }
+        SettingChoices("Margins", PdfMargin.entries, draft.options.margin, PdfMargin::label) { draft.options = draft.options.copy(margin = it) }
+        SettingChoices("Quality", ImagePdfQuality.entries, draft.options.quality, ImagePdfQuality::label) { draft.options = draft.options.copy(quality = it) }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

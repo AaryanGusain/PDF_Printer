@@ -7,11 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,11 +56,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -95,34 +98,48 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
     }
 
     PageWorkspace(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), above = {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { session.page-- }, enabled = page > 0) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous page")
+        FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { session.page-- }, enabled = page > 0) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous page")
+                }
+                Text("Page " + (page + 1) + " of " + document.pages, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                IconButton(onClick = { session.page++ }, enabled = page + 1 < document.pages) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
+                }
             }
-            Text("Page " + (page + 1) + " of " + document.pages, Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 2)
-            IconButton(onClick = { session.page++ }, enabled = page + 1 < document.pages) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next page")
-            }
-            IconButton(enabled = session.canUndo, onClick = session::undo) {
-                Icon(Icons.AutoMirrored.Rounded.Undo, "Undo")
-            }
-            IconButton(enabled = session.canRedo, onClick = session::redo) {
-                Icon(Icons.AutoMirrored.Rounded.Redo, "Redo")
-            }
-            IconButton(onClick = { showComments = true }) {
-                Icon(Icons.AutoMirrored.Rounded.Comment, if (comments.isEmpty()) "View comments" else
-                    "View comments (" + comments.size + ")")
+            Row {
+                IconButton(enabled = session.canUndo, onClick = session::undo) {
+                    Icon(Icons.AutoMirrored.Rounded.Undo, "Undo")
+                }
+                IconButton(enabled = session.canRedo, onClick = session::redo) {
+                    Icon(Icons.AutoMirrored.Rounded.Redo, "Redo")
+                }
+                IconButton(onClick = { showComments = true }) {
+                    Icon(Icons.AutoMirrored.Rounded.Comment, if (comments.isEmpty()) "View comments" else
+                        "View comments (" + comments.size + ")")
+                }
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (option in MarkupTool.entries) {
-                FilterChip(selected = tool == option, onClick = { tool = option },
-                    label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(option.icon, null, Modifier.size(16.dp)) },
-                    modifier = Modifier.weight(1f).height(48.dp))
+        BoxWithConstraints {
+            val words = rememberTextMeasurer()
+            val style = MaterialTheme.typography.labelLarge
+            // Without room for all three names, every tool shows only its picture. The line below the page says what the chosen one does.
+            // A chip is three gaps of 8 dp, a picture of 16 dp and 8 dp at its end wider than its name.
+            val room = with(LocalDensity.current) { ((maxWidth - 12.dp) / 3 - 48.dp).toPx() }
+            val named = MarkupTool.entries.all { words.measure(it.label, style, softWrap = false, maxLines = 1).size.width <= room }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in MarkupTool.entries) {
+                    FilterChip(selected = tool == option, onClick = { tool = option },
+                        label = {
+                            if (named) Text(option.label, maxLines = 1)
+                            else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Icon(option.icon, option.label, Modifier.size(24.dp)) }
+                        },
+                        leadingIcon = if (named) ({ Icon(option.icon, null, Modifier.size(16.dp)) }) else null,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
             }
         }
 
@@ -146,9 +163,8 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
         }
 
     }, below = {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tool.instruction, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(tool.instruction, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             when (tool) {
                 MarkupTool.HIGHLIGHT -> ColorChoices(
                     listOf(MarkupColor.YELLOW, MarkupColor.MINT, MarkupColor.PINK), highlightColor, "highlight"
@@ -179,34 +195,36 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
         })
     }
     if (showComments) {
-        AlertDialog(onDismissRequest = { showComments = false }, title = { Text("Comments") },
-            text = {
-                if (comments.isEmpty()) Text("No comments yet.")
-                else LazyColumn {
-                    items(comments.sortedBy { it.page }, key = { it.id }) { comment ->
-                        Column(Modifier.fillMaxWidth().clickable {
-                            session.page = comment.page
-                            showComments = false
-                            session.editing = Draft(comment, comment.text)
-                        }.padding(vertical = 10.dp)) {
-                            Text("Page " + (comment.page + 1), fontWeight = FontWeight.Bold)
-                            Text(comment.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
+        AppDialog("Comments", { showComments = false }, scrolls = false,
+            confirmButton = { TextButton(onClick = { showComments = false }) { Text("Done") } }) {
+            if (comments.isEmpty()) Text("No comments yet.")
+            else LazyColumn {
+                items(comments.sortedBy { it.page }, key = { it.id }) { comment ->
+                    Column(Modifier.fillMaxWidth().clickable {
+                        session.page = comment.page
+                        showComments = false
+                        session.editing = Draft(comment, comment.text)
+                    }.padding(vertical = 10.dp)) {
+                        Text("Page " + (comment.page + 1), fontWeight = FontWeight.Bold)
+                        Text(comment.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                 }
-            }, confirmButton = { TextButton(onClick = { showComments = false }) { Text("Done") } })
+            }
+        }
     }
 }
 
 @Composable
 private fun ColorChoices(colors: List<MarkupColor>, current: MarkupColor, kind: String, onChoose: (MarkupColor) -> Unit) {
-    for (color in colors) {
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onChoose(color) }
-            .semantics { contentDescription = color.label + " " + kind; selected = color == current },
-            contentAlignment = Alignment.Center) {
-            Box(Modifier.size(29.dp).border(if (color == current) 2.dp else 0.dp,
-                if (color == current) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
-                .padding(4.dp).background(color.composeColor, CircleShape))
+    Row {
+        for (color in colors) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onChoose(color) }
+                .semantics { contentDescription = color.label + " " + kind; selected = color == current },
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(29.dp).border(if (color == current) 2.dp else 0.dp,
+                    if (color == current) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                    .padding(4.dp).background(color.composeColor, CircleShape))
+            }
         }
     }
 }
@@ -214,22 +232,13 @@ private fun ColorChoices(colors: List<MarkupColor>, current: MarkupColor, kind: 
 @Composable
 private fun MarkupCommentDialog(draft: Draft<PdfMarkup.Comment>, saved: Boolean, onDismiss: () -> Unit,
                                 onSave: (String) -> Unit, onDelete: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = keepOpen,
-        title = { Text(if (saved) "Edit comment" else "Add comment") },
-        text = {
-            Column {
-                OutlinedTextField(draft.text, { draft.text = it.take(1000) }, label = { Text("Comment text") },
-                    minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
-                if (saved) TextButton(onClick = onDelete) {
-                    Text("Delete comment", color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
+    AppDialog(if (saved) "Edit comment" else "Add comment", onDismiss, closeOutside = false,
         confirmButton = { TextButton(enabled = draft.text.isNotBlank(), onClick = { onSave(draft.text.trim()) }) { Text("Save comment") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }) {
+        OutlinedTextField(draft.text, { draft.text = it.take(1000) }, label = { Text("Comment text") },
+            minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
+        if (saved) TextButton(onClick = onDelete) { Text("Delete comment", color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 @Composable

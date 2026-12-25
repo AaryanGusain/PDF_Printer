@@ -184,37 +184,39 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
         NameDialog(request.title, request.label, request.initial, request.button, close = { naming = null }, save = request.save)
     }
     removingFolder?.let { entry ->
-        AlertDialog(onDismissRequest = { removingFolder = null }, title = { Text("Remove folder?") },
-            text = { Text("Files in “" + entry.name + "” will move to My Files.") },
+        AppDialog("Remove folder?", { removingFolder = null },
             confirmButton = { TextButton(onClick = { model.removeFolder(entry); removingFolder = null }) { Text("Remove folder") } },
-            dismissButton = { TextButton(onClick = { removingFolder = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { removingFolder = null }) { Text("Cancel") } }) {
+            Text("Files in “" + entry.name + "” will move to My Files.")
+        }
     }
     moving?.let { ids ->
-        AlertDialog(onDismissRequest = { moving = null }, title = { Text("Move to folder") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    item {
-                        ActionRow("My Files root", "Keep these files outside folders", Icons.Rounded.Folder) {
-                            model.moveFiles(ids, null); reset(); moving = null
-                        }
+        AppDialog("Move to folder", { moving = null }, scrolls = false,
+            confirmButton = { TextButton(onClick = { moving = null }) { Text("Cancel") } }) {
+            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                item {
+                    ActionRow("My Files root", "Keep these files outside folders", Icons.Rounded.Folder) {
+                        model.moveFiles(ids, null); reset(); moving = null
                     }
-                    items(state.folders, key = { it.id }) { entry ->
-                        ActionRow(entry.name, "Move selected files here", Icons.Rounded.Folder, tone = ActionTone.VIOLET) {
-                            model.moveFiles(ids, entry.id); reset(); moving = null
-                        }
-                    }
-                    item { TextButton(onClick = { moving = null; newFolder(ids) }) { Text("Create folder and move") } }
                 }
-            }, confirmButton = { TextButton(onClick = { moving = null }) { Text("Cancel") } })
+                items(state.folders, key = { it.id }) { entry ->
+                    ActionRow(entry.name, "Move selected files here", Icons.Rounded.Folder, tone = ActionTone.VIOLET) {
+                        model.moveFiles(ids, entry.id); reset(); moving = null
+                    }
+                }
+                item { TextButton(onClick = { moving = null; newFolder(ids) }) { Text("Create folder and move") } }
+            }
+        }
     }
     deleting?.let { ids ->
         val quantity = if (ids.size == 1) "1 file" else ids.size.toString() + " files"
-        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Permanently delete $quantity?") },
-            text = { Text("These files will be removed from this app and can’t be restored.") },
+        AppDialog("Permanently delete $quantity?", { deleting = null },
             confirmButton = { TextButton(onClick = {
                 model.permanentlyDeleteFiles(ids); deleting = null; reset()
             }) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }) {
+            Text("These files will be removed from this app and can’t be restored.")
+        }
     }
 }
 

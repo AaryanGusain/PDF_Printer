@@ -181,13 +181,16 @@ fun PrinterArtwork(sample: Boolean, height: Dp = 220.dp) {
     }
 }
 
-/** A dialog that stays above the keyboard and scrolls when there is less room than it needs. */
+/**
+ * A dialog that stays above the keyboard and scrolls when there is less room than it needs, for example with large text.
+ * Typed or drawn work is only given up with Cancel, so a touch beside such a dialog must not close it. A long list scrolls by itself.
+ */
 @Composable
 internal fun AppDialog(
     title: String, onDismiss: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
-    closeOutside: Boolean = true, content: @Composable ColumnScope.() -> Unit,
+    closeOutside: Boolean = true, scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit,
 ) {
     AlertDialog(onDismiss, confirmButton, Modifier.imePadding(), dismissButton, title = { Text(title) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier, Arrangement.spacedBy(8.dp), content = content)
     }, properties = DialogProperties(dismissOnClickOutside = closeOutside, decorFitsSystemWindows = false))
 }

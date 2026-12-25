@@ -3,6 +3,7 @@ package com.widgetpreneur.pdfprinter
 import android.net.nsd.NsdManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
@@ -10,7 +11,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -88,19 +88,17 @@ private fun DeviceAddressDialog(onClose: () -> Unit, add: (NetworkDeviceKind, St
     var kind by remember { mutableStateOf(NetworkDeviceKind.PRINTER) }
     var address by remember { mutableStateOf("") }
     val valid = deviceAddress(address, kind) != null
-    AlertDialog(onDismissRequest = onClose, title = { Text("Add a device") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in NetworkDeviceKind.entries) {
-                    FilterChip(kind == option, { kind = option }, { Text(option.label) })
-                }
+    AppDialog("Add a device", onClose, confirmButton = { TextButton(enabled = valid, onClick = { add(kind, address) }) { Text("Connect") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in NetworkDeviceKind.entries) {
+                FilterChip(kind == option, { kind = option }, { Text(option.label) })
             }
-            OutlinedTextField(address, { address = it.take(600) }, label = { Text("Device address") },
-                placeholder = { Text(if (kind == NetworkDeviceKind.PRINTER) "ipp://printer.local/ipp/print" else "http://scanner.local/eSCL") },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-    }, confirmButton = { TextButton(enabled = valid, onClick = { add(kind, address) }) { Text("Connect") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+        OutlinedTextField(address, { address = it.take(600) }, label = { Text("Device address") },
+            placeholder = { Text(if (kind == NetworkDeviceKind.PRINTER) "ipp://printer.local/ipp/print" else "http://scanner.local/eSCL") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 @Composable
@@ -144,8 +142,7 @@ internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceRead
         }
         TextButton(onClick = { remove = true }) { Text("Remove saved device") }
     }
-    if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("Remove this saved device?") },
-        text = { Text(device.name) },
+    if (remove) AppDialog("Remove this saved device?", { remove = false },
         confirmButton = { TextButton(onClick = { remove = false; model.forgetNetworkDevice(device) }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } }) { Text(device.name) }
 }

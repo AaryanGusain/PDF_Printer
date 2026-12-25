@@ -123,10 +123,8 @@ internal fun PdfPrinterApp(
         }
     }
     model.subscriptions.message?.let { message ->
-        AlertDialog(onDismissRequest = model.subscriptions::dismissMessage, title = { Text("Google Play subscription") },
-            text = { Text(message) }, confirmButton = {
-                TextButton(onClick = model.subscriptions::dismissMessage) { Text("OK") }
-            })
+        AppDialog("Google Play subscription", model.subscriptions::dismissMessage,
+            confirmButton = { TextButton(onClick = model.subscriptions::dismissMessage) { Text("OK") } }) { Text(message) }
     }
     model.busy?.let { message ->
         // A stray touch beside the dialog must not cancel minutes of work. Back and Cancel still do.
@@ -135,12 +133,12 @@ internal fun PdfPrinterApp(
             confirmButton = { TextButton(onClick = model::cancel) { Text("Cancel") } })
     }
     model.error?.let { message ->
-        AlertDialog(onDismissRequest = model::dismissError, title = { Text("Couldn’t complete this action") },
-            text = { Text(message) }, confirmButton = { TextButton(onClick = model::dismissError) { Text("OK") } })
+        AppDialog("Couldn’t complete this action", model::dismissError,
+            confirmButton = { TextButton(onClick = model::dismissError) { Text("OK") } }) { Text(message) }
     }
     model.notice?.let { message ->
-        AlertDialog(onDismissRequest = model::dismissNotice, title = { Text("No smaller copy created") },
-            text = { Text(message) }, confirmButton = { TextButton(onClick = model::dismissNotice) { Text("OK") } })
+        AppDialog("No smaller copy created", model::dismissNotice,
+            confirmButton = { TextButton(onClick = model::dismissNotice) { Text("OK") } }) { Text(message) }
     }
 }
 

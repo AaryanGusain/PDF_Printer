@@ -94,34 +94,32 @@ internal fun PageOrganizer(file: File, session: EditorState, engine: PdfEngine, 
     val spacing = with(LocalDensity.current) { gap.toPx() }
     val drag = remember(session) { PageDrag(session, list, spacing) }
     if (drag.beyond != 0f) LaunchedEffect(Unit) { drag.scrollOn() }
-    AlertDialog(onDismissRequest = onClose, title = { Text("Pages") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (session.canOrganize && session.pages.size > 1) {
-                Text("Hold a page and drag it to its new place.", style = MaterialTheme.typography.bodySmall)
-            }
-            LazyColumn(Modifier.weight(1f, fill = false), list, verticalArrangement = Arrangement.spacedBy(gap)) {
-                itemsIndexed(session.pages, key = { _, page -> page.source }) { index, page ->
-                    val dragged = drag.source == page.source
-                    val place = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = drag.shownOffset; shadowElevation = 6.dp.toPx() }
-                        else Modifier.animateItem()
-                    PageRow(file, session, engine, index, page, place.then(if (!session.canOrganize) Modifier else
-                        Modifier.pointerInput(page.source) {
-                            val end = { drag.end(page.source) }
-                            detectDragGesturesAfterLongPress(onDragStart = { drag.start(page.source) }, onDragEnd = end, onDragCancel = end) { change, by ->
-                                change.consume()
-                                drag.by(by.y)
-                            }
-                        }), onClose)
-                }
-            }
-            session.removed.lastOrNull()?.let { last ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Page ${last.index + 1} removed", Modifier.weight(1f))
-                    TextButton(onClick = session::undoDelete) { Text("Undo") }
-                }
+    AppDialog("Pages", onClose, scrolls = false, confirmButton = { TextButton(onClick = onClose) { Text("Done") } }) {
+        if (session.canOrganize && session.pages.size > 1) {
+            Text("Hold a page and drag it to its new place.", style = MaterialTheme.typography.bodySmall)
+        }
+        LazyColumn(Modifier.weight(1f, fill = false), list, verticalArrangement = Arrangement.spacedBy(gap)) {
+            itemsIndexed(session.pages, key = { _, page -> page.source }) { index, page ->
+                val dragged = drag.source == page.source
+                val place = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = drag.shownOffset; shadowElevation = 6.dp.toPx() }
+                    else Modifier.animateItem()
+                PageRow(file, session, engine, index, page, place.then(if (!session.canOrganize) Modifier else
+                    Modifier.pointerInput(page.source) {
+                        val end = { drag.end(page.source) }
+                        detectDragGesturesAfterLongPress(onDragStart = { drag.start(page.source) }, onDragEnd = end, onDragCancel = end) { change, by ->
+                            change.consume()
+                            drag.by(by.y)
+                        }
+                    }), onClose)
             }
         }
-    }, confirmButton = { TextButton(onClick = onClose) { Text("Done") } })
+        session.removed.lastOrNull()?.let { last ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Page ${last.index + 1} removed", Modifier.weight(1f))
+                TextButton(onClick = session::undoDelete) { Text("Undo") }
+            }
+        }
+    }
 }
 
 @Composable

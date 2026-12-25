@@ -76,7 +76,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (placement != null) {
                 Text("Tap the page to place your text.", fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { session.placement = null }) { Text("Cancel") }
                     TextButton(onClick = { place(.5f, .5f) }) { Text("Place in center") }
                 }

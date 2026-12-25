@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -107,7 +106,7 @@ fun PrintSetupScreen(setup: PrintSetup, model: WorkspaceModel) {
                 else if (pages.isNotEmpty()) PreviewStatus(preview)
                 else Text("Enter a valid page range.", style = MaterialTheme.typography.bodyMedium)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ showOptions = true }, Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Settings, null, modifier = Modifier.padding(end = 5.dp))
                     Text("Print options")
@@ -132,51 +131,48 @@ internal fun PrintOptionsDialog(setup: PrintSetup, onClose: () -> Unit) {
     var edited by remember { mutableStateOf(setup.options) }
     var range by remember { mutableStateOf(setup.range) }
     val validation = remember(range, setup.pageCount) { runCatching { parsePrintRange(range, setup.pageCount) } }
-    AlertDialog(onDismissRequest = onClose, title = { Text("Print options") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (setup.pageCount > 1 || range.isNotEmpty()) {
-                    OutlinedTextField(range, { range = it.take(800) }, label = { Text(if (setup.photos) "Photos" else "Pages") },
-                        placeholder = { Text("All") }, isError = validation.isFailure,
-                        supportingText = {
-                            val label = if (validation.isSuccess) "Leave blank for all, or enter a range."
-                                else validation.exceptionOrNull()?.message.orEmpty()
-                            Text(label)
-                        }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-                Text("Paper", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!setup.photos) FilterChip(edited.paper == null, { edited = edited.copy(paper = null) }, { Text("Original") })
-                    for (paper in PdfPaper.entries)
-                        FilterChip(edited.paper == paper, { edited = edited.copy(paper = paper) }, { Text(paper.label) })
-                }
-                Text("Orientation", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (option in PrintRotation.entries)
-                        FilterChip(edited.orientation == option, { edited = edited.copy(orientation = option) }, { Text(option.label) })
-                }
-                Text(if (setup.photos) "Photos per sheet" else "Pages per sheet", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (number in listOf(1, 2, 4))
-                        FilterChip(edited.perSheet == number, { edited = edited.copy(perSheet = number) }, { Text(number.toString()) })
-                }
-                Text("Margins", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (margin in PdfMargin.entries)
-                        FilterChip(edited.margin == margin, { edited = edited.copy(margin = margin) }, { Text(margin.label) })
-                }
-                Text("Size on paper", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (fit in PrintFit.entries) FilterChip(edited.fit == fit, { edited = edited.copy(fit = fit) }, { Text(fit.label) })
-                }
-            }
-        },
+    AppDialog("Print options", onClose,
         confirmButton = { TextButton(enabled = validation.isSuccess, onClick = {
             setup.options = edited
             setup.range = range
             onClose()
         }) { Text("Apply") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
+        if (setup.pageCount > 1 || range.isNotEmpty()) {
+            OutlinedTextField(range, { range = it.take(800) }, label = { Text(if (setup.photos) "Photos" else "Pages") },
+                placeholder = { Text("All") }, isError = validation.isFailure,
+                supportingText = {
+                    val label = if (validation.isSuccess) "Leave blank for all, or enter a range."
+                        else validation.exceptionOrNull()?.message.orEmpty()
+                    Text(label)
+                }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+        Text("Paper", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!setup.photos) FilterChip(edited.paper == null, { edited = edited.copy(paper = null) }, { Text("Original") })
+            for (paper in PdfPaper.entries)
+                FilterChip(edited.paper == paper, { edited = edited.copy(paper = paper) }, { Text(paper.label) })
+        }
+        Text("Orientation", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in PrintRotation.entries)
+                FilterChip(edited.orientation == option, { edited = edited.copy(orientation = option) }, { Text(option.label) })
+        }
+        Text(if (setup.photos) "Photos per sheet" else "Pages per sheet", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (number in listOf(1, 2, 4))
+                FilterChip(edited.perSheet == number, { edited = edited.copy(perSheet = number) }, { Text(number.toString()) })
+        }
+        Text("Margins", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (margin in PdfMargin.entries)
+                FilterChip(edited.margin == margin, { edited = edited.copy(margin = margin) }, { Text(margin.label) })
+        }
+        Text("Size on paper", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (fit in PrintFit.entries) FilterChip(edited.fit == fit, { edited = edited.copy(fit = fit) }, { Text(fit.label) })
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -188,46 +184,43 @@ private fun PhotoOptionsDialog(setup: PrintSetup, model: WorkspaceModel, onClose
     var straighten by remember { mutableStateOf((draft.angle - turns * 90f).coerceIn(-15f, 15f)) }
     val settings = draft.copy(angle = turns * 90f + straighten)
     val original = loadPreview(setup.sources.first()) { model.engine.thumbnail(setup.sources.first(), maximum = 750) }
-    AlertDialog(onDismissRequest = onClose, title = { Text(if (setup.pages == 1) "Adjust photo" else "Adjust photos") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                original.image?.let { image ->
-                    // Cropping happens on the whole upright photo. Otherwise this shows what will be printed.
-                    if (cropOn) PhotoCropPreview(image, draft.crop) { crop -> draft = draft.copy(crop = crop) }
-                    else {
-                        val adjusted by produceState(image, image, settings) {
-                            value = withContext(Dispatchers.Default) { adjustedPhoto(image, settings) }
-                        }
-                        Box(Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant).padding(5.dp)) {
-                            FittedPdfPage(adjusted, "Adjusted photo") {}
-                        }
-                    }
-                }
-                Text(if (cropOn) "Drag on the image to keep an area." else if (setup.pages == 1)
-                    "Adjustments apply to the print copy." else "The same adjustments apply to every selected photo.",
-                    style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(cropOn, { cropOn = !cropOn }, { Text("Crop") })
-                    TextButton(onClick = { draft = draft.copy(crop = PhotoPrintSettings().crop) }) { Text("Reset crop") }
-                    TextButton(onClick = { turns = (turns + 1) % 4 }) { Text("Rotate 90°") }
-                }
-                Text("Straighten " + straighten.roundToInt() + "°", style = MaterialTheme.typography.labelLarge)
-                Slider(straighten, { straighten = it }, valueRange = -15f..15f)
-                Text("Brightness", style = MaterialTheme.typography.labelLarge)
-                Slider(draft.brightness, { draft = draft.copy(brightness = it) }, valueRange = -60f..60f)
-                Text("Filter", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (tone in PhotoTone.entries)
-                        FilterChip(draft.tone == tone, { draft = draft.copy(tone = tone) }, { Text(tone.label) })
-                }
-            }
-        },
+    AppDialog(if (setup.pages == 1) "Adjust photo" else "Adjust photos", onClose,
         confirmButton = { TextButton(onClick = {
             setup.options = setup.options.copy(photo = settings)
             onClose()
         }) { Text("Apply") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
+        original.image?.let { image ->
+            // Cropping happens on the whole upright photo. Otherwise this shows what will be printed.
+            if (cropOn) PhotoCropPreview(image, draft.crop) { crop -> draft = draft.copy(crop = crop) }
+            else {
+                val adjusted by produceState(image, image, settings) {
+                    value = withContext(Dispatchers.Default) { adjustedPhoto(image, settings) }
+                }
+                Box(Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).padding(5.dp)) {
+                    FittedPdfPage(adjusted, "Adjusted photo") {}
+                }
+            }
+        }
+        Text(if (cropOn) "Drag on the image to keep an area." else if (setup.pages == 1)
+            "Adjustments apply to the print copy." else "The same adjustments apply to every selected photo.",
+            style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(cropOn, { cropOn = !cropOn }, { Text("Crop") })
+            TextButton(onClick = { draft = draft.copy(crop = PhotoPrintSettings().crop) }) { Text("Reset crop") }
+            TextButton(onClick = { turns = (turns + 1) % 4 }) { Text("Rotate 90°") }
+        }
+        Text("Straighten " + straighten.roundToInt() + "°", style = MaterialTheme.typography.labelLarge)
+        Slider(straighten, { straighten = it }, valueRange = -15f..15f)
+        Text("Brightness", style = MaterialTheme.typography.labelLarge)
+        Slider(draft.brightness, { draft = draft.copy(brightness = it) }, valueRange = -60f..60f)
+        Text("Filter", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (tone in PhotoTone.entries)
+                FilterChip(draft.tone == tone, { draft = draft.copy(tone = tone) }, { Text(tone.label) })
+        }
+    }
 }
 
 @Composable

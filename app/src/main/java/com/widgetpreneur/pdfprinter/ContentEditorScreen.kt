@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -177,63 +176,56 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
     when (val item = draft?.subject) {
         is PdfContentItem.Text -> {
             val saved = session.changes[item.location] as? ContentChange.Text
-            AlertDialog(onDismissRequest = { session.editing = null }, properties = keepOpen, title = { Text("Edit existing text") },
-                text = {
-                    Column {
-                        OutlinedTextField(draft.text, { draft.text = it.take(2000) }, label = { Text("Replacement text") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth())
-                        TextButton(onClick = {
-                            session.set(item.location, ContentChange.Text(""))
-                            session.editing = null
-                        }) { Text("Remove text") }
-                        if (saved != null) TextButton(onClick = {
-                            session.set(item.location, null)
-                            session.editing = null
-                        }) { Text("Restore original") }
-                    }
-                },
+            AppDialog("Edit existing text", { session.editing = null }, closeOutside = false,
                 confirmButton = { TextButton(onClick = {
                     session.set(item.location, if (draft.text == item.text) null else ContentChange.Text(draft.text))
                     session.editing = null
                 }) { Text("Apply") } },
-                dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } })
+                dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } }) {
+                OutlinedTextField(draft.text, { draft.text = it.take(2000) }, label = { Text("Replacement text") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = {
+                    session.set(item.location, ContentChange.Text(""))
+                    session.editing = null
+                }) { Text("Remove text") }
+                if (saved != null) TextButton(onClick = {
+                    session.set(item.location, null)
+                    session.editing = null
+                }) { Text("Restore original") }
+            }
         }
-        is PdfContentItem.Image -> AlertDialog(onDismissRequest = { session.editing = null }, title = { Text("Edit existing image") },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        session.set(item.location, ContentChange.RemoveImage)
-                        session.editing = null
-                    }) { Text("Remove image") }
-                    if (item.location in session.changes) TextButton(onClick = {
-                        session.set(item.location, null)
-                        session.editing = null
-                    }) { Text("Restore original") }
-                }
-            },
+        is PdfContentItem.Image -> AppDialog("Edit existing image", { session.editing = null },
             confirmButton = { TextButton(onClick = {
                 session.editing = null
                 session.pickingImage = item
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }) { Text("Replace image") } },
-            dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } }) {
+            TextButton(onClick = {
+                session.set(item.location, ContentChange.RemoveImage)
+                session.editing = null
+            }) { Text("Remove image") }
+            if (item.location in session.changes) TextButton(onClick = {
+                session.set(item.location, null)
+                session.editing = null
+            }) { Text("Restore original") }
+        }
         null -> Unit
     }
     if (showList) {
-        AlertDialog(onDismissRequest = { showList = false }, title = { Text(if (images) "Images on this page" else "Text on this page") },
-            text = {
-                LazyColumn {
-                    items(editable, key = { it.location.operator }) { item ->
-                        val text = when (item) {
-                            is PdfContentItem.Image -> "Image " + (editable.indexOf(item) + 1)
-                            is PdfContentItem.Text -> (session.changes[item.location] as? ContentChange.Text)?.value
-                                ?.ifBlank { "Removed text" } ?: item.text
-                        }
-                        Text(text, Modifier.fillMaxWidth().clickable { showList = false; session.edit(item) }.padding(vertical = 12.dp),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        AppDialog(if (images) "Images on this page" else "Text on this page", { showList = false }, scrolls = false,
+            confirmButton = { TextButton(onClick = { showList = false }) { Text("Done") } }) {
+            LazyColumn {
+                items(editable, key = { it.location.operator }) { item ->
+                    val text = when (item) {
+                        is PdfContentItem.Image -> "Image " + (editable.indexOf(item) + 1)
+                        is PdfContentItem.Text -> (session.changes[item.location] as? ContentChange.Text)?.value
+                            ?.ifBlank { "Removed text" } ?: item.text
                     }
+                    Text(text, Modifier.fillMaxWidth().clickable { showList = false; session.edit(item) }.padding(vertical = 12.dp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-            },
-            confirmButton = { TextButton(onClick = { showList = false }) { Text("Done") } })
+            }
+        }
     }
 }

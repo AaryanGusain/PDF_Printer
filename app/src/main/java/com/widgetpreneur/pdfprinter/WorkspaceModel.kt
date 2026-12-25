@@ -769,13 +769,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun convertImages(draft: ImagePdfDraft) {
         val images = draft.images
+        usePaper(draft.options.paper)
         if (draft.mode == SourceMode.SCAN_PHOTOS) {
             val scanName = draft.outputName
             val scanOptions = draft.options
             perform("Creating PDF…", { keepScan { folder -> engine.imagesToPdf(images.map { it.file }, File(folder, "$scanName.pdf"), scanOptions) } }) {
                 pop()
                 openScan(it)
-        usePaper(draft.options.paper)
             }
             return
         }
@@ -826,13 +826,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val paper = draft.paper
         val labels = draft.labels
         if (title.isBlank()) return
+        if (!labels) usePaper(paper)
         perform(if (labels) "Preparing labels…" else "Creating PDF…", {
             val scratch = library.scratch()
             try {
                 val output = File(scratch, title + ".pdf")
                 val pageCount = engine.createTextPdf(output, text, paper, labels)
                 val saved = library.add(listOf(output)).single()
-        if (!labels) usePaper(paper)
                 OpenDocument(saved.file, saved.kind, pageCount, saved.id)
             } finally { scratch.deleteRecursively() }
         }) { document ->
@@ -1344,6 +1344,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun sendPrint(setup: PrintSetup, selection: List<Int>) {
         if (!hasPremiumAccess) return
         val options = setup.options
+        options.paper?.let(::usePaper)
         val packetPages = setup.packet?.pages?.let { pages -> selection.map(pages::get) }
         val photos = setup.photoList
         perform("Preparing print job…", {
@@ -1362,7 +1363,6 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 throw failure
             }
         }) { printRequest = it }
-        options.paper?.let(::usePaper)
     }
 
     internal fun savePrintPacket(setup: PrintSetup, selection: List<Int>) {

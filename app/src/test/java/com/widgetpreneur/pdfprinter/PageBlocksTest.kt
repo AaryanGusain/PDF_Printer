@@ -107,6 +107,22 @@ class PageBlocksTest {
         assertEquals(listOf(first, rows.joinToString("|") { it.joinToString(";") }), text())
     }
 
+    /** Phone numbers make every row longer than three words, which is not yet a column of text. */
+    @Test fun aWideTableIsNotTornIntoTwoColumns() {
+        for ((rows, columns) in listOf(5 to 7, 10 to 6, 12 to 7)) {
+            page.clear()
+            val cells = List(rows) { r -> List(columns) { c -> if (r == 0) "Head$c" else if (c == 0) "Row$r" else if (c == 1) "+49 30 ${1000 + r}" else "${(r * 7919 + c * 104729) % 99999}" } }
+            cells.forEachIndexed { r, row -> row.forEachIndexed { c, cell -> print(cell, 54f + 480f / columns * c, 85f + 24f * r) } }
+            assertEquals("$rows x $columns", listOf(cells.joinToString("|") { it.joinToString(";") }), text())
+        }
+    }
+
+    @Test fun threeColumnsWithLinesAtTheSameHeight() {
+        val third = first.split(' ').reversed().joinToString(" ")
+        flow(first, 40f, 100f, 160f); flow(second, 222f, 100f, 160f); flow(third, 404f, 100f, 160f)
+        assertEquals(listOf(first, second, third), text())
+    }
+
     @Test fun listEntriesAndHeadingsStartTheirOwnParagraphs() {
         print("What to bring", 50f, 60f, 16f)
         var y = 90f

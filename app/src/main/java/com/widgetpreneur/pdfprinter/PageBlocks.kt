@@ -126,7 +126,8 @@ private fun areColumns(left: List<PageLine>, right: List<PageLine>): Boolean {
 
 private fun List<PageLine>.isProse(): Boolean {
     val width = maxOf { it.place.right } - minOf { it.place.left }
-    return sumOf { it.words.size } >= size * 3.5f && map { it.place.width }.sorted()[size / 2] >= width * .6f
+    // A row of a table has more than 3 words too, but they are spread over its cells.
+    return sumOf { it.words.size } >= sumOf { it.cells.size } * 3.5f && map { it.place.width }.sorted()[size / 2] >= width * .6f
 }
 
 private fun lines(words: List<PageWord>): List<PageLine> {

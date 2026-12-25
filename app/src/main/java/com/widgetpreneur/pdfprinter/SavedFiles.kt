@@ -19,16 +19,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -67,10 +73,13 @@ internal fun SavedCard(
 
 @Composable
 internal fun NameDialog(title: String, label: String, initial: String, button: String, close: () -> Unit, save: (String) -> Unit) {
-    var name by rememberSaveable(initial) { mutableStateOf(initial) }
+    // The old name is selected, so that typing replaces it.
+    var name by rememberSaveable(initial, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val focus = remember { FocusRequester() }
     AppDialog(title, close,
-        confirmButton = { TextButton(enabled = cleanName(name).isNotBlank(), onClick = { close(); save(name) }) { Text(button) } },
+        confirmButton = { TextButton(enabled = cleanName(name.text).isNotBlank(), onClick = { close(); save(name.text) }) { Text(button) } },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } }) {
-        OutlinedTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+        OutlinedTextField(name, { name = it.copy(text = it.text.take(200)) }, Modifier.fillMaxWidth().focusRequester(focus), label = { Text(label) }, singleLine = true)
+        LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }

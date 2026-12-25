@@ -1,11 +1,15 @@
 package com.widgetpreneur.pdfprinter
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -63,7 +67,32 @@ abstract class WorkspaceTest {
         steps()
     }
 
+    /** Opens the app as someone without a plan sees it: from the introduction on or, once it was seen, from the page with the prices on. */
+    protected fun withoutPlan(introduced: Boolean = true, intent: Intent = Intent(app, MainActivity::class.java), steps: () -> Unit) {
+        val seen = workspace.getBoolean("onboarding_finished", false)
+        workspace.edit().putBoolean("onboarding_finished", introduced).commit()
+        access.edit().remove("preview_unlocked").commit()
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use {
+                launched = it
+                steps()
+            }
+        } finally { workspace.edit().putBoolean("onboarding_finished", seen).commit() }
+    }
+
     protected fun onUi(action: () -> Unit) { launched.onActivity { action() }; compose.waitForIdle() }
+
+    /** Two touches on one place, both before Android can show whatever the first one opens. */
+    protected fun tapTwice(place: Offset) = launched.onActivity { activity ->
+        repeat(2) {
+            val start = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(start, start + 20, action, place.x, place.y, 0)
+                activity.window.decorView.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+    }
 
     /** Holds the phone sideways during these steps. Android builds the window again on each turn. */
     protected fun turned(steps: () -> Unit) {

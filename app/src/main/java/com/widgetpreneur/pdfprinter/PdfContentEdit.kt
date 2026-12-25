@@ -23,6 +23,8 @@ import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.font.PDVectorFont
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDTransparencyGroup
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -32,18 +34,22 @@ import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.util.Vector
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal data class ContentLocation(val page: Int, val operator: Int)
+/** A part of a page: the number of the operator that draws it, inside the grouped parts (forms) that lead to it. */
+internal data class ContentLocation(val page: Int, val operator: Int, val group: List<Int> = emptyList())
 
 internal sealed interface PdfContentItem {
     val location: ContentLocation
     val bounds: PageRegion
 
+    /** A line of text in one look. Its place is that of its first piece. */
     data class Text(override val location: ContentLocation, override val bounds: PageRegion, val text: String) : PdfContentItem
     data class Image(override val location: ContentLocation, override val bounds: PageRegion) : PdfContentItem
 }
@@ -59,11 +65,12 @@ internal suspend fun PdfEngine.contentItems(source: File, page: Int): List<PdfCo
         if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
         val cancellation = coroutineContext
         // Text boxes are changed in the page editor. Here they would only shift the count of the parts below.
-        scanContent(pdf.getPage(page).apply { removeNotes(pdf.rights) }, page, includeFont = false) { cancellation.ensureActive() }.map { it.item }
+        PageContent(pdf.getPage(page).apply { removeNotes(pdf.rights) }, page) { cancellation.ensureActive() }.items
     }
 
-internal suspend fun PdfEngine.saveContentChanges(source: File, destination: File,
-                                                 changes: Map<ContentLocation, ContentChange>): File =
+/** [pressed] hears about each new text that found too little room, with the width its letters have left, from 0 to 1. */
+internal suspend fun PdfEngine.saveContentChanges(source: File, destination: File, changes: Map<ContentLocation, ContentChange>,
+                                                  pressed: (ContentLocation, Float) -> Unit = { _, _ -> }): File =
     load(source).use { pdf ->
         if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
         val cancellation = coroutineContext
@@ -79,53 +86,39 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
             val page = pdf.getPage(index)
             val boxes = page.notes(pdf.rights)
             page.removeNotes(pdf.rights)
-            val editByOperator = pageChanges.associate { it.key.operator to it.value }
-            val measured = scanContent(page, index, includeFont = true) { cancellation.ensureActive() }
-                .associateBy { it.item.location.operator }
-            if (editByOperator.keys.any { it !in measured }) throw FileProblem("A selected part of the PDF has changed.")
-            val resources = localResources(page)
-            val parser = PDFStreamParser(page)
+            val content = PageContent(page, index) { cancellation.ensureActive() }
+            val replaced = HashMap<ContentLocation, Rewrite>()
+            for ((location, change) in pageChanges) when (change) {
+                is ContentChange.Text -> {
+                    val line = content.line(location) ?: throw FileProblem("A selected part of the PDF has changed.")
+                    val text = line.changedTo(change.value, content.letters) { replacementFont }
+                    val fit = text.fit(content.room(line))
+                    if (fit < COMFORTABLE) pressed(location, fit)
+                    replaced[location] = { writer, resources -> text.write(writer, resources, fit) }
+                    // The pieces after the first are part of the new text. Only the way they move the pen stays.
+                    for (piece in line.pieces.drop(1)) replaced[piece.location] = { writer, _ -> writer.movePen(piece.end) }
+                }
+                is ContentChange.ReplaceImage -> {
+                    val aspect = content.aspects[location] ?: throw FileProblem("A selected part of the PDF has changed.")
+                    replaced[location] = { writer, resources ->
+                        val bitmap = thumbnail(change.image, maximum = 2400)
+                        try {
+                            val cropped = trimToAspect(bitmap, aspect)
+                            try {
+                                writer.writeTokens(resources.add(LosslessFactory.createFromImage(pdf, cropped)), Operator.getOperator("Do"))
+                            } finally { if (cropped !== bitmap) cropped.recycle() }
+                        } finally { bitmap.recycle() }
+                    }
+                }
+                ContentChange.RemoveImage -> {
+                    if (location !in content.aspects) throw FileProblem("A selected part of the PDF has changed.")
+                    replaced[location] = { _, _ -> }
+                }
+            }
+            val resources = localResources(page.resources)
             val stream = PDStream(pdf)
             stream.createOutputStream(COSName.FLATE_DECODE).use { output ->
-                val writer = ContentStreamWriter(output)
-                val operands = mutableListOf<Any>()
-                var sequence = 0
-                while (true) {
-                    val token = parser.parseNextToken() ?: break
-                    if (token !is Operator) {
-                        operands.add(token)
-                        continue
-                    }
-                    if (sequence % 128 == 0) cancellation.ensureActive()
-                    val change = editByOperator[sequence]
-                    val block = measured[sequence]
-                    when (change) {
-                        is ContentChange.Text -> {
-                            val text = block as? MeasuredContent.Text ?: throw FileProblem("A text selection has changed.")
-                            rewriteText(writer, text, change.value, resources) { replacementFont }
-                        }
-                        is ContentChange.ReplaceImage -> {
-                            val image = block as? MeasuredContent.Image ?: throw FileProblem("An image selection has changed.")
-                            val bitmap = thumbnail(change.image, maximum = 2400)
-                            try {
-                                val cropped = trimToAspect(bitmap, image.aspect)
-                                try {
-                                    val name = resources.add(LosslessFactory.createFromImage(pdf, cropped))
-                                    writer.writeTokens(name, Operator.getOperator("Do"))
-                                } finally { if (cropped !== bitmap) cropped.recycle() }
-                            } finally { bitmap.recycle() }
-                        }
-                        ContentChange.RemoveImage -> if (block !is MeasuredContent.Image) throw FileProblem("An image selection has changed.")
-                        null -> {
-                            writer.writeTokens(operands)
-                            writer.writeToken(token)
-                        }
-                    }
-                    operands.clear()
-                    sequence++
-                }
-                writer.writeTokens(operands)
-                if (editByOperator.keys.any { it >= sequence }) throw FileProblem("A selected part of the PDF has changed.")
+                ContentRewriter(pdf, index, replaced) { cancellation.ensureActive() }.rewrite(PDFStreamParser(page), output, resources, emptyList())
             }
             page.resources = resources
             page.setContents(stream)
@@ -136,79 +129,63 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
         destination
     }
 
-private fun localResources(page: PDPage): PDResources {
-    val original = page.resources?.cosObject ?: return PDResources()
+/** Below this width, people see that letters are pressed together. */
+private const val COMFORTABLE = .8f
+
+private typealias Rewrite = (ContentStreamWriter, PDResources) -> Unit
+
+/** Copies the instructions of a page and puts something else in the place of some of them. */
+private class ContentRewriter(private val pdf: PDDocument, private val page: Int, private val replaced: Map<ContentLocation, Rewrite>,
+                              private val ensureActive: () -> Unit) {
+    fun rewrite(parser: PDFStreamParser, output: OutputStream, resources: PDResources, group: List<Int>) {
+        val writer = ContentStreamWriter(output)
+        val operands = mutableListOf<Any>()
+        var sequence = 0
+        while (true) {
+            val token = parser.parseNextToken() ?: break
+            if (token !is Operator) {
+                operands.add(token)
+                continue
+            }
+            if (sequence % 128 == 0) ensureActive()
+            val change = replaced[ContentLocation(page, sequence, group)]
+            val inside = group + sequence
+            if (change != null) change(writer, resources)
+            else if (token.name == "Do" && replaced.keys.any { it.group.size >= inside.size && it.group.subList(0, inside.size) == inside }) {
+                val form = (operands.lastOrNull() as? COSName)?.let(resources::getXObject) as? PDFormXObject
+                    ?: throw FileProblem("A selected part of the PDF has changed.")
+                writer.writeTokens(resources.add(copy(form, resources, inside)), token)
+            } else {
+                writer.writeTokens(operands)
+                writer.writeToken(token)
+            }
+            operands.clear()
+            sequence++
+        }
+        writer.writeTokens(operands)
+    }
+
+    /** The same grouped part can stand on many pages, so the changed one is a new one. */
+    private fun copy(form: PDFormXObject, around: PDResources, group: List<Int>): PDFormXObject {
+        val stream = pdf.document.createCOSStream()
+        for ((key, value) in form.cosObject.entrySet()) {
+            if (key !in setOf(COSName.LENGTH, COSName.FILTER, COSName.DECODE_PARMS)) stream.setItem(key, value)
+        }
+        val resources = localResources(form.resources ?: around)
+        val content = form.contents?.use { it.readBytes() } ?: ByteArray(0)
+        stream.createOutputStream(COSName.FLATE_DECODE).use { rewrite(PDFStreamParser(content), it, resources, group) }
+        stream.setItem(COSName.RESOURCES, resources)
+        return PDFormXObject(stream)
+    }
+}
+
+private fun localResources(shared: PDResources?): PDResources {
+    val original = shared?.cosObject ?: return PDResources()
     val local = COSDictionary(original)
     for (key in listOf(COSName.FONT, COSName.XOBJECT)) {
         original.getCOSDictionary(key)?.let { local.setItem(key, COSDictionary(it)) }
     }
     return PDResources(local)
-}
-
-private sealed interface MeasuredContent {
-    val item: PdfContentItem
-
-    data class Text(override val item: PdfContentItem.Text, val font: PDFont, val name: COSName?, val size: Float,
-                    val scale: Float, val tracking: Float, val wordSpacing: Float, val advance: Float) : MeasuredContent
-    data class Image(override val item: PdfContentItem.Image, val aspect: Float) : MeasuredContent
-}
-
-private fun rewriteText(writer: ContentStreamWriter, text: MeasuredContent.Text, value: String, resources: PDResources,
-                        fallback: () -> PDFont) {
-    if (value.any { it == '\n' || it == '\r' || it.isISOControl() }) throw FileProblem("Replace this text with a single line.")
-    val used = value.takeIf(String::isNotEmpty)?.let { requested ->
-        val existing = runCatching { text.font.encode(requested) }.getOrNull()?.takeIf { encoded ->
-            runCatching {
-                val input = ByteArrayInputStream(encoded)
-                buildString {
-                    while (input.available() > 0) {
-                        val previous = input.available()
-                        append(text.font.toUnicode(text.font.readCode(input)).orEmpty())
-                        check(input.available() < previous)
-                    }
-                } == requested
-            }.getOrDefault(false)
-        }
-        if (existing != null) text.font to existing
-        else {
-            if (text.name == null) throw FileProblem("This PDF’s font can’t show the replacement text.")
-            val font = fallback()
-            val encoded = runCatching { font.encode(requested) }.getOrElse {
-                throw FileProblem("The replacement contains characters this PDF’s fonts can’t show.")
-            }
-            font to encoded
-        }
-    }
-    val rawAdvance = used?.let { (font, bytes) ->
-        val codes = ByteArrayInputStream(bytes)
-        var total = 0f
-        while (codes.available() > 0) {
-            val before = codes.available()
-            val code = font.readCode(codes)
-            if (codes.available() >= before) throw FileProblem("Couldn’t encode the replacement text.")
-            total += font.getDisplacement(code).x * text.size + text.tracking
-            if (code == 32 && before - codes.available() == 1) total += text.wordSpacing
-        }
-        total
-    } ?: 0f
-
-    val originalAdvance = abs(text.advance)
-    val requestedAdvance = abs(rawAdvance * text.scale / 100f)
-    val fit = if (requestedAdvance > originalAdvance * 1.08f && originalAdvance > .25f)
-        (originalAdvance * 1.08f / requestedAdvance).coerceAtLeast(.30f) else 1f
-    val scale = text.scale * fit
-    val tf = Operator.getOperator("Tf")
-    val tz = Operator.getOperator("Tz")
-    val replacementFont = used?.first?.takeUnless { it === text.font }
-    if (replacementFont != null) writer.writeTokens(resources.add(replacementFont), COSFloat(text.size), tf)
-    if (fit != 1f) writer.writeTokens(COSFloat(scale), tz)
-    val payload = COSArray()
-    if (used != null) payload.add(COSString(used.second))
-    val delta = rawAdvance - text.advance / (scale / 100f)
-    payload.add(COSFloat(delta * 1000f / text.size))
-    writer.writeTokens(payload, Operator.getOperator("TJ"))
-    if (fit != 1f) writer.writeTokens(COSFloat(text.scale), tz)
-    if (replacementFont != null) writer.writeTokens(requireNotNull(text.name), COSFloat(text.size), tf)
 }
 
 private fun trimToAspect(bitmap: Bitmap, targetAspect: Float): Bitmap {
@@ -223,19 +200,290 @@ private fun trimToAspect(bitmap: Bitmap, targetAspect: Float): Bitmap {
     }
 }
 
-private fun scanContent(page: PDPage, index: Int, includeFont: Boolean, ensureActive: () -> Unit): List<MeasuredContent> =
-    PageContentReader(page, index, includeFont, ensureActive).apply { processPage(page) }.items
+/** The text lines and pictures of a page that can be changed, and whatever else takes up room on it. */
+private class PageContent(page: PDPage, index: Int, ensureActive: () -> Unit) {
+    private val reader = PageContentReader(page, index, ensureActive).apply { processPage(page) }
+    private val lines = mutableListOf<TextLine>()
+    private val byLocation = HashMap<ContentLocation, TextLine>()
+    val aspects: Map<ContentLocation, Float> = reader.pictures.associate { (item, aspect) -> item.location to aspect }
+    val items: List<PdfContentItem>
+    /** Every letter the page shows, for each kind of letters. */
+    val letters: Map<Any, Map<String, Glyph>>
+    private val edges = page.cropBox.let { listOf(PointF(it.lowerLeftX, it.lowerLeftY), PointF(it.upperRightX, it.lowerLeftY),
+        PointF(it.lowerLeftX, it.upperRightY), PointF(it.upperRightX, it.upperRightY)) }
 
-private class PageContentReader(page: PDPage, private val index: Int, private val includeFont: Boolean,
-                                private val ensureActive: () -> Unit) : PDFGraphicsStreamEngine(page) {
-    val items = mutableListOf<MeasuredContent>()
-    private val layout = PdfPageLayout(page)
+    init {
+        val open = mutableListOf<TextPiece>()
+        fun close() { if (open.isNotEmpty()) lines.add(TextLine(open.toList())); open.clear() }
+        for (piece in reader.pieces) {
+            if (open.isNotEmpty() && !continues(open.last(), piece)) close()
+            open.add(piece)
+        }
+        close()
+        val shown = lines.filter { it.text.isNotBlank() && it.text.length <= 2000 }.mapNotNull { line ->
+            val box = PageRegion.around(line.pieces.flatMap { it.corners }.map(reader.layout::toDisplay)).bounded()
+            if (box.width <= 0f || box.height <= 0f) null
+            else PdfContentItem.Text(line.pieces.first().location, box, line.text).also { byLocation[it.location] = line }
+        }
+        items = shown + reader.pictures.map { it.first }
+        letters = reader.pieces.groupBy { it.family }.mapValues { (_, pieces) ->
+            HashMap<String, Glyph>().apply { for (piece in pieces) for (glyph in piece.glyphs) putIfAbsent(glyph.text, glyph) }
+        }
+    }
+
+    fun line(location: ContentLocation) = byLocation[location]
+
+    /** Many programs write a line in pieces, sometimes letter by letter. They belong together while the look and the line stay the same. */
+    private fun continues(before: TextPiece, next: TextPiece): Boolean {
+        if (before.look != next.look || before.location.group != next.location.group || before.rightToLeft || next.rightToLeft) return false
+        val frame = before.frame
+        if (hypot(next.frame.axis.x - frame.axis.x, next.frame.axis.y - frame.axis.y) > .01f * frame.length ||
+            hypot(next.frame.up.x - frame.up.x, next.frame.up.y - frame.up.y) > .01f * hypot(frame.up.x, frame.up.y)) return false
+        val start = next.glyphs.first().at
+        if (abs(frame.v(start) - frame.v(before.glyphs.last().at)) > .05f) return false
+        val end = before.textEnd
+        val from = frame.u(start)
+        if (from - end - before.tracking !in -.3f..1f) return false
+        // Two cells of a table can stand as close as two words, but each has an area or a border of its own.
+        fun fits(piece: TextPiece, area: Rect) = piece.corners.all { it.x > area.left - 2f && it.x < area.right + 2f }
+        if (!fits(before, next.area) || !fits(next, before.area)) return false
+        return reader.borders.none { border ->
+            val (u, v) = frame.extent(border)
+            u.start > end - .1f && u.endInclusive < from + .1f && v.start < .3f && v.endInclusive > .3f && v.endInclusive - v.start > .5f
+        }
+    }
+
+    /** How far the text can reach before it meets something else, measured from its start in widths of its size. */
+    fun room(line: TextLine): Float {
+        val frame = line.frame
+        val end = line.end
+        val page = frame.extent(edges).first
+        val extents = reader.pieces.map { frame.extent(it.corners).first }
+        val margin = minOf(extents.minOf { it.start } - page.start, page.endInclusive - extents.maxOf { it.endInclusive }).coerceAtLeast(0f)
+        var limit = page.endInclusive - margin
+        fun meet(corners: List<PointF>, distance: Float) {
+            val (u, v) = frame.extent(corners)
+            if (minOf(v.endInclusive, .75f) - maxOf(v.start, -.2f) < .15f) return
+            if (u.start >= end - .05f) limit = minOf(limit, u.start - distance)
+            else if (u.endInclusive > end) limit = minOf(limit, u.endInclusive - distance)
+        }
+        for (piece in reader.pieces) if (piece !in line.pieces) meet(piece.corners, .25f)
+        for (border in reader.borders) meet(border, .25f)
+        for (piece in line.pieces) piece.area.let { area ->
+            meet(listOf(PointF(area.left.toFloat(), area.top.toFloat()), PointF(area.right.toFloat(), area.top.toFloat()),
+                PointF(area.left.toFloat(), area.bottom.toFloat()), PointF(area.right.toFloat(), area.bottom.toFloat())), 0f)
+        }
+        return maxOf(limit, end)
+    }
+}
+
+/** Measures along a line of text, in widths of its size, from the place where the line starts. */
+private class TextFrame(val origin: PointF, val axis: PointF, val up: PointF) {
+    val length = hypot(axis.x, axis.y)
+    private val height = up.x * up.x + up.y * up.y
+    fun u(point: PointF) = ((point.x - origin.x) * axis.x + (point.y - origin.y) * axis.y) / (length * length)
+    fun v(point: PointF) = ((point.x - origin.x) * up.x + (point.y - origin.y) * up.y) / height
+    fun extent(corners: List<PointF>): Pair<ClosedFloatingPointRange<Float>, ClosedFloatingPointRange<Float>> {
+        val along = corners.map(::u)
+        val across = corners.map(::v)
+        return along.min()..along.max() to across.min()..across.max()
+    }
+}
+
+private class Glyph(val font: PDFont, val code: Int, val text: String, val at: PointF, val width: Float) {
+    /** The way this letter is written in the file. */
+    val bytes: ByteArray by lazy {
+        (1..4).firstNotNullOfOrNull { size ->
+            val bytes = ByteArray(size) { (code ushr 8 * (size - 1 - it)).toByte() }
+            val input = ByteArrayInputStream(bytes)
+            bytes.takeIf { runCatching { font.readCode(input) == code && input.available() == 0 }.getOrDefault(false) }
+        } ?: throw FileProblem("Couldn’t encode the replacement text.")
+    }
+}
+
+/** What one instruction of the file writes. Distances are in widths of the text size. */
+private class TextPiece(
+    val location: ContentLocation, val family: Any, val look: Any, val font: PDFont, val size: Float, val scale: Float,
+    val tracking: Float, val wordSpacing: Float, val frame: TextFrame, val end: Float, val area: Rect,
+    val glyphs: List<Glyph>, val corners: List<PointF>,
+) {
+    val textEnd = glyphs.last().let { frame.u(it.at) + it.width }
+    val rightToLeft = glyphs.any { glyph -> glyph.text.any { Character.getDirectionality(it) in RIGHT_TO_LEFT } }
+    fun after(glyph: Glyph) = tracking + if (glyph.code == 32 && glyph.font !is PDType0Font) wordSpacing else 0f
+
+    private companion object {
+        val RIGHT_TO_LEFT = setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC)
+    }
+}
+
+/** A letter, or a gap between two words that the file has no letter for. [lead] is the distance to the letter before it. */
+private class Cell(val text: String, val font: PDFont?, val bytes: () -> ByteArray, val lead: Float, val width: Float, val after: Float, val at: Float = 0f)
+
+private val NOTHING = { ByteArray(0) }
+/** Distances from here on divide words. Letters that are moved a little for looks stay below it. */
+private const val WORD_GAP = .125f
+/** Distances from here on divide columns, which keep their place. */
+private const val COLUMN_GAP = 1f
+
+private class TextLine(val pieces: List<TextPiece>) {
+    val frame = pieces.first().frame
+    val cells: List<Cell> = buildList {
+        var pen = 0f
+        for (piece in pieces) for (glyph in piece.glyphs) {
+            val at = frame.u(glyph.at)
+            val gap = at - pen
+            val divided = isNotEmpty() && gap > WORD_GAP && last().text.isNotBlank() && glyph.text.isNotBlank()
+            if (divided) add(Cell(" ", null, NOTHING, 0f, gap, 0f, pen))
+            add(Cell(glyph.text, glyph.font, glyph::bytes, if (divided) 0f else gap, glyph.width, piece.after(glyph), at))
+            pen = at + glyph.width + piece.after(glyph)
+        }
+    }
+    val text = cells.joinToString("") { it.text }
+    val end = pieces.maxOf { frame.u(it.glyphs.last().at) + it.glyphs.last().width }
+
+    /** Letters that stay keep their looks and distances. New ones are taken from the page, then from its fonts, then from another font. */
+    fun changedTo(value: String, letters: Map<Any, Map<String, Glyph>>, fallback: () -> PDFont): NewText {
+        if (value.any { it.isISOControl() }) throw FileProblem("Replace this text with a single line.")
+        val first = pieces.first()
+        var head = 0
+        var start = 0
+        while (head < cells.size && value.startsWith(cells[head].text, start)) start += cells[head++].text.length
+        var tail = cells.size
+        var stop = value.length
+        while (tail > head && stop - cells[tail - 1].text.length >= start && value.startsWith(cells[tail - 1].text, stop - cells[tail - 1].text.length))
+            stop -= cells[--tail].text.length
+        val known = letters[first.family].orEmpty()
+        val fonts = (pieces.map { it.font } + known.values.map { it.font }).distinctBy { it.cosObject }
+        val gaps = cells.indices.filter { cells[it].text.isBlank() && it > 0 && it < cells.lastIndex }
+            .map { cells[it].lead + cells[it].width + cells[it].after + cells[it + 1].lead }.filter { it > 0f && it < COLUMN_GAP }.sorted()
+        val space = known[" "]
+        val gap = gaps.getOrNull(gaps.size / 2) ?: space?.let { it.width + first.after(it) } ?: .25f
+
+        fun written(text: String, font: PDFont): Cell? = runCatching {
+            val bytes = font.encode(text)
+            val input = ByteArrayInputStream(bytes)
+            var width = 0f
+            val back = buildString {
+                while (input.available() > 0) {
+                    val before = input.available()
+                    val code = font.readCode(input)
+                    check(input.available() < before && (font as? PDVectorFont)?.hasGlyph(code) != false)
+                    append(font.toUnicode(code).orEmpty())
+                    width += font.getDisplacement(code).x
+                }
+            }
+            Cell(text, font, { bytes }, 0f, width, first.tracking).takeIf { back == text }
+        }.getOrNull()
+
+        fun compose(text: String, letter: (String) -> Pair<Int, Cell>?): List<Cell>? {
+            val made = mutableListOf<Cell>()
+            var index = 0
+            while (index < text.length) {
+                if (text[index].isWhitespace()) {
+                    made.add(if (space == null) Cell(" ", null, NOTHING, 0f, gap, 0f)
+                        else Cell(" ", space.font, space::bytes, 0f, gap - first.after(space), first.after(space)))
+                    index++
+                } else {
+                    val (length, cell) = letter(text.substring(index)) ?: return null
+                    made.add(cell)
+                    index += length
+                }
+            }
+            return made
+        }
+
+        val new = compose(value.substring(start, stop)) { rest ->
+            (minOf(3, rest.length) downTo 1).firstNotNullOfOrNull { length ->
+                known[rest.take(length)]?.let { length to Cell(it.text, it.font, it::bytes, 0f, it.width, first.tracking) }
+            } ?: rest.take(Character.charCount(rest.codePointAt(0))).let { one -> fonts.firstNotNullOfOrNull { written(one, it) }?.let { one.length to it } }
+        } ?: run {
+            // Letters of another font stand out inside a word, so the whole word gets them.
+            while (head > 0 && cells[head - 1].text.isNotBlank()) start -= cells[--head].text.length
+            while (tail < cells.size && cells[tail].text.isNotBlank()) stop += cells[tail++].text.length
+            val font = fallback()
+            compose(value.substring(start, stop)) { rest ->
+                rest.take(Character.charCount(rest.codePointAt(0))).let { one -> written(one, font)?.let { one.length to it } }
+            } ?: throw FileProblem("The replacement contains characters this PDF’s fonts can’t show.")
+        }
+
+        var pen = 0f
+        val placed = mutableListOf<PlacedCell>()
+        fun place(cell: Cell, at: Float) {
+            if (cell.font != null) placed.add(PlacedCell(cell, cell.font, at))
+            pen = at + cell.width + cell.after
+        }
+        for (cell in cells.subList(0, head) + new) place(cell, pen + cell.lead)
+        for (index in tail until cells.size) {
+            val cell = cells[index]
+            val column = index > 0 && cells[index - 1].let { it.font == null && it.width >= COLUMN_GAP }
+            place(cell, if (column) maxOf(cell.at, pen - cells[index - 1].width + .3f) else pen + cell.lead)
+        }
+        return NewText(first, placed)
+    }
+}
+
+private class PlacedCell(val cell: Cell, val font: PDFont, val at: Float)
+
+private class NewText(private val first: TextPiece, private val cells: List<PlacedCell>) {
+    /** How much narrower the letters have to be, from 1 (not at all) down. */
+    fun fit(room: Float): Float {
+        val end = cells.maxOfOrNull { it.at + it.cell.width } ?: return 1f
+        return if (end > room + .01f && room > 0f) (room / end).coerceAtLeast(.3f) else 1f
+    }
+
+    fun write(writer: ContentStreamWriter, resources: PDResources, fit: Float) {
+        val tf = Operator.getOperator("Tf")
+        val tz = Operator.getOperator("Tz")
+        val show = Operator.getOperator("TJ")
+        if (fit != 1f) writer.writeTokens(COSFloat(first.scale * fit), tz)
+        var font = first.font
+        var pen = 0f
+        var parts = COSArray()
+        val letters = ByteArrayOutputStream()
+        fun endLetters() { if (letters.size() > 0) parts.add(COSString(letters.toByteArray())); letters.reset() }
+        fun moveTo(place: Float) {
+            if (abs(place - pen) > .0005f) { endLetters(); parts.add(COSFloat((pen - place) * 1000f)); pen = place }
+        }
+        fun finish() { endLetters(); if (parts.size() > 0) writer.writeTokens(parts, show); parts = COSArray() }
+        for (placed in cells) {
+            if (placed.font.cosObject !== font.cosObject) {
+                finish()
+                font = placed.font
+                writer.writeTokens(resources.add(font), COSFloat(first.size), tf)
+            }
+            moveTo(placed.at)
+            val bytes = placed.cell.bytes()
+            letters.write(bytes)
+            pen += placed.cell.width + first.tracking + if (bytes.size == 1 && bytes[0].toInt() == 32) first.wordSpacing else 0f
+        }
+        // What follows in the file expects the pen where the old text left it.
+        moveTo(first.end / fit)
+        finish()
+        if (fit != 1f) writer.writeTokens(COSFloat(first.scale), tz)
+        if (font !== first.font) writer.writeTokens(resources.add(first.font), COSFloat(first.size), tf)
+    }
+}
+
+private fun ContentStreamWriter.movePen(distance: Float) =
+    writeTokens(COSArray().apply { add(COSFloat(-distance * 1000f)) }, Operator.getOperator("TJ"))
+
+private class PageContentReader(page: PDPage, private val index: Int, private val ensureActive: () -> Unit) : PDFGraphicsStreamEngine(page) {
+    val pieces = mutableListOf<TextPiece>()
+    val pictures = mutableListOf<Pair<PdfContentItem.Image, Float>>()
+    /** Lines, the sides of filled areas, and pictures. */
+    val borders = mutableListOf<List<PointF>>()
+    val layout = PdfPageLayout(page)
     private var operatorIndex = -1
+    private var group = emptyList<Int>()
     private var nestedOperator = false
     private var activeImage = false
-    private var glyphs: StringBuilder? = null
-    private val corners = mutableListOf<PagePoint>()
+    private var glyphs: MutableList<Glyph>? = null
+    private val corners = mutableListOf<PointF>()
+    private val path = Path()
+    private val sides = mutableListOf<List<PointF>>()
+    private var pathStart = PointF()
     private var pathEnd = PointF()
+    private var clipping: Path.FillType? = null
 
     override fun processOperator(operator: Operator, operands: List<COSBase>) {
         if (nestedOperator) {
@@ -244,36 +492,32 @@ private class PageContentReader(page: PDPage, private val index: Int, private va
         }
         operatorIndex++
         if (operatorIndex % 128 == 0) ensureActive()
-        val textState = graphicsState.textState
-        val font = textState.font
-        val size = textState.fontSize
-        val scale = textState.horizontalScaling
+        val state = graphicsState.textState
+        val font = state.font
+        val size = state.fontSize
+        val scale = state.horizontalScaling
         val captureText = (operator.name == "Tj" || operator.name == "TJ") && textMatrix != null &&
             font != null && !font.isVertical && abs(size) >= .01f && abs(scale) >= .01f &&
-            textState.renderingMode.let { it.isFill || it.isStroke }
+            state.renderingMode.let { it.isFill || it.isStroke }
         val start = if (captureText) textMatrix.clone() else null
-        if (start != null) glyphs = StringBuilder()
+        val found = mutableListOf<Glyph>()
+        if (start != null) glyphs = found
         activeImage = operator.name == "Do"
         corners.clear()
         nestedOperator = true
         try {
             super.processOperator(operator, operands)
-            val value = glyphs?.toString()
-            if (start != null && font != null && !value.isNullOrBlank() && corners.isNotEmpty()) {
-                val box = PageRegion.around(corners).bounded()
-                val axis = start.transformPoint(1f, 0f)
-                val end = textMatrix.transformPoint(0f, 0f)
-                val dx = axis.x - start.translateX
-                val dy = axis.y - start.translateY
-                val norm = dx * dx + dy * dy
-                if (box.width > 0f && box.height > 0f && norm > 1e-7f && value.length <= 2000) {
-                    val advance = ((end.x - start.translateX) * dx + (end.y - start.translateY) * dy) / norm
-                    val name = if (includeFont) resources?.fontNames?.firstOrNull { resources.getFont(it)?.cosObject == font.cosObject }
-                        else null
-                    if (advance.isFinite()) items.add(MeasuredContent.Text(
-                        PdfContentItem.Text(ContentLocation(index, operatorIndex), box, value), font, name,
-                        size, scale, textState.characterSpacing, textState.wordSpacing, advance,
-                    ))
+            if (start != null && font != null && found.isNotEmpty()) {
+                val pen = start.multiply(graphicsState.currentTransformationMatrix)
+                val origin = pen.transformPoint(0f, 0f)
+                val frame = TextFrame(origin, pen.transformPoint(size * scale / 100f, 0f).minus(origin), pen.transformPoint(0f, size).minus(origin))
+                val end = frame.u(textMatrix.multiply(graphicsState.currentTransformationMatrix).transformPoint(0f, 0f))
+                if (frame.length > 1e-3f && end.isFinite() && found.all { frame.u(it.at).isFinite() }) {
+                    val family = (font.fontDescriptor?.fontName ?: font.name)?.substringAfter('+') ?: font.cosObject
+                    val paint = listOf(state.renderingMode, graphicsState.nonStrokeAlphaConstant, graphicsState.nonStrokingColor.key(),
+                        if (state.renderingMode.isStroke) graphicsState.strokingColor.key() else null)
+                    pieces.add(TextPiece(ContentLocation(index, operatorIndex, group), family, listOf(family, paint), font, size, scale,
+                        state.characterSpacing / size, state.wordSpacing / size, frame, end, graphicsState.currentClippingPath.bounds, found, corners.toList()))
                 }
             }
         } finally {
@@ -283,43 +527,111 @@ private class PageContentReader(page: PDPage, private val index: Int, private va
         }
     }
 
+    private fun PointF.minus(other: PointF) = PointF(x - other.x, y - other.y)
+
+    private fun PDColor?.key(): Any? = this?.let { listOf(it.colorSpace?.name, it.components?.toList(), it.patternName) }
+
     override fun showGlyph(textRenderingMatrix: Matrix, font: PDFont, code: Int, unicode: String?, displacement: Vector) {
-        val text = glyphs ?: return
-        text.append(unicode.orEmpty().ifEmpty { "�" })
+        val found = glyphs ?: return
+        val text = unicode.orEmpty().ifEmpty { "�" }.map { LIGATURES[it] ?: it.toString() }.joinToString("")
+        found.add(Glyph(font, code, text, textRenderingMatrix.transformPoint(0f, 0f), displacement.x))
         val advance = displacement.x.coerceAtLeast(.05f)
-        for ((x, y) in listOf(0f to -.22f, advance to -.22f, 0f to .82f, advance to .82f)) {
-            val point = textRenderingMatrix.transformPoint(x, y)
-            corners.add(layout.toDisplay(point))
-        }
+        for ((x, y) in listOf(0f to -.22f, advance to -.22f, 0f to .82f, advance to .82f)) corners.add(textRenderingMatrix.transformPoint(x, y))
     }
 
     override fun drawImage(image: PDImage) {
-        if (!activeImage || image !is PDImageXObject) return
         val matrix = graphicsState.currentTransformationMatrix
         val topLeft = matrix.transformPoint(0f, 1f)
         val topRight = matrix.transformPoint(1f, 1f)
         val bottomLeft = matrix.transformPoint(0f, 0f)
         val bottomRight = matrix.transformPoint(1f, 0f)
-        val box = PageRegion.around(listOf(topLeft, topRight, bottomLeft, bottomRight).map(layout::toDisplay)).bounded()
+        val corners = listOf(topLeft, topRight, bottomLeft, bottomRight)
+        border(corners)
+        if (!activeImage || image !is PDImageXObject) return
+        val box = PageRegion.around(corners.map(layout::toDisplay)).bounded()
         if (box.width < .004f || box.height < .004f) return
         val width = hypot(topRight.x - topLeft.x, topRight.y - topLeft.y)
         val height = hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y)
         val aspect = (width / height).takeIf { it.isFinite() && it > .01f } ?: image.width.toFloat() / image.height
-        items.add(MeasuredContent.Image(PdfContentItem.Image(ContentLocation(index, operatorIndex), box), aspect))
+        pictures.add(PdfContentItem.Image(ContentLocation(index, operatorIndex, group), box) to aspect)
     }
 
-    override fun showForm(form: PDFormXObject) = Unit
-    override fun showTransparencyGroup(form: PDTransparencyGroup) = Unit
-    override fun appendRectangle(a: PointF, b: PointF, c: PointF, d: PointF) { pathEnd = a }
-    override fun moveTo(x: Float, y: Float) { pathEnd = PointF(x, y) }
-    override fun lineTo(x: Float, y: Float) { pathEnd = PointF(x, y) }
-    override fun curveTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) { pathEnd = PointF(x3, y3) }
+    override fun showForm(form: PDFormXObject) = inside { super.showForm(form) }
+    override fun showTransparencyGroup(form: PDTransparencyGroup) = inside { super.showTransparencyGroup(form) }
+
+    /** Reads a grouped part in the way of a page of its own. */
+    private fun inside(read: () -> Unit) {
+        val outerIndex = operatorIndex
+        val outerGroup = group
+        group = group + operatorIndex
+        operatorIndex = -1
+        nestedOperator = false
+        try { read() } finally {
+            group = outerGroup
+            operatorIndex = outerIndex
+            nestedOperator = true
+        }
+    }
+
+    // A chart can have very many lines. Text beside them is found soon enough.
+    private fun border(corners: List<PointF>) { if (borders.size < 20_000) borders.add(corners) }
+
+    private fun side(from: PointF, to: PointF) { sides.add(listOf(from, to)) }
+
+    override fun appendRectangle(a: PointF, b: PointF, c: PointF, d: PointF) {
+        path.moveTo(a.x, a.y); path.lineTo(b.x, b.y); path.lineTo(c.x, c.y); path.lineTo(d.x, d.y); path.close()
+        side(a, b); side(b, c); side(c, d); side(d, a)
+        pathStart = a
+        pathEnd = a
+    }
+
+    override fun moveTo(x: Float, y: Float) {
+        path.moveTo(x, y)
+        pathStart = PointF(x, y)
+        pathEnd = pathStart
+    }
+
+    override fun lineTo(x: Float, y: Float) {
+        path.lineTo(x, y)
+        PointF(x, y).let { side(pathEnd, it); pathEnd = it }
+    }
+
+    override fun curveTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        path.cubicTo(x1, y1, x2, y2, x3, y3)
+        PointF(x3, y3).let { side(pathEnd, it); pathEnd = it }
+    }
+
     override fun getCurrentPoint() = pathEnd
-    override fun closePath() = Unit
-    override fun clip(rule: Path.FillType) = Unit
-    override fun endPath() = Unit
-    override fun strokePath() = Unit
-    override fun fillPath(rule: Path.FillType) = Unit
-    override fun fillAndStrokePath(rule: Path.FillType) = Unit
+    override fun closePath() {
+        path.close()
+        side(pathEnd, pathStart)
+        pathEnd = pathStart
+    }
+
+    override fun clip(rule: Path.FillType) { clipping = rule }
+
+    override fun endPath() {
+        clipping?.let { rule ->
+            path.fillType = rule
+            graphicsState.intersectClippingPath(Path(path))
+        }
+        clipping = null
+        path.reset()
+        sides.clear()
+    }
+
+    private fun paint() {
+        sides.forEach(::border)
+        endPath()
+    }
+
+    override fun strokePath() = paint()
+    override fun fillPath(rule: Path.FillType) = paint()
+    override fun fillAndStrokePath(rule: Path.FillType) = paint()
     override fun shadingFill(name: COSName) = Unit
+
+    private companion object {
+        /** Letters that are drawn as one. People type them one by one. */
+        val LIGATURES = mapOf('ﬀ' to "ff", 'ﬁ' to "fi", 'ﬂ' to "fl", 'ﬃ' to "ffi", 'ﬄ' to "ffl", 'ﬅ' to "st", 'ﬆ' to "st")
+    }
 }

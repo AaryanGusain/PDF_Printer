@@ -41,7 +41,8 @@ class ContentAndPrintTest {
                         stream.setFont(PDType1Font.HELVETICA, 22f)
                         stream.newLineAtOffset(76f, 670f)
                         stream.showText("Draft price")
-                        stream.showText("  $120")
+                        stream.newLineAtOffset(220f, 0f)
+                        stream.showText("$120")
                         stream.endText()
                         stream.drawImage(image, 100f, 495f, 200f, 140f)
                     }

@@ -315,14 +315,16 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
     private fun content(route: Route.ContentEdit): JSONObject = route.session.let { session ->
         screen("content", "document" to document(route.document), "scratch" to session.scratch.path, "page" to session.page,
             "changes" to session.changes.map { (place, change) ->
-                json("page" to place.page, "operator" to place.operator, "text" to (change as? ContentChange.Text)?.value,
+                json("place" to contentPlace(place), "text" to (change as? ContentChange.Text)?.value,
                     "image" to (change as? ContentChange.ReplaceImage)?.image?.path)
             }.toJson(),
             "typing" to session.editing?.let { json("item" to contentItem(it.subject), "text" to it.text) },
             "picking" to session.pickingImage?.let(::contentItem))
     }
 
-    private fun contentItem(item: PdfContentItem) = json("page" to item.location.page, "operator" to item.location.operator,
+    private fun contentPlace(place: ContentLocation) = json("page" to place.page, "operator" to place.operator, "group" to place.group.toJson())
+
+    private fun contentItem(item: PdfContentItem) = json("place" to contentPlace(item.location),
         "bounds" to region(item.bounds), "text" to (item as? PdfContentItem.Text)?.text)
 
     private fun print(setup: PrintSetup): JSONObject {
@@ -513,7 +515,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
 
     private fun content(value: JSONObject) = PdfContentSession(File(value.getString("scratch"))).apply {
         page = value.getInt("page")
-        for (change in value.getJSONArray("changes").objects()) set(ContentLocation(change.getInt("page"), change.getInt("operator")), when {
+        for (change in value.getJSONArray("changes").objects()) set(contentPlace(change.getJSONObject("place")), when {
             change.has("text") -> ContentChange.Text(change.getString("text"))
             change.has("image") -> ContentChange.ReplaceImage(File(change.getString("image")))
             else -> ContentChange.RemoveImage
@@ -522,8 +524,12 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         pickingImage = value.optJSONObject("picking")?.let { contentItem(it) as PdfContentItem.Image }
     }
 
+    private fun contentPlace(value: JSONObject) = value.getJSONArray("group").let { group ->
+        ContentLocation(value.getInt("page"), value.getInt("operator"), (0 until group.length()).map(group::getInt))
+    }
+
     private fun contentItem(value: JSONObject): PdfContentItem {
-        val location = ContentLocation(value.getInt("page"), value.getInt("operator"))
+        val location = contentPlace(value.getJSONObject("place"))
         val bounds = region(value.getJSONObject("bounds"))
         return value.text("text")?.let { PdfContentItem.Text(location, bounds, it) } ?: PdfContentItem.Image(location, bounds)
     }

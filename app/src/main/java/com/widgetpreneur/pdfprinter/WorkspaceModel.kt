@@ -880,11 +880,26 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun editContent(document: OpenDocument) {
+    /** [at] is a place on the page where people tapped to change what stands there. */
+    fun editContent(document: OpenDocument, page: Int = 0, at: PagePoint? = null) {
         if (allowed(document, PdfUse.CONTENT)) perform("Opening content editor…", { PdfContentSession(library.draftFolder()) }) {
-            push(Route.ContentEdit(document, it))
+            push(Route.ContentEdit(document, it.starting(page, at)))
         }
     }
+
+    /** Goes from Edit PDF to the text that is printed on the page. What was done so far is saved first, so that one copy has all of it. */
+    fun saveEditAndChangeText(document: OpenDocument, session: EditorState, at: PagePoint?) {
+        if (!allowed(document, PdfUse.CONTENT)) return
+        val pages = session.pages
+        val page = session.currentIndex
+        perform("Saving edited copy…", { saveEditedCopy(document, pages) to PdfContentSession(library.draftFolder()) }) { (saved, content) ->
+            session.lastSaved = pages
+            openSaved(saved, SavedFile.COPY)
+            push(Route.ContentEdit(saved, content.starting(page, at)))
+        }
+    }
+
+    private fun PdfContentSession.starting(page: Int, at: PagePoint?) = also { it.page = page; it.wanted = at }
 
     internal fun replaceContentImage(session: PdfContentSession, location: ContentLocation, uri: Uri) {
         perform("Preparing replacement image…", {
@@ -902,13 +917,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     internal suspend fun contentPreview(document: OpenDocument, session: PdfContentSession, page: Int,
-                                        changes: Map<ContentLocation, ContentChange>) = withContext(Dispatchers.IO) {
-        if (changes.isEmpty()) engine.thumbnail(document.file, page, 1500)
+                                        changes: Map<ContentLocation, ContentChange>): ContentPreview = withContext(Dispatchers.IO) {
+        if (changes.isEmpty()) ContentPreview(engine.thumbnail(document.file, page, 1500))
         else {
             val temporary = File.createTempFile("content-preview-", ".pdf", session.scratch)
             try {
-                engine.saveContentChanges(document.file, temporary, changes)
-                engine.thumbnail(temporary, page, 1500)
+                val pressed = mutableSetOf<ContentLocation>()
+                engine.saveContentChanges(document.file, temporary, changes) { location, _ -> pressed.add(location) }
+                ContentPreview(engine.thumbnail(temporary, page, 1500), pressed)
             } finally { temporary.delete() }
         }
     }
@@ -1029,16 +1045,18 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun saveEdit(document: OpenDocument, session: EditorState) {
         val pages = session.pages
-        perform("Saving edited copy…", {
-            val scratch = library.scratch()
-            try {
-                val title = cleanName(document.title, 160) + " Edited.pdf"
-                keepCopy(document, engine.saveEdit(document.file, pages, File(scratch, title)), pages.size)
-            } finally { scratch.deleteRecursively() }
-        }) { saved ->
+        perform("Saving edited copy…", { saveEditedCopy(document, pages) }) { saved ->
             session.lastSaved = pages
             openSaved(saved, SavedFile.COPY)
         }
+    }
+
+    private suspend fun saveEditedCopy(document: OpenDocument, pages: List<EditablePage>): OpenDocument {
+        val scratch = library.scratch()
+        return try {
+            val title = cleanName(document.title, 160) + " Edited.pdf"
+            keepCopy(document, engine.saveEdit(document.file, pages, File(scratch, title)), pages.size)
+        } finally { scratch.deleteRecursively() }
     }
 
     fun chooseTool(mode: SourceMode) {

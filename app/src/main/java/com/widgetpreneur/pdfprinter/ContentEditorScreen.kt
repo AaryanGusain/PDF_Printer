@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 class PdfContentSession(val scratch: File) {
     var page by mutableIntStateOf(0)
@@ -60,6 +63,8 @@ class PdfContentSession(val scratch: File) {
     /** The part whose replacement is being typed or picked. */
     internal var editing by mutableStateOf<Draft<PdfContentItem>?>(null)
     internal var pickingImage by mutableStateOf<PdfContentItem.Image?>(null)
+    /** Where people tapped in Edit PDF to get here. What stands there is opened once the page is read. */
+    internal var wanted: PagePoint? = null
 
     internal fun edit(item: PdfContentItem?) {
         editing = item?.let { Draft(it, (changes[it.location] as? ContentChange.Text)?.value ?: (it as? PdfContentItem.Text)?.text.orEmpty()) }
@@ -69,6 +74,14 @@ class PdfContentSession(val scratch: File) {
         changes = if (change == null) changes - location else changes + (location to change)
     }
 }
+
+/** What was tapped, or stands right beside it. Lines are close to each other, so the one whose middle is nearest counts. */
+internal fun List<PdfContentItem>.at(place: PagePoint): PdfContentItem? = filter {
+    place.x in (it.bounds.left - .014f)..(it.bounds.right + .014f) && place.y in (it.bounds.top - .012f)..(it.bounds.bottom + .012f)
+}.minWithOrNull(compareBy({ maxOf(it.bounds.left - place.x, place.x - it.bounds.right, 0f) }, { abs(it.bounds.center.y - place.y) }))
+
+/** The page with its changes, and the new texts whose letters had to be pressed together. */
+internal class ContentPreview(val image: Bitmap, val pressed: Set<ContentLocation> = emptySet())
 
 private data class ContentPage(val items: List<PdfContentItem>? = null, val error: String? = null)
 
@@ -92,13 +105,21 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             ContentPage(error = (failure as? FileProblem)?.message ?: "Couldn’t read the editable objects on this page.")
         }
     }
+    LaunchedEffect(state.items) {
+        val items = state.items ?: return@LaunchedEffect
+        session.wanted?.let { place -> session.edit(items.filterIsInstance<PdfContentItem.Text>().at(place)) }
+        session.wanted = null
+    }
     val editsForPage = remember(session.changes, page) { session.changes.filterKeys { it.page == page } }
     var previewIssue by remember { mutableStateOf<String?>(null) }
+    var pressed by remember { mutableStateOf(emptySet<ContentLocation>()) }
     val preview by produceState(PreviewBitmap(), document.file, page, editsForPage) {
         value = PreviewBitmap()
         previewIssue = null
         value = try {
-            PreviewBitmap(model.contentPreview(document, session, page, editsForPage))
+            val changed = model.contentPreview(document, session, page, editsForPage)
+            pressed = changed.pressed
+            PreviewBitmap(changed.image)
         } catch (canceled: CancellationException) {
             throw canceled
         } catch (failure: Exception) {
@@ -138,15 +159,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             if (bitmap == null) PreviewStatus(preview)
             else FittedPdfPage(bitmap, "Edit content page " + (page + 1)) {
                 Canvas(Modifier.fillMaxSize().pointerInput(page, images) {
-                    detectTapGestures { point ->
-                        val x = point.x / size.width
-                        val y = point.y / size.height
-                        session.edit(current.filter { entry ->
-                            val bounds = entry.bounds
-                            x in (bounds.left - .014f)..(bounds.right + .014f) &&
-                                y in (bounds.top - .012f)..(bounds.bottom + .012f)
-                        }.minByOrNull { it.bounds.width * it.bounds.height })
-                    }
+                    detectTapGestures { point -> session.edit(current.at(PagePoint(point.x / size.width, point.y / size.height))) }
                 }) {
                     for (entry in editable) {
                         val box = entry.bounds
@@ -163,10 +176,14 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             editable.isEmpty() && images -> "There are no individually editable images on this page."
             editable.isEmpty() -> "There is no editable text on this page. You can add text from the PDF editor."
             images -> "Tap an outlined image to replace or remove it."
-            else -> "Tap an outlined text block to change it."
+            else -> "Tap an outlined line to change it."
         }
         Text(status, style = MaterialTheme.typography.bodySmall,
             color = if (state.error == null && previewIssue == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        for (location in pressed) (editsForPage[location] as? ContentChange.Text)?.let { change ->
+            Text("“${change.value}” is longer than the space it has, so its letters are pressed together. Use fewer words for a better look.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
         PrimaryAction("Save edited copy", icon = Icons.Rounded.Save, enabled = session.dirty && preview.image != null && previewIssue == null) {
             model.saveContent(document, session)
         }
@@ -182,8 +199,9 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
                     session.editing = null
                 }) { Text("Apply") } },
                 dismissButton = { TextButton(onClick = { session.editing = null }) { Text("Cancel") } }) {
-                OutlinedTextField(draft.text, { draft.text = it.take(2000) }, label = { Text("Replacement text") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                // A long line is shown as a whole. It stays one line on the page.
+                OutlinedTextField(draft.text, { draft.text = it.replace('\n', ' ').take(2000) }, label = { Text("Replacement text") },
+                    maxLines = 5, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = {
                     session.set(item.location, ContentChange.Text(""))
                     session.editing = null
@@ -216,7 +234,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
         AppDialog(if (images) "Images on this page" else "Text on this page", { showList = false }, scrolls = false,
             confirmButton = { TextButton(onClick = { showList = false }) { Text("Done") } }) {
             LazyColumn {
-                items(editable, key = { it.location.operator }) { item ->
+                items(editable, key = { it.location.toString() }) { item ->
                     val text = when (item) {
                         is PdfContentItem.Image -> "Image " + (editable.indexOf(item) + 1)
                         is PdfContentItem.Text -> (session.changes[item.location] as? ContentChange.Text)?.value

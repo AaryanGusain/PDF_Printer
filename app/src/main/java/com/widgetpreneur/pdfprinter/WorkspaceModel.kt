@@ -269,6 +269,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private val accessPrefs = application.getSharedPreferences("access", 0)
     private var previewUnlocked by mutableStateOf(previewBilling && accessPrefs.getBoolean("preview_unlocked", false))
     private var onboardingFinished by mutableStateOf(prefs.getBoolean("onboarding_finished", false))
+    /** New pages get the paper that was used last and, before the first time, the one that is usual where people live. */
+    val paper: PdfPaper get() = prefs.getString("paper", null)?.let { name -> PdfPaper.entries.firstOrNull { it.name == name } } ?: PdfPaper.usual()
+    private fun usePaper(used: PdfPaper) { if (used != paper) prefs.edit().putString("paper", used.name).apply() }
     private var showingSavedFiles by mutableStateOf(false)
     private val library = DocumentLibrary(application)
     private val printStore = PrintHistoryStore(application)
@@ -598,7 +601,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun receiveSharedText(text: String, subject: String?) {
         if (text.isBlank()) return
-        sharedTextDraft = TextPdfDraft(text.take(100_000), subject?.take(155)?.takeIf(String::isNotBlank) ?: "Shared text")
+        sharedTextDraft = TextPdfDraft(text.take(100_000), subject?.take(155)?.takeIf(String::isNotBlank) ?: "Shared text", paper = paper)
         deliverNextShare()
     }
 
@@ -753,11 +756,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             return
         }
         if (mode == SourceMode.PRINT_PHOTOS) {
-            push(Route.PreparePrint(PrintSetup(files.map { it.file }, files.size, "Print photos")))
+            push(Route.PreparePrint(PrintSetup(files.map { it.file }, files.size, "Print photos", paper = paper)))
             return
         }
         if (mode.multiple) {
-            push(Route.ImageOrder(ImagePdfDraft(files.map { ImageInput(it.file, it.file.name) }, mode, null, null)))
+            push(Route.ImageOrder(ImagePdfDraft(files.map { ImageInput(it.file, it.file.name) }, mode, null, null, paper = paper)))
             return
         }
         val item = files.first()
@@ -772,6 +775,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             perform("Creating PDF…", { keepScan { folder -> engine.imagesToPdf(images.map { it.file }, File(folder, "$scanName.pdf"), scanOptions) } }) {
                 pop()
                 openScan(it)
+        usePaper(draft.options.paper)
             }
             return
         }
@@ -828,6 +832,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val output = File(scratch, title + ".pdf")
                 val pageCount = engine.createTextPdf(output, text, paper, labels)
                 val saved = library.add(listOf(output)).single()
+        if (!labels) usePaper(paper)
                 OpenDocument(saved.file, saved.kind, pageCount, saved.id)
             } finally { scratch.deleteRecursively() }
         }) { document ->
@@ -840,13 +845,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun officeToPdf(item: LibraryFile, title: String, fit: SheetFit = SheetFit.READABLE) {
+    fun officeToPdf(item: LibraryFile, title: String, fit: SheetFit = SheetFit.READABLE, paper: PdfPaper = this.paper) {
+        usePaper(paper)
         perform("Converting to PDF…", {
             val scratch = library.scratch()
             try {
                 val name = cleanName(title, 155).ifEmpty { throw FileProblem("Enter a PDF file name.") }
                 val output = File(scratch, name + ".pdf")
-                val conversion = engine.officeToPdf(item.file, output, PdfPaper.LETTER, fit)
+                val conversion = engine.officeToPdf(item.file, output, paper, fit)
                 val saved = library.add(listOf(output)).single()
                 Outcome.OfficePdf(OpenDocument(saved.file, saved.kind, conversion.pages, saved.id), conversion.notes)
             } finally { scratch.deleteRecursively() }
@@ -1128,7 +1134,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun convert(document: OpenDocument) {
         if (document.kind == FileKind.IMAGE) {
-            push(Route.ImageOrder(ImagePdfDraft(listOf(ImageInput(document.file, document.file.name)), SourceMode.IMAGES_TO_PDF, null, null)))
+            push(Route.ImageOrder(ImagePdfDraft(listOf(ImageInput(document.file, document.file.name)), SourceMode.IMAGES_TO_PDF, null, null, paper = paper)))
         } else if (allowed(document, PdfUse.CONVERT)) {
             perform("Exporting pages…", { exportImages(document.file) }, ::complete)
         }
@@ -1298,11 +1304,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                         FileKind.IMAGE, FileKind.EDITABLE -> {
                             val folder = File(scratch, "converted-$index").apply { mkdir() }
                             val output = File(folder, source.nameWithoutExtension + ".pdf")
-                            if (fileKind(source) == FileKind.IMAGE) engine.imagesToPdf(listOf(source), output)
-                            else engine.officeToPdf(source, output, PdfPaper.LETTER)
+                            if (fileKind(source) == FileKind.IMAGE) engine.imagesToPdf(listOf(source), output, ImagePdfOptions(paper))
+                            else engine.officeToPdf(source, output, paper)
                             output
                         }
-                        null -> throw FileProblem("Choose a PDF, photo, or Office document.")
+                        null -> throw FileProblem(unreadable(source))
                     }
                     val access = try { engine.pdfAccess(pdf) } catch (_: PdfPasswordRequired) {
                         throw FileProblem(printsAlone(pdf))
@@ -1356,6 +1362,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 throw failure
             }
         }) { printRequest = it }
+        options.paper?.let(::usePaper)
     }
 
     internal fun savePrintPacket(setup: PrintSetup, selection: List<Int>) {
@@ -1385,7 +1392,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         if (access?.canPrint == false) throw FileProblem("This PDF doesn’t allow full-quality printing.")
         val pages = access?.pages ?: sources.size
         val title = if (sources.size == 1) first.nameWithoutExtension else "Print photos"
-        return PrintSetup(sources, pages, title, scratch, protectedInput = access?.protected == true).apply {
+        return PrintSetup(sources, pages, title, scratch, protectedInput = access?.protected == true, paper = paper).apply {
             if (access != null && !access.protected && !access.signed) {
                 packet = PrintPacket((0 until access.pages).map { PrintPacketPage(first, it) })
             }
@@ -1534,7 +1541,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             keepScan { scratch ->
                 val files = reachingDevice { scanFromDevice(java.net.URI(device.address), options, feeder, scratch) }
                 val pdf = File(scratch, datedName("Scan") + ".pdf")
-                if (files.all { fileKind(it) == FileKind.IMAGE }) engine.imagesToPdf(files, pdf)
+                if (files.all { fileKind(it) == FileKind.IMAGE }) engine.imagesToPdf(files, pdf, ImagePdfOptions(paper))
                 else if (files.size == 1 && fileKind(files.single()) == FileKind.PDF) files.single().copyTo(pdf)
                 else if (files.all { fileKind(it) == FileKind.PDF }) engine.mergePdfs(files, pdf)
                 else throw FileProblem("The scanner returned a mix of unsupported page types.")
@@ -1593,7 +1600,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         try {
             val sources = library.importUris(uris, scratch)
             val kinds = sources.map { file ->
-                val kind = fileKind(file) ?: throw FileProblem("Choose a PDF, photo, or Office document.")
+                val kind = fileKind(file) ?: throw FileProblem(unreadable(file))
                 if (!mode.accepts(kind)) throw FileProblem("This file type doesn’t match the selected tool.")
                 kind
             }
@@ -1685,7 +1692,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val name = cleanName(title, 160).ifEmpty { "Document" }
             val output = File(scratch, "$name.pdf")
             if (fileKind(file) == FileKind.PDF) file.copyTo(output)
-            else engine.imagesToPdf(listOf(file), output)
+            else engine.imagesToPdf(listOf(file), output, ImagePdfOptions(paper))
             val info = engine.printDocumentInfo(output)
             PrintRequest(output, info.pages, title, printStore.archive(output), info.mediaSize())
         } catch (failure: Exception) {
@@ -1712,8 +1719,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 rememberConversion(outcome.files.map { it.id })
                 push(Route.Exported(outcome.files))
             }
-            is Outcome.Ordered -> push(Route.ImageOrder(ImagePdfDraft(outcome.files, outcome.mode, outcome.shareId, outcome.staged)))
-            is Outcome.AppendImages -> (route as? Route.ImageOrder ?: Route.ImageOrder(ImagePdfDraft(emptyList(), SourceMode.IMAGES_TO_PDF, null, null))
+            is Outcome.Ordered -> push(Route.ImageOrder(ImagePdfDraft(outcome.files, outcome.mode, outcome.shareId, outcome.staged, paper = paper)))
+            is Outcome.AppendImages -> (route as? Route.ImageOrder ?: Route.ImageOrder(ImagePdfDraft(emptyList(), SourceMode.IMAGES_TO_PDF, null, null, paper = paper))
                 .also(::push)).draft.add(outcome.files, outcome.staged)
             is Outcome.ChooseFormat -> push(Route.EditableFormats(outcome.document))
             is Outcome.OfficeFile -> {

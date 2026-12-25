@@ -75,7 +75,7 @@ internal suspend fun PdfEngine.composePrintPdf(
         }
         FileKind.IMAGE -> {
             val pictures = sources.mapIndexed { index, file -> PrintPhoto(file, photos.getOrElse(index) { PhotoPrintSettings() }) }
-            val paper = options.copy(paper = options.paper ?: PdfPaper.LETTER)
+            val paper = options.copy(paper = options.paper ?: PdfPaper.usual())
             // The first photo of the whole job decides, also when only a later sheet is laid out.
             layoutPhotosForPrint(pictures, output, if (options.orientation != PrintRotation.AUTO) paper
                 else paper.copy(orientation = photoOrientation(pictures.photo(selected.first()), paper)), jobPages)

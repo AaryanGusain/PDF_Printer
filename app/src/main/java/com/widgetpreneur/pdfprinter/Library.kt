@@ -34,6 +34,12 @@ fun fileKind(file: File): FileKind? {
     }
 }
 
+internal const val OLDER_OFFICE = "Older .doc, .xls and .ppt files can’t be read. Save them as .docx, .xlsx or .pptx first."
+
+/** Why a file cannot be used, for example one that came from another app. */
+internal fun unreadable(file: File) =
+    if (file.extension.lowercase(Locale.ROOT) in setOf("doc", "xls", "ppt")) OLDER_OFFICE else "Choose a PDF, photo, or Office document."
+
 fun cleanName(text: String, bytes: Int = 190): String {
     val clean = text.map { if (it.isISOControl() || it in "/\\:") '-' else it }.joinToString("")
         .trim().trim('.').trim()

@@ -30,7 +30,6 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
         .filter { it["name"] == "_xlnm.Print_Area" }.associateBy { it["localSheetId"] }
     val printTitles = book.child("definedNames")?.children("definedName").orEmpty()
         .filter { it["name"] == "_xlnm.Print_Titles" }.associateBy { it["localSheetId"] }
-    val pagePainter = SpreadsheetPages(pages, paper, notes)
     for ((index, sheet) in allSheets.withIndex()) {
         if (sheet["state"] in setOf("hidden", "veryHidden")) continue
         val target = targets[sheet["rel:id"]] ?: continue
@@ -87,16 +86,22 @@ internal fun renderWorkbook(office: OfficePackage, pages: OfficePages, paper: Pd
             else row.copy(cells = row.cells.filterKeys { it in validArea.second }).takeIf { it.cells.isNotEmpty() }
         }
         val merges = grid.child("mergeCells")?.children("mergeCell").orEmpty().mapNotNull { excelRange(it["ref"]) }
-        val orientation = grid.child("pageSetup")?.get("orientation")
+        val setup = grid.child("pageSetup")
+        val orientation = setup?.get("orientation")
         val headings = grid.child("printOptions")?.let { it.flag("headings") || it.flag("gridLines") } == true
         // The author of the sheet can have asked for one page across, or for certain rows on every page.
         val onePageAcross = grid.child("sheetPr")?.child("pageSetUpPr")?.flag("fitToPage") == true &&
-            grid.child("pageSetup")?.get("fitToWidth").orEmpty() in setOf("", "1")
+            setup?.get("fitToWidth").orEmpty() in setOf("", "1")
         val repeated = printTitles[index.toString()]?.text?.let(titleRows::find)?.destructured?.let { (first, last) -> first.toInt()..last.toInt() }
-        pagePainter.draw(sheet["name"], selectedRows, extents, orientation, merges, headings,
+        SpreadsheetPages(pages, excelPapers[setup?.get("paperSize")] ?: SheetPaper(paper.width, paper.height), notes).draw(sheet["name"], selectedRows, extents, orientation, merges, headings,
             if (onePageAcross) SheetFit.ALL_COLUMNS else fit, repeated)
     }
 }
+
+/** The papers that Excel knows by a number. Rare ones and envelopes get the usual paper. */
+private val excelPapers = mapOf("1" to SheetPaper(612f, 792f), "3" to SheetPaper(792f, 1224f), "4" to SheetPaper(792f, 1224f),
+    "5" to SheetPaper(612f, 1008f), "7" to SheetPaper(522f, 756f), "8" to SheetPaper(841.89f, 1190.55f), "9" to SheetPaper(595.28f, 841.89f),
+    "11" to SheetPaper(419.53f, 595.28f))
 
 private val titleRows = Regex("""\$(\d{1,7}):\$(\d{1,7})""")
 
@@ -156,7 +161,7 @@ internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPa
             finishRow()
         }
     }
-    SpreadsheetPages(pages, paper, notes).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true, fit, null)
+    SpreadsheetPages(pages, SheetPaper(paper.width, paper.height), notes).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true, fit, null)
 }
 
 /** Excel writes semicolons where the comma is the decimal separator, and tabs for "Unicode text". */
@@ -269,7 +274,10 @@ private class SheetPlan(val landscape: Boolean, val scale: Float, val strips: Li
 /** The smallest text most people read without effort on paper, in points. */
 private const val READABLE_TEXT = 6f
 
-private class SpreadsheetPages(private val pages: OfficePages, private val paper: PdfPaper, private val notes: MutableSet<String>) {
+/** Upright paper, in points. */
+private class SheetPaper(val width: Float, val height: Float)
+
+private class SpreadsheetPages(private val pages: OfficePages, private val paper: SheetPaper, private val notes: MutableSet<String>) {
     private val margin = 34f
     private val top = 70f
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCAD1DE.toInt(); strokeWidth = .55f }

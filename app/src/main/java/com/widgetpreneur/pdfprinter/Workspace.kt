@@ -240,7 +240,7 @@ private fun Workspace(
                                 })
                                 Tab.FILES -> FilesScreen(model, share, saveToFiles, filesOnly)
                                 Tab.TOOLS -> ToolsTab(model::chooseTool,
-                                    create = { model.push(Route.CreateTextPdf(TextPdfDraft())) },
+                                    create = { model.push(Route.CreateTextPdf(TextPdfDraft(paper = model.paper))) },
                                     web = { model.push(Route.WebPrint()) },
                                     history = { model.push(Route.ConversionHistory) })
                             }
@@ -254,7 +254,7 @@ private fun Workspace(
                         scan = { model.startPrintJob(); scan() }, setup = { model.push(Route.Printer) },
                         history = { model.push(Route.PrintHistory) },
                         printPhotos = { model.push(Route.Sources(SourceMode.PRINT_PHOTOS)) },
-                        printText = { model.push(Route.CreateTextPdf(TextPdfDraft(initialName = "Print text", print = true))) },
+                        printText = { model.push(Route.CreateTextPdf(TextPdfDraft(initialName = "Print text", print = true, paper = model.paper))) },
                         printLabels = { model.push(Route.CreateTextPdf(TextPdfDraft(initialName = "Labels", print = true, labels = true))) },
                         printWeb = { model.push(Route.WebPrint()) }, startPrintJob = model::startPrintJob,
                     )
@@ -287,11 +287,11 @@ private fun Workspace(
                     is Route.Markup -> MarkupScreen(route.document, route.session, model)
                     is Route.Find -> FindPdfScreen(route.document, route.session, model)
                     is Route.EditableFormats -> EditableFormatScreen(route.document) { model.exportEditable(route.document, it) }
-                    is Route.EditableResult -> EditableResultScreen(route.item, route.recognizedPages, route.sourceMode,
+                    is Route.EditableResult -> EditableResultScreen(route.item, route.recognizedPages, route.sourceMode, model.paper,
                         saved = { route.saved?.let { SavedCard(it, route.item.file, route.item.id, model) } },
                         share = { share(listOf(route.item.file)) }, save = { saveToFiles(route.item.file) },
                         open = { openExternal(route.item.file) }, allowConversion = !filesOnly, made = route.made,
-                        convert = { title, fit -> model.officeToPdf(route.item, title, fit) })
+                        convert = { title, fit, paper -> model.officeToPdf(route.item, title, fit, paper) })
                     is Route.Exported -> ExportResults(route.files, model::open, share)
                     Route.Scan -> ScanScreen(model.scannerStarting, model.scannerMessage, scan, photos, browse)
                     Route.Printer -> PrinterConnectionScreen(model.printHistory.size, printSettings, model::previewPrinter,

@@ -69,6 +69,8 @@ fun SourceScreen(mode: SourceMode, saved: () -> Unit, browse: () -> Unit, photos
         ActionRow("My Files", "Choose a saved file", Icons.Rounded.Folder, tone = ActionTone.VIOLET, onClick = saved)
         ActionRow("Browse Files", "Open the Android file picker", Icons.Rounded.FolderOpen,
             tone = ActionTone.APRICOT, onClick = browse)
+        if (mode.accepts(FileKind.EDITABLE)) Text(OLDER_OFFICE, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
         if (mode.acceptsImages) ActionRow("Photos", "Choose from your photo library", Icons.Rounded.Image,
             tone = ActionTone.AQUA, onClick = photos)
         if (mode == SourceMode.PRINT) {

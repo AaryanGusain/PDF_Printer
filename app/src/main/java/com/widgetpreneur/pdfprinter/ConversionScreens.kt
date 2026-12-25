@@ -1,5 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
+import android.icu.util.LocaleData
+import android.icu.util.ULocale
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,9 +35,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.util.Locale
+import kotlin.math.abs
 
 enum class PdfPaper(val label: String, val width: Float, val height: Float) {
-    LETTER("US Letter", 612f, 792f), A4("A4", 595.28f, 841.89f)
+    LETTER("US Letter", 612f, 792f), A4("A4", 595.28f, 841.89f);
+
+    companion object {
+        /** The usual paper where the owner of the phone lives. Android knows it for every country. */
+        fun usual(place: Locale = Locale.getDefault()): PdfPaper {
+            val millimeters = LocaleData.getPaperSize(ULocale.forLocale(place))
+            return entries.minBy { abs(it.width / 72 * 25.4f - millimeters.width) + abs(it.height / 72 * 25.4f - millimeters.height) }
+        }
+    }
 }
 
 enum class PdfMargin(val label: String, val points: Float) {
@@ -47,13 +59,13 @@ enum class ImagePdfQuality(val label: String, val jpeg: Float?) {
 }
 
 data class ImagePdfOptions(
-    val paper: PdfPaper = PdfPaper.LETTER,
+    val paper: PdfPaper = PdfPaper.usual(),
     val margin: PdfMargin = PdfMargin.NORMAL,
     val quality: ImagePdfQuality = ImagePdfQuality.HIGH,
 )
 
 class ImagePdfDraft(val inputs: List<ImageInput>, val mode: SourceMode, val shareId: String?, folder: File?,
-                    current: List<ImageInput> = inputs) {
+                    current: List<ImageInput> = inputs, val paper: PdfPaper = PdfPaper.usual()) {
     var images by mutableStateOf(current)
         private set
     var name by mutableStateOf(datedName(if (mode == SourceMode.SCAN_PHOTOS) "Scan" else "Photos"))
@@ -62,8 +74,8 @@ class ImagePdfDraft(val inputs: List<ImageInput>, val mode: SourceMode, val shar
         val stem = if (entered.endsWith(".pdf", ignoreCase = true)) entered.dropLast(4) else entered
         return cleanName(stem, 160)
     }
-    var options by mutableStateOf(ImagePdfOptions())
-    val changed get() = images != inputs || options != ImagePdfOptions()
+    var options by mutableStateOf(ImagePdfOptions(paper))
+    val changed get() = images != inputs || options != ImagePdfOptions(paper)
     val staged = mutableListOf<File>().apply { if (folder != null) add(folder) }
 
     fun add(inputs: List<ImageInput>, directory: File? = null) {
@@ -238,11 +250,13 @@ fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: () -
 }
 
 @Composable
-fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceMode, saved: @Composable () -> Unit, share: () -> Unit,
-                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, made: Boolean = false, convert: (String, SheetFit) -> Unit) {
+fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceMode, usualPaper: PdfPaper, saved: @Composable () -> Unit,
+                         share: () -> Unit, save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, made: Boolean = false,
+                         convert: (String, SheetFit, PdfPaper) -> Unit) {
     val format = ExportFormat.forFile(item.file)
     var name by rememberSaveable(item.title) { mutableStateOf(item.title) }
     var fit by rememberSaveable(item.id) { mutableStateOf(SheetFit.READABLE) }
+    var paper by rememberChoice(usualPaper, item.id)
     val outputName = cleanName(name.trim().let { if (it.endsWith(".pdf", ignoreCase = true)) it.dropLast(4) else it }, 155)
     FlowColumn {
         saved()
@@ -263,8 +277,13 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
                 SettingChoices("Wide sheets", SheetFit.entries, fit, { it.label }) { fit = it }
                 Text(fit.explanation, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
+            // Word and PowerPoint files say themselves how large their pages are.
+            if (format == ExportFormat.EXCEL || format == ExportFormat.CSV || format == ExportFormat.TEXT)
+                SettingChoices("Paper", PdfPaper.entries, paper, PdfPaper::label) { paper = it }
+            if (format == ExportFormat.EXCEL) Text("Sheets that were set up for another paper keep it.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             PrimaryAction(if (mode == SourceMode.PRINT) "Convert and preview" else "Convert to PDF",
-                icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName, fit) }
+                icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName, fit, paper) }
         }
         if (!made) ActionRow("Open in another app", "Open this document", Icons.Rounded.FileOpen, onClick = open)
         ActionRow("Save to Files", "Choose a folder for this copy", Icons.Rounded.Save, onClick = save)

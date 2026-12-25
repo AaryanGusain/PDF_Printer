@@ -74,13 +74,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 class PrintSetup(val sources: List<File>, val pages: Int, val title: String, val scratch: File? = null,
-                 val protectedInput: Boolean = false) {
+                 val protectedInput: Boolean = false, paper: PdfPaper = PdfPaper.usual()) {
     val photos = sources.firstOrNull()?.let(::fileKind) == FileKind.IMAGE
     /** The photos in the order they are printed in, each with its own changes. */
     internal var photoList by mutableStateOf(if (photos) sources.map { PrintPhoto(it) } else emptyList())
     internal var packet: PrintPacket? = null
     internal val pageCount get() = packet?.pages?.size ?: pages
-    var options by mutableStateOf(if (photos) PrintLayout(paper = PdfPaper.LETTER) else PrintLayout(margin = PdfMargin.NONE))
+    var options by mutableStateOf(if (photos) PrintLayout(paper = paper) else PrintLayout(margin = PdfMargin.NONE))
     var range by mutableStateOf("")
     /** What was changed in an open window and not applied yet. */
     internal var optionsDraft by mutableStateOf<PrintOptionsDraft?>(null)

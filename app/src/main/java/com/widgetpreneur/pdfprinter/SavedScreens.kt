@@ -201,7 +201,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         is Route.Sources -> screen("sources", "mode" to route.mode.name, "folder" to route.destinationFolder)
         is Route.SavedSource -> screen("savedSource", "mode" to route.mode.name)
         is Route.ImageOrder -> route.draft.let { draft ->
-            screen("images", "mode" to draft.mode.name, "share" to draft.shareId, "name" to draft.name, "paper" to draft.options.paper.name,
+            screen("images", "mode" to draft.mode.name, "share" to draft.shareId, "name" to draft.name, "paper" to draft.options.paper.name, "usual" to draft.paper.name,
                 "margin" to draft.options.margin.name, "quality" to draft.options.quality.name, "staged" to draft.staged.paths(),
                 "first" to draft.inputs.map(::input).toJson(), "images" to draft.images.map(::input).toJson())
         }
@@ -367,7 +367,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         "sources" -> Route.Sources(SourceMode.valueOf(value.getString("mode")), value.text("folder"))
         "savedSource" -> Route.SavedSource(SourceMode.valueOf(value.getString("mode")))
         "images" -> Route.ImageOrder(ImagePdfDraft(value.inputs("first"), SourceMode.valueOf(value.getString("mode")), value.text("share"), null,
-            value.inputs("images")).apply {
+            value.inputs("images"), PdfPaper.valueOf(value.getString("usual"))).apply {
                 staged += value.files("staged")
                 name = value.getString("name")
                 options = ImagePdfOptions(PdfPaper.valueOf(value.getString("paper")), PdfMargin.valueOf(value.getString("margin")),

@@ -83,7 +83,8 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
         val page = sourcePages.getOrNull(index) ?: throw FileProblem("A selected page is unavailable.")
         page to PdfPageLayout(page)
     }
-    document.documentCatalog.acroForm?.flatten()
+    // The fields that are meant for paper are drawn into their pages below.
+    document.documentCatalog.acroForm = null
     sourcePages.forEach(document::removePage)
     for (batch in original.chunked(options.perSheet)) {
         coroutineContext.ensureActive()

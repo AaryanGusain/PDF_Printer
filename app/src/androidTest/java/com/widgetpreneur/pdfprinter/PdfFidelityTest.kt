@@ -190,16 +190,35 @@ class PdfFidelityTest {
         }
     }
 
-    @Test fun printPreviewShowsOnlyWhatIsPrintedAndLeavesNoCopy() = runBlocking {
-        val source = form { form, page ->
-            val field = PDTextField(form).apply { partialName = "Name" }
-            form.fields.add(field)
-            field.widgets.first().apply { rectangle = PDRectangle(50f, 680f, 260f, 24f); this.page = page; page.annotations.add(this) }
-            field.value = "Screen only"
+    private fun screenOnlyField() = form { form, page ->
+        val field = PDTextField(form).apply { partialName = "Name" }
+        form.fields.add(field)
+        field.widgets.first().apply { rectangle = PDRectangle(50f, 680f, 260f, 24f); this.page = page; page.annotations.add(this) }
+        field.value = "Screen only"
+    }
+
+    /** Dark points where [screenOnlyField] has its field. */
+    private fun marks(bitmap: Bitmap) = try {
+        (52..308).sumOf { x -> (90..110).count { y -> Color.red(bitmap.getPixel(x * bitmap.width / 612, y * bitmap.height / 792)) < 128 } }
+    } finally { bitmap.recycle() }
+
+    @Test fun aFieldThatIsNotPrintedStaysOffEveryKindOfSheet() = runBlocking {
+        val source = screenOnlyField()
+        for ((name, options) in listOf("the original size" to PrintLayout(margin = PdfMargin.NONE),
+            "another paper" to PrintLayout(paper = PdfPaper.LETTER, orientation = PrintRotation.PORTRAIT, margin = PdfMargin.NONE))) {
+            val sheet = work.resolve("Sheet for $name.pdf")
+            engine.composePrintPdf(listOf(source), sheet, options, listOf(0))
+            assertEquals("Printed on $name", 0, marks(engine.printSheet(sheet)))
+            // Android and the printer get this file, so nothing may be left in it for them to decide on.
+            engine.load(sheet).use { pdf ->
+                assertEquals("Left for $name", 0, pdf.getPage(0).annotations.size)
+                assertNull("Left for $name", pdf.documentCatalog.acroForm)
+            }
         }
-        fun marks(bitmap: Bitmap) = try {
-            (52..308).sumOf { x -> (90..110).count { y -> Color.red(bitmap.getPixel(x * bitmap.width / 612, y * bitmap.height / 792)) < 128 } }
-        } finally { bitmap.recycle() }
+    }
+
+    @Test fun printPreviewShowsOnlyWhatIsPrintedAndLeavesNoCopy() = runBlocking {
+        val source = screenOnlyField()
         assertTrue("The reader shows the field", marks(engine.thumbnail(source, 0, 1200)) > 40)
         fun copies() = File(context.cacheDir, "transfers").walkTopDown().count { it.name == "render-preview.pdf" }
         val before = copies()

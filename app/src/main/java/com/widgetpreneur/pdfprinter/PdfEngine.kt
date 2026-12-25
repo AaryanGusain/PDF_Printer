@@ -149,7 +149,7 @@ class PdfEngine(context: Context) {
         if (fileKind(file) == FileKind.IMAGE) decodeImage(file, maximum)
         else showPage(file, page, maximum, PageView.READ, forOutput)
 
-    /** The first sheet of a finished print file. What is still an annotation in it was not meant for paper. */
+    /** The first sheet of a finished print file. */
     internal fun printSheet(file: File): Bitmap = openRenderer(file).use { renderPage(it, 0, 1200) }
 
     /** The page without its text boxes. The editor draws those itself. */
@@ -392,8 +392,9 @@ class PdfEngine(context: Context) {
         load(file).use { document ->
             requireFullPrintAccess(document)
             val chosenPages = indices.map(document::getPage)
-            val requiresFlattening = chosenPages.any { page -> page.hasNotes || page.annotations.any { it.isDrawn(printing = true) } }
-            if (!document.isEncrypted && !requiresFlattening && indices.size == document.numberOfPages && indices.withIndex().all { it.index == it.value }) {
+            // Links are not drawn, unless they have a look of their own.
+            val asSaved = chosenPages.all { page -> !page.hasNotes && page.annotations.all { it.subtype == "Link" && !it.isDrawn(printing = true) } }
+            if (!document.isEncrypted && asSaved && indices.size == document.numberOfPages && indices.withIndex().all { it.index == it.value }) {
                 file.inputStream().use { input ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -413,7 +414,10 @@ class PdfEngine(context: Context) {
                     coroutineContext.ensureActive()
                     flattenAnnotations(document, page, printing = true)
                     page.forgetNotes()
+                    // From Android 15 on the system draws form fields itself, also those that are not meant for paper.
+                    page.annotations = emptyList()
                 }
+                document.documentCatalog.acroForm = null
                 if (document.isEncrypted) document.isAllSecurityToBeRemoved = true
                 document.save(sink)
             }

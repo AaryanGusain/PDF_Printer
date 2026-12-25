@@ -1655,9 +1655,10 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     private suspend fun prepare(file: File, kind: FileKind, mode: SourceMode, item: LibraryFile?, folder: String? = null): Outcome {
+        suspend fun stored() = item ?: library.add(listOf(file), destinationFolder = folder).single().also { engine.knowAlso(it.file, file) }
         if (kind == FileKind.EDITABLE) {
             engine.check(file, kind)
-            val stored = item ?: library.add(listOf(file), destinationFolder = folder).single()
+            val stored = stored()
             return Outcome.OfficeFile(stored, mode)
         }
         var signed = false
@@ -1665,7 +1666,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val access = try { engine.pdfAccess(file) } catch (_: PdfPasswordRequired) { null }
             signed = access?.signed == true
             if (access == null || access.protected) {
-                val stored = item ?: library.add(listOf(file), destinationFolder = folder).single()
+                val stored = stored()
                 if (access == null || (mode == SourceMode.PRINT && !access.canPrint)) return Outcome.Locked(stored, mode)
                 return prepareProtected(OpenDocument(stored.file, kind, access.pages, stored.id, access), access, mode)
             }
@@ -1677,7 +1678,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
         val count = engine.check(file, kind)
         val edit = if (mode == SourceMode.EDIT) engine.readEdits(file) else null
-        val stored = item ?: library.add(listOf(file), destinationFolder = folder).first()
+        val stored = stored()
         val document = OpenDocument(stored.file, kind, count, stored.id, signed = signed)
         if (mode == SourceMode.EXTRACT) return Outcome.ChoosePages(document)
         if (mode == SourceMode.COMPRESS) return Outcome.ChooseCompression(document)

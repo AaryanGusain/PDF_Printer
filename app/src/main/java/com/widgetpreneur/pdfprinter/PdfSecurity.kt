@@ -66,14 +66,16 @@ internal val PDDocument.rights: Set<PdfRight> get() = currentAccessPermission.ru
     }
 }
 
+/** A [password] that is given is always tried on the file itself. */
 internal fun PdfEngine.pdfAccess(file: File, password: String? = null): PdfAccess =
-    (if (password == null) load(file) else load(file, password)).use { pdf ->
-        val permission = pdf.currentAccessPermission
-        if (pdf.numberOfPages == 0) throw FileProblem("This PDF has no pages.")
-        PdfAccess(pdf.numberOfPages, pdf.isEncrypted, permission.isOwnerPermission,
-            permission.canPrint() && (permission.isOwnerPermission || permission.canPrintFaithful()),
-            pdf.rights, pdf.signatureDictionaries.isNotEmpty())
-    }
+    if (password == null) access(file) else load(file, password).use { it.access() }
+
+internal fun PDDocument.access(): PdfAccess {
+    val permission = currentAccessPermission
+    if (numberOfPages == 0) throw FileProblem("This PDF has no pages.")
+    return PdfAccess(numberOfPages, isEncrypted, permission.isOwnerPermission,
+        permission.canPrint() && (permission.isOwnerPermission || permission.canPrintFaithful()), rights, signatureDictionaries.isNotEmpty())
+}
 
 /** Encrypts a changed PDF with the key it was opened with. Its passwords and limits stay as they are, and nobody needs to know them. */
 private class SameProtection(opened: SecurityHandler) : SecurityHandler() {

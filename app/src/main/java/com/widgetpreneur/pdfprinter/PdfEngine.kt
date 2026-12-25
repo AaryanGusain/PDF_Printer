@@ -97,9 +97,17 @@ data class EditSource(
 class PdfEngine(context: Context) {
     private val cache = context.cacheDir
     private val library = DocumentLibrary(context.applicationContext)
-    private data class PreviewInfo(
-        val pages: Int, val hasMarkup: Boolean, val hasAnnotations: Boolean, val hasNotes: Boolean, val hasAddedText: Boolean, val protected: Boolean,
-    )
+
+    /** What lies on the pages besides their own content. */
+    private class PageExtras(val markup: Boolean, val annotations: Boolean, val notes: Boolean, val addedText: Boolean)
+
+    /** What a PDF told when it was read with [password]. */
+    private class PdfFacts(val password: String?, val access: PdfAccess, private val found: Result<PageExtras>) {
+        val complete get() = found.isSuccess
+        val extras: PageExtras get() = found.getOrThrow()
+    }
+
+    private class KnownPdf { var facts: PdfFacts? = null }
 
     /** What a picture of a page is for: to read it, to lie under the text boxes that are being edited, or to recognize the words of a scan. */
     private enum class PageView { READ, EDIT, SCAN }
@@ -109,11 +117,13 @@ class PdfEngine(context: Context) {
     internal fun rememberPassword(file: File, password: String) { credentials[previewKey(file)] = password }
     internal fun forgetPassword(file: File) {
         val prefix = file.path + ":"
-        credentials.keys.filter { it.startsWith(prefix) }.forEach { credentials.remove(it) }
-        previewInfoCache.remove(previewKey(file))
+        credentials.keys.filter { it.startsWith(prefix) }.forEach {
+            credentials.remove(it)
+            knownPdfs.remove(it)
+        }
     }
-    internal fun forgetPasswords() { credentials.clear(); previewInfoCache.evictAll() }
-    private val previewInfoCache = LruCache<String, PreviewInfo>(5)
+    internal fun forgetPasswords() { credentials.clear(); knownPdfs.evictAll() }
+    private val knownPdfs = LruCache<String, KnownPdf>(12)
     private val markupPreviews = object : LruCache<String, File>(2) {
         override fun entryRemoved(evicted: Boolean, key: String, oldValue: File, newValue: File?) {
             oldValue.parentFile?.deleteRecursively()
@@ -161,11 +171,11 @@ class PdfEngine(context: Context) {
     internal fun ocrThumbnail(file: File, page: Int): Bitmap = showPage(file, page, 2300, PageView.SCAN)
 
     private fun showPage(file: File, index: Int, maximum: Int, view: PageView, forOutput: Boolean = false): Bitmap {
-        val info = try { previewInfo(file) } catch (_: FileProblem) { null }
-        if (info?.protected != true) return previewRenderer(file, info, view, forOutput).use { renderPage(it, index, maximum) }
+        val facts = try { facts(file) } catch (_: FileProblem) { null }
+        if (facts?.access?.protected != true) return previewRenderer(file, facts, view, forOutput).use { renderPage(it, index, maximum) }
         // Files that only restrict changes open without a password on every Android version.
         if (passwordFor(file).isNullOrEmpty() || android.os.Build.VERSION.SDK_INT >= 35) {
-            val native = try { previewRenderer(file, info, view) } catch (_: Exception) { null }
+            val native = try { previewRenderer(file, facts, view) } catch (_: Exception) { null }
             if (native != null) return native.use { renderPage(it, index, maximum) }
         }
         return load(file).use { pdf -> drawPage(pdf, index, maximum, view) }
@@ -216,22 +226,48 @@ class PdfEngine(context: Context) {
 
     private fun previewKey(file: File) = file.path + ":" + file.length() + ":" + file.lastModified()
 
-    private fun previewInfo(file: File): PreviewInfo {
-        val key = previewKey(file)
-        return previewInfoCache.get(key) ?: load(file).use { document ->
-            val pages = document.pages.toList()
-            PreviewInfo(pages.size, pages.any { page -> page.annotations.any { it.isLaterThanTheScan() } },
-                pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText },
-                document.isEncrypted).also { previewInfoCache.put(key, it) }
+    /**
+     * Reading a long PDF takes a second or more on many phones, so what it told is kept until the file or its password changes.
+     * Two pages that are shown at the same time wait for one reading instead of doing it twice.
+     */
+    private fun facts(file: File): PdfFacts {
+        val known = known(file)
+        return synchronized(known) {
+            val password = passwordFor(file)
+            known.facts?.takeIf { it.password == password } ?: load(file, password.orEmpty()).use { document ->
+                // Damaged notes don’t stop a file from opening. They are reported where the pages are shown or saved.
+                val extras = try { Result.success(document.extras()) } catch (failure: Exception) { Result.failure(failure) }
+                PdfFacts(password, document.access(), extras)
+            }.also { if (it.complete) known.facts = it }
         }
     }
 
-    private fun previewRenderer(file: File, info: PreviewInfo?, view: PageView, forOutput: Boolean = false): PdfRenderer {
+    private fun known(file: File): KnownPdf = previewKey(file).let { key ->
+        synchronized(knownPdfs) { knownPdfs.get(key) ?: KnownPdf().also { knownPdfs.put(key, it) } }
+    }
+
+    /** [copy] was made from [file] byte by byte, so it need not be read again. */
+    internal fun knowAlso(copy: File, file: File) {
+        val facts = known(file).let { known -> synchronized(known) { known.facts } }
+        if (facts != null && copy.length() == file.length()) known(copy).let { known -> synchronized(known) { known.facts = facts } }
+    }
+
+    private fun PDDocument.extras(): PageExtras {
+        val pages = pages.toList()
+        return PageExtras(pages.any { page -> page.annotations.any { it.isLaterThanTheScan() } },
+            pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText })
+    }
+
+    /** What the owner of a PDF allows, with the password it was opened with. */
+    internal fun access(file: File): PdfAccess = facts(file).access
+
+    private fun previewRenderer(file: File, facts: PdfFacts?, view: PageView, forOutput: Boolean = false): PdfRenderer {
         val password = passwordFor(file)?.takeIf(String::isNotEmpty)
-        val asSaved = info == null || when (view) {
-            PageView.READ -> !info.hasAnnotations
-            PageView.EDIT -> !info.hasAnnotations && !info.hasNotes
-            PageView.SCAN -> !info.hasMarkup && !info.hasAddedText
+        val extras = facts?.extras
+        val asSaved = extras == null || when (view) {
+            PageView.READ -> !extras.annotations
+            PageView.EDIT -> !extras.annotations && !extras.notes
+            PageView.SCAN -> !extras.markup && !extras.addedText
         }
         if (asSaved) return openRenderer(file, password)
         return synchronized(markupPreviews) {
@@ -259,7 +295,7 @@ class PdfEngine(context: Context) {
                     openRenderer(preview, password).also { markupPreviews.put(key, preview) }
                 } catch (failure: Exception) {
                     folder.deleteRecursively()
-                    if (forOutput || view == PageView.EDIT || info?.protected == true) throw failure
+                    if (forOutput || view == PageView.EDIT || facts?.access?.protected == true) throw failure
                     // Without room for the copy the pages can still be read. Only the annotations are missing, which a saved file must not hide.
                     openRenderer(file, password)
                 }
@@ -320,11 +356,12 @@ class PdfEngine(context: Context) {
         load(file).use { document ->
             if (!PdfUse.CONVERT.allowedBy(document.rights)) throw FileProblem("This PDF doesn’t allow exporting its pages.")
         }
-        val info = previewInfo(file)
-        return (if (info.protected) null else previewRenderer(file, info, PageView.READ, forOutput = true)).use { renderer ->
-            val width = max(2, info.pages.toString().length)
+        val facts = facts(file)
+        val pages = facts.access.pages
+        return (if (facts.access.protected) null else previewRenderer(file, facts, PageView.READ, forOutput = true)).use { renderer ->
+            val width = max(2, pages.toString().length)
             val prefix = cleanName(file.nameWithoutExtension, 150)
-            List(info.pages) { index ->
+            List(pages) { index ->
                 coroutineContext.ensureActive()
                 val image = if (renderer == null) showPage(file, index, 2200, PageView.READ, forOutput = true) else renderPage(renderer, index, 2200)
                 val suffix = (index + 1).toString().padStart(width, '0')

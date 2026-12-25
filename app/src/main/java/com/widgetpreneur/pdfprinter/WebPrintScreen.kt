@@ -60,10 +60,15 @@ internal fun printableWebAddress(value: String): Uri? {
     return uri.takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() && it.userInfo.isNullOrEmpty() }
 }
 
-class WebPrintSession(address: String = "") {
+/** Browsers share a page as a text that is nothing but its address. */
+internal fun sharedWebAddress(text: String): String? =
+    text.trim().takeIf { "://" in it || it.startsWith("www.", ignoreCase = true) }?.let(::printableWebAddress)?.toString()
+
+/** With an address in [page] the page opens at once. Otherwise people type one first. */
+class WebPrintSession(address: String = "", page: String? = null) {
     var address by mutableStateOf(address)
     /** The page on show. Following a link changes it, and rotating the phone opens it again. */
-    var page by mutableStateOf<String?>(null)
+    var page by mutableStateOf(page)
 }
 
 /**

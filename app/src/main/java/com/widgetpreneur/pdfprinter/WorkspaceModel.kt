@@ -289,7 +289,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private val searchCache = LruCache<String, PdfTextIndex>(3)
     private val inbox = IncomingShares(application, library, engine)
     private val queuedShares = mutableStateListOf<SharedBatch>()
-    private var sharedTextDraft by mutableStateOf<TextPdfDraft?>(null)
+    /** The tool for a text or a web page that another app shared. */
+    private var sharedTool by mutableStateOf<Route?>(null)
     /** Open screens with unfinished work that made room for My Files after the plan ended. They come back together with the plan. */
     private var setAside by mutableStateOf<List<Route>>(emptyList())
     private val unfinished: Route? get() = (setAside + routes).lastOrNull { it.unsaved }
@@ -302,7 +303,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private val shareNotice: String? get() {
         val names = queuedShares.flatMap { it.files }.map { it.name }
         val waiting = when {
-            names.isEmpty() -> if (sharedTextDraft == null) return null else "Your shared text is"
+            names.isEmpty() -> when (sharedTool) {
+                null -> return null
+                is Route.WebPrint -> "Your shared web page is"
+                else -> "Your shared text is"
+            }
             names.size == 1 -> names.single() + " is"
             else -> names.first() + (if (names.size == 2) " and 1 more file are" else " and ${names.size - 1} more files are")
         }
@@ -607,7 +612,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun receiveSharedText(text: String, subject: String?) {
         if (text.isBlank()) return
-        sharedTextDraft = TextPdfDraft(text.take(100_000), subject?.take(155)?.takeIf(String::isNotBlank) ?: "Shared text", paper = paper)
+        val address = sharedWebAddress(text)
+        sharedTool = if (address != null) Route.WebPrint(WebPrintSession(address, page = address))
+            else Route.CreateTextPdf(TextPdfDraft(text.take(100_000), subject?.take(155)?.takeIf(String::isNotBlank) ?: "Shared text", paper = paper))
         deliverNextShare()
     }
 
@@ -616,9 +623,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         if (!inboxRestored || phase != SessionPhase.WORKSPACE || job != null || pendingMode != null || awaitingExportDestination ||
             intakeJobs.isNotEmpty() || error != null) return
 
-        sharedTextDraft?.let { draft ->
-            sharedTextDraft = null
-            push(Route.CreateTextPdf(draft))
+        sharedTool?.let { tool ->
+            sharedTool = null
+            push(tool)
             return
         }
         if (queuedShares.isEmpty()) return

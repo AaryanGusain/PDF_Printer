@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import android.content.Intent
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -7,15 +8,15 @@ import android.webkit.WebView
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.After
-import org.junit.Assert.*
-import org.junit.Test
-import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
 
 /** Prints pages that a small server on the phone itself provides. */
 @RunWith(AndroidJUnit4::class)
@@ -189,6 +190,30 @@ class WebPageTest : WorkspaceTest() {
         home {
             load("/")
             compose.waitUntil("The button is active", 25_000) { compose.onAllNodes(printable).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
+    /** What a browser sends when a page is shared. */
+    private fun share(text: String) = onActivity {
+        it.startActivity(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, "Ferry times"))
+    }
+
+    @Test fun aSharedAddressOpensThePageItself() {
+        pages["/ferry"] = 0L to "<html><body><h1>The ferry leaves at 7:40</h1></body></html>"
+        home {
+            share("$address/ferry\n")
+            waitUntilPrintable("The ferry leaves at 7:40")
+            visible("$address/ferry").assertIsDisplayed()
+        }
+    }
+
+    @Test fun aSharedTextWithAnAddressInItStaysAText() = home {
+        for (text in listOf("Ferry times: $address/ferry", "Meet at 7.40", "ferry.times")) {
+            share(text)
+            assertEquals(text, arrived<Route.CreateTextPdf>().draft.text)
+            described("Back").performClick()
+            visible("Scan document")
         }
     }
 

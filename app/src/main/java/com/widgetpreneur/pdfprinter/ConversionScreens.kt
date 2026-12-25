@@ -147,7 +147,7 @@ fun ConversionSetupScreen(draft: ImagePdfDraft, engine: PdfEngine, addPhotos: ()
 internal fun <T> SettingChoices(title: String, options: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
     Text(title, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        options.forEach { option -> FilterChip(option == selected, { choose(option) }, { Text(label(option)) }) }
+        options.forEach { option -> ChoiceChip(option == selected, { choose(option) }, { Text(label(option)) }) }
     }
 }
 

@@ -369,7 +369,7 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SignatureMode.entries.forEach {
-                FilterChip(selected = draft.mode == it, onClick = { draft.mode = it; error = null }, label = { Text(it.label) })
+                ChoiceChip(selected = draft.mode == it, onClick = { draft.mode = it; error = null }, label = { Text(it.label) })
             }
         }
         when (draft.mode) {

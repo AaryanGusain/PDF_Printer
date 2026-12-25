@@ -10,7 +10,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -92,7 +91,7 @@ private fun DeviceAddressDialog(onClose: () -> Unit, add: (NetworkDeviceKind, St
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (option in NetworkDeviceKind.entries) {
-                FilterChip(kind == option, { kind = option }, { Text(option.label) })
+                ChoiceChip(kind == option, { kind = option }, { Text(option.label) })
             }
         }
         OutlinedTextField(address, { address = it.take(600) }, label = { Text("Device address") },
@@ -128,8 +127,8 @@ internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceRead
             is DeviceReading.Scanner -> {
                 SectionLabel(reading.options.title)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (reading.options.flatbed != null) FilterChip(!feeder, { feeder = false }, { Text("Flatbed") })
-                    if (reading.options.feeder != null) FilterChip(feeder, { feeder = true }, { Text("Document feeder") })
+                    if (reading.options.flatbed != null) ChoiceChip(!feeder, { feeder = false }, { Text("Flatbed") })
+                    if (reading.options.feeder != null) ChoiceChip(feeder, { feeder = true }, { Text("Document feeder") })
                 }
                 val options = reading.options.choose(feeder)
                 if (options != null) {

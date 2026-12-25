@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +56,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -204,6 +205,11 @@ internal fun AppDialog(
         Column(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier, Arrangement.spacedBy(8.dp), content = content)
     }, properties = DialogProperties(dismissOnClickOutside = closeOutside, decorFitsSystemWindows = false))
 }
+
+/** One of a few choices. The tick shows the chosen one also to people who can’t tell the colors apart. */
+@Composable
+internal fun ChoiceChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit) = FilterChip(selected, onClick, label,
+    leadingIcon = if (selected) ({ Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null)
 
 /**
  * One tap counts on one page only. After [page] changes, touches are ignored for as long as a double tap takes, because the second

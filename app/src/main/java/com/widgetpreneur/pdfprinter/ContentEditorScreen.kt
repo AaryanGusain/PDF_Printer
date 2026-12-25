@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -139,8 +138,8 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!images, onClick = { images = false }, label = { Text("Text") })
-            FilterChip(images, onClick = { images = true }, label = { Text("Images") })
+            ChoiceChip(!images, onClick = { images = false }, label = { Text("Text") })
+            ChoiceChip(images, onClick = { images = true }, label = { Text("Images") })
         }
 
     }, page = { room ->

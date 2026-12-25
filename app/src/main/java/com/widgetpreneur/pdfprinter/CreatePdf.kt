@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -61,7 +60,7 @@ fun CreateTextPdfScreen(draft: TextPdfDraft, submit: () -> Unit) {
             SectionLabel("Paper")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (paper in PdfPaper.entries)
-                    FilterChip(draft.paper == paper, { draft.paper = paper }, { Text(paper.label) })
+                    ChoiceChip(draft.paper == paper, { draft.paper = paper }, { Text(paper.label) })
             }
         }
         val label = when {

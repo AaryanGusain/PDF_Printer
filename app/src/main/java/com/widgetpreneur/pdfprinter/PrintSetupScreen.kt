@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -219,28 +218,28 @@ internal fun PrintOptionsDialog(setup: PrintSetup, draft: PrintOptionsDraft) {
         }
         Text("Paper", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!setup.photos) FilterChip(edited.paper == null, { draft.options = edited.copy(paper = null) }, { Text("Original") })
+            if (!setup.photos) ChoiceChip(edited.paper == null, { draft.options = edited.copy(paper = null) }, { Text("Original") })
             for (paper in PdfPaper.entries)
-                FilterChip(edited.paper == paper, { draft.options = edited.copy(paper = paper) }, { Text(paper.label) })
+                ChoiceChip(edited.paper == paper, { draft.options = edited.copy(paper = paper) }, { Text(paper.label) })
         }
         Text("Orientation", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (option in PrintRotation.entries)
-                FilterChip(edited.orientation == option, { draft.options = edited.copy(orientation = option) }, { Text(option.label) })
+                ChoiceChip(edited.orientation == option, { draft.options = edited.copy(orientation = option) }, { Text(option.label) })
         }
         Text(if (setup.photos) "Photos per sheet" else "Pages per sheet", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (number in listOf(1, 2, 4))
-                FilterChip(edited.perSheet == number, { draft.options = edited.copy(perSheet = number) }, { Text(number.toString()) })
+                ChoiceChip(edited.perSheet == number, { draft.options = edited.copy(perSheet = number) }, { Text(number.toString()) })
         }
         Text("Margins", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (margin in PdfMargin.entries)
-                FilterChip(edited.margin == margin, { draft.options = edited.copy(margin = margin) }, { Text(margin.label) })
+                ChoiceChip(edited.margin == margin, { draft.options = edited.copy(margin = margin) }, { Text(margin.label) })
         }
         Text("Size on paper", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (fit in PrintFit.entries) FilterChip(edited.fit == fit, { draft.options = edited.copy(fit = fit) }, { Text(fit.label) })
+            for (fit in PrintFit.entries) ChoiceChip(edited.fit == fit, { draft.options = edited.copy(fit = fit) }, { Text(fit.label) })
         }
     }
 }
@@ -281,7 +280,7 @@ private fun PhotoOptionsDialog(setup: PrintSetup, draft: PhotoDraft, model: Work
             else "Adjustments apply to this photo only.",
             style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(draft.cropping, { draft.cropping = !draft.cropping }, { Text("Crop") })
+            ChoiceChip(draft.cropping, { draft.cropping = !draft.cropping }, { Text("Crop") })
             TextButton(onClick = { draft.settings = settings.copy(crop = PhotoPrintSettings().crop) }) { Text("Reset crop") }
             TextButton(onClick = { draft.turns = (draft.turns + 1) % 4 }) { Text("Rotate 90°") }
         }
@@ -298,7 +297,7 @@ private fun PhotoOptionsDialog(setup: PrintSetup, draft: PhotoDraft, model: Work
         Text("Filter", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (tone in PhotoTone.entries)
-                FilterChip(settings.tone == tone, { draft.settings = settings.copy(tone = tone) }, { Text(tone.label) })
+                ChoiceChip(settings.tone == tone, { draft.settings = settings.copy(tone = tone) }, { Text(tone.label) })
         }
         if (several) OutlinedButton(draft::useForAll, Modifier.fillMaxWidth(), enabled = !draft.sameForAll) { Text("Use for all photos") }
     }

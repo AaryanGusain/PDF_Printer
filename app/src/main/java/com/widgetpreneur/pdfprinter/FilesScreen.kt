@@ -77,7 +77,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             }
             item("filters") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (option in FileFilter.entries) FilterChip(filter == option, {
+                    for (option in FileFilter.entries) ChoiceChip(filter == option, {
                         filter = option
                         returnToRoot()
                     }, { Text(option.label) })

@@ -374,6 +374,12 @@ class LostWorkTest {
         val document = OpenDocument(source, FileKind.PDF, 2)
         home { model ->
             scenario?.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            // Compose waits forever for the next frame of a screen that the rotation has just replaced.
+            compose.waitUntil(10_000) {
+                var turned = false
+                scenario?.onActivity { turned = it.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE }
+                turned
+            }
             compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode().size.let { it.width > it.height } }
             val density = app.resources.displayMetrics.density
             for ((page, route) in listOf(

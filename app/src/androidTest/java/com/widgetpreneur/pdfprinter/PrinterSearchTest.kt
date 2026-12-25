@@ -44,8 +44,12 @@ class PrinterSearchTest : WorkspaceTest() {
 
     @Test fun inFlightModeNoPrinterIsFoundAndNothingOpensByItself() {
         val connected = onWifi()
+        // A phone can be set up to stay on Wi-Fi in flight mode, so the Wi-Fi is switched off as well.
+        shell("svc wifi disable")
         shell("cmd connectivity airplane-mode enable")
         try {
+            // Until the network is really gone, Android still names printers from before.
+            compose.waitUntil("The phone is offline", 30_000) { !onWifi() }
             introduction {
                 val end = System.currentTimeMillis() + 14_000
                 while (System.currentTimeMillis() < end) {
@@ -62,6 +66,7 @@ class PrinterSearchTest : WorkspaceTest() {
             }
         } finally {
             shell("cmd connectivity airplane-mode disable")
+            if (connected) shell("svc wifi enable")
             // The other tests need the network, and Android can take minutes to look for it again by itself.
             val end = System.currentTimeMillis() + 60_000
             while (connected && !onWifi() && System.currentTimeMillis() < end) { shell("cmd wifi start-scan"); Thread.sleep(3_000) }

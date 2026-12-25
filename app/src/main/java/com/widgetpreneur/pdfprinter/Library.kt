@@ -168,7 +168,22 @@ class DocumentLibrary(private val context: Context) {
 
     suspend fun filesInBatch(id: String): List<LibraryFile> = lock.withLock { listBatch(File(root, id)) }
 
-    suspend fun add(sources: List<File>, batchId: String = UUID.randomUUID().toString(), destinationFolder: String? = null): List<LibraryFile> = lock.withLock {
+    suspend fun add(sources: List<File>, batchId: String = UUID.randomUUID().toString(), destinationFolder: String? = null): List<LibraryFile> =
+        lock.withLock { store(sources, batchId, LibraryPlacement(folderId = destinationFolder)) }
+
+    /**
+     * Keeps a changed copy next to its original. Its name says only what was done last, because a name that grows with
+     * each tool is soon cut off. My Files shows the rest.
+     */
+    suspend fun addCopy(copy: File, original: String?, title: String, change: FileChange): LibraryFile = lock.withLock {
+        val known = original?.let { catalog.read().placements[it] } ?: LibraryPlacement()
+        val base = known.base ?: title
+        store(listOf(copy), UUID.randomUUID().toString(),
+            LibraryPlacement(folderId = known.folderId, base = base, changes = (known.changes + change).distinct()),
+            cleanName(base, 160) + " " + change.word).single()
+    }
+
+    private suspend fun store(sources: List<File>, batchId: String, placement: LibraryPlacement, title: String? = null): List<LibraryFile> {
         if (sources.isEmpty()) throw FileProblem("Choose at least one file.")
         root.makeDirectory()
         val stage = File(root, ".$batchId")
@@ -176,9 +191,11 @@ class DocumentLibrary(private val context: Context) {
         if (target.isDirectory) {
             val committed = listBatch(target)
             if (committed.isEmpty()) throw FileProblem("The previously saved file is no longer in My Files.")
-            return@withLock committed
+            return committed
         }
         val savedAt = System.currentTimeMillis()
+        val state = catalog.read()
+        val taken = list().filter { state.placements[it.id]?.trashedAt == null }.mapTo(hashSetOf()) { it.file.name.lowercase(Locale.ROOT) }
         try {
             val added = sources.map { source ->
                 coroutineContext.ensureActive()
@@ -186,22 +203,23 @@ class DocumentLibrary(private val context: Context) {
                 if (!source.isFile) throw FileProblem("A selected file is no longer available.")
                 val id = UUID.randomUUID().toString()
                 val folder = File(stage, id).apply { makeDirectory() }
-                val base = cleanName(source.nameWithoutExtension).ifEmpty { "Document" }
-                val name = base + "." + source.extension.lowercase(Locale.ROOT)
+                val base = cleanName(title ?: source.nameWithoutExtension).ifEmpty { "Document" }
+                val extension = "." + source.extension.lowercase(Locale.ROOT)
+                // Two files with one name could not be told apart in a list.
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base + extension else "$base ($it)$extension" }
+                    .first { taken.add(it.lowercase(Locale.ROOT)) }
                 val copy = File(folder, name)
                 copyFile(source, copy)
                 copy.setLastModified(savedAt)
                 LibraryFile(id, File(File(target, id), name), type)
             }
             coroutineContext.ensureActive()
-            if (destinationFolder != null) {
-                val state = catalog.read()
-                if (state.folders.none { it.id == destinationFolder }) throw FileProblem("This folder is no longer available.")
-                val assigned = added.associate { it.id to LibraryPlacement(folderId = destinationFolder) }
-                catalog.write(state.copy(placements = state.placements + assigned))
+            if (placement != LibraryPlacement()) {
+                if (placement.folderId != null && state.folders.none { it.id == placement.folderId }) throw FileProblem("This folder is no longer available.")
+                catalog.write(state.copy(placements = state.placements + added.associate { it.id to placement }))
             }
             if (!stage.renameTo(target)) throw FileProblem("Couldn’t save the files. Check available storage.")
-            added
+            return added
         } finally {
             if (stage.exists()) stage.deleteRecursively()
         }
@@ -215,6 +233,9 @@ class DocumentLibrary(private val context: Context) {
         if (item.file.name != target.name && !item.file.renameTo(target)) {
             throw FileProblem("Couldn’t rename this file.")
         }
+        val state = catalog.read()
+        val known = state.placements[id]
+        if (known?.base != null) catalog.write(state.copy(placements = state.placements + (id to known.copy(base = null))))
     }
 
     suspend fun delete(id: String): Unit = lock.withLock {

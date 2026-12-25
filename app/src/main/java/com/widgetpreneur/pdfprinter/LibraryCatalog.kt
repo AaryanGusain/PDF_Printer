@@ -8,7 +8,20 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 data class LibraryFolder(val id: String, val name: String)
-data class LibraryPlacement(val folderId: String? = null, val favorite: Boolean = false, val trashedAt: Long? = null)
+/** What a tool did to a copy. [word] ends its name. */
+enum class FileChange(val word: String) {
+    EDITED("Edited"), MARKED_UP("Marked Up"), FILLED("Filled"), PROTECTED("Protected"), REDACTED("Redacted"),
+    SEARCHABLE("Searchable"), COMPRESSED("Compressed"), EXTRACTED("Extracted")
+}
+data class LibraryPlacement(
+    val folderId: String? = null, val favorite: Boolean = false, val trashedAt: Long? = null,
+    /** The name of a copy without the word that its tool added. Null once people have named it themselves. */
+    val base: String? = null,
+    /** Everything that was done since the original, in this order. */
+    val changes: List<FileChange> = emptyList(),
+) {
+    val changeLabel: String? get() = changes.joinToString(", ") { it.word.lowercase() }.replaceFirstChar(Char::uppercase).ifEmpty { null }
+}
 data class LibrarySnapshot(
     val files: List<LibraryFile> = emptyList(),
     val folders: List<LibraryFolder> = emptyList(),
@@ -43,7 +56,9 @@ internal class LibraryCatalog(root: File) {
                 for (id in records.keys()) {
                     val record = records.getJSONObject(id)
                     put(id, LibraryPlacement(record.optString("folder").takeIf(String::isNotEmpty),
-                        record.optBoolean("favorite"), record.optLong("trashed").takeIf { it > 0 }))
+                        record.optBoolean("favorite"), record.optLong("trashed").takeIf { it > 0 },
+                        record.optString("base").takeIf(String::isNotEmpty),
+                        record.optString("changes").split(',').mapNotNull { name -> FileChange.entries.firstOrNull { it.name == name } }))
                 }
             })
         } catch (_: org.json.JSONException) {
@@ -58,7 +73,8 @@ internal class LibraryCatalog(root: File) {
         for ((id, record) in catalog.placements) {
             if (record == LibraryPlacement()) continue
             placements.put(id, JSONObject().put("folder", record.folderId).put("favorite", record.favorite)
-                .put("trashed", record.trashedAt))
+                .put("trashed", record.trashedAt).put("base", record.base)
+                .put("changes", record.changes.joinToString(",") { it.name }.ifEmpty { null }))
         }
         val bytes = JSONObject().put("folders", folders).put("files", placements).toString().toByteArray()
         val stream = try { file.startWrite() }

@@ -410,9 +410,9 @@ class WorkspaceFlowTest {
                 compose.onNodeWithContentDescription("Previous match").performClick()
                 visible("1 of 2 matches").assertIsDisplayed()
                 visible("Save searchable PDF").performClick()
-                visible("$title Marked Up Searchable").assertIsDisplayed()
+                visible("$title Searchable").assertIsDisplayed()
                 runBlocking {
-                    val output = library.files().single { it.title == "$title Marked Up Searchable" }
+                    val output = library.files().single { it.title == "$title Searchable" }
                     val engine = PdfEngine(app)
                     engine.load(output.file).use { pdf ->
                         check(pdf.getPage(0).annotations.map { it.subtype } == listOf("Highlight", "Ink", "Text"))
@@ -455,8 +455,8 @@ class WorkspaceFlowTest {
                             .any { androidx.compose.ui.semantics.SemanticsProperties.Disabled !in it.config }
                 }
                 visible("Save edited copy").performClick()
-                visible("$title Content Edited").assertIsDisplayed()
-                val revised = runBlocking { library.files().single { it.title == "$title Content Edited" } }
+                visible("$title Edited").assertIsDisplayed()
+                val revised = runBlocking { library.files().single { it.title == "$title Edited" } }
                 PdfEngine(app).load(revised.file).use {
                     check("Quarterly invoice" in com.tom_roush.pdfbox.text.PDFTextStripper().getText(it))
                 }
@@ -560,7 +560,7 @@ class WorkspaceFlowTest {
                 visible("Saved to My Files as “$title Protected.pdf”").assertIsDisplayed()
                 visible("Password protected").assertIsDisplayed()
                 // Closed and opened again, it asks for the password.
-                repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
+                compose.onNodeWithContentDescription("Back").performClick()
                 visible("$title Protected").performClick()
                 visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement("wrong-value")
@@ -585,9 +585,9 @@ class WorkspaceFlowTest {
                 visible("1 area marked").assertIsDisplayed()
                 visible("Save redacted copy").performClick()
                 visible("Apply and save").performClick()
-                visible("Saved to My Files as “$title Protected Redacted.pdf”").assertIsDisplayed()
-                repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
-                visible("$title Protected Redacted").performClick()
+                visible("Saved to My Files as “$title Redacted.pdf”").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back").performClick()
+                visible("$title Redacted").performClick()
                 visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement(password)
                 visible("Unlock PDF").performClick()
@@ -595,7 +595,7 @@ class WorkspaceFlowTest {
                 visible("Page 1 of 2").assertIsDisplayed()
             }
             runBlocking {
-                val protected = library.files().single { it.title == "$title Protected Redacted" }
+                val protected = library.files().single { it.title == "$title Redacted" }
                 val engine = PdfEngine(app)
                 check(runCatching { engine.pdfAccess(protected.file) }.exceptionOrNull() is PdfPasswordRequired)
                 engine.load(protected.file, password).use {

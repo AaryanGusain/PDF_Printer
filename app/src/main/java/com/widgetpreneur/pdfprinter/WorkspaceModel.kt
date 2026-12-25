@@ -208,7 +208,6 @@ class EditorState(source: EditSource) {
     val canOrganize = source.canOrganize
     var pages by mutableStateOf(source.pages)
     var selectedSource by mutableStateOf(source.pages.first().source)
-    var lastSaved by mutableStateOf(source.pages)
     internal var removed by mutableStateOf<List<RemovedPage>>(emptyList())
     /** Text that is being typed, and text that still needs its place on the page. */
     internal var dialog by mutableStateOf<Draft<PdfNote?>?>(null)
@@ -219,7 +218,7 @@ class EditorState(source: EditSource) {
     internal var style by mutableStateOf(TextBoxStyle())
     val currentIndex get() = pages.indexOfFirst { it.source == selectedSource }.coerceAtLeast(0)
     val current get() = pages[currentIndex]
-    val dirty get() = pages != lastSaved
+    val dirty get() = pages != initial
 
     fun select(index: Int) { pages.getOrNull(index)?.let { selectedSource = it.source } }
 
@@ -905,14 +904,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Protecting PDF…", {
             val folder = library.scratch()
             try {
-                val suffix = if (document.security == null) " Protected.pdf" else " New Password.pdf"
-                val target = File(folder, cleanName(document.title, 148) + suffix)
+                val target = File(folder, "Protected.pdf")
                 engine.saveProtectedCopy(document.file, target, password)
-                openWith(library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single(), password)
+                openWith(library.addCopy(target, document.id, document.title, FileChange.PROTECTED), password)
             } finally { folder.deleteRecursively() }
         }) { saved ->
-            pop()
-            openSaved(saved, if (document.security == null) SavedFile.PROTECTED else SavedFile.NEW_PASSWORD, page = pageBeingRead(document))
+            openCopy(saved, document, if (document.security == null) SavedFile.PROTECTED else SavedFile.NEW_PASSWORD, page = pageBeingRead(document))
         }
     }
 
@@ -921,16 +918,15 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Creating redacted PDF…", {
             val folder = library.scratch()
             try {
-                val target = File(folder, cleanName(document.title, 148) + " Redacted.pdf")
+                val target = File(folder, "Redacted.pdf")
                 engine.saveRedactedCopy(document.file, target, marks)
                 val password = engine.passwordFor(document.file)
-                val saved = library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single()
+                val saved = library.addCopy(target, document.id, document.title, FileChange.REDACTED)
                 if (document.security?.protected == true && !password.isNullOrEmpty()) openWith(saved, password)
                 else OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
             } finally { folder.deleteRecursively() }
         }) { saved ->
-            pop()
-            openSaved(saved, SavedFile.COPY, page = session.page)
+            openCopy(saved, document, page = session.page)
         }
     }
 
@@ -974,8 +970,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val pages = session.pages
         val page = session.currentIndex
         perform("Saving edited copy…", { saveEditedCopy(document, pages) to PdfContentSession(library.draftFolder()) }) { (saved, content) ->
-            session.lastSaved = pages
-            openSaved(saved, SavedFile.COPY, page = page)
+            openCopy(saved, document, page = page)
             push(Route.ContentEdit(saved, content.starting(page, at)))
         }
     }
@@ -1011,8 +1006,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     /** Puts a changed copy in My Files. The copy of a protected PDF has the same protection, and stays open without asking for the password again. */
-    private suspend fun keepCopy(original: OpenDocument, copy: File, pages: Int = original.pages): OpenDocument {
-        val saved = library.add(listOf(copy)).single()
+    private suspend fun keepCopy(original: OpenDocument, copy: File, change: FileChange, pages: Int = original.pages): OpenDocument {
+        val saved = library.addCopy(copy, original.id, original.title, change)
         engine.passwordFor(original.file)?.let { engine.rememberPassword(saved.file, it) }
         return OpenDocument(saved.file, FileKind.PDF, pages, saved.id, original.security?.copy(pages = pages))
     }
@@ -1022,12 +1017,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Saving edited PDF…", {
             val scratch = library.scratch()
             try {
-                val output = File(scratch, cleanName(document.title, 150) + " Content Edited.pdf")
-                keepCopy(document, engine.saveContentChanges(document.file, output, changes))
+                val output = File(scratch, "Edited.pdf")
+                keepCopy(document, engine.saveContentChanges(document.file, output, changes), FileChange.EDITED)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            pop()
-            openSaved(saved, SavedFile.COPY, page = session.page)
+            openCopy(saved, document, page = session.page)
         }
     }
 
@@ -1057,12 +1051,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Saving marked-up copy…", {
             val scratch = library.scratch()
             try {
-                val output = File(scratch, cleanName(document.title, 150) + " Marked Up.pdf")
-                keepCopy(document, engine.saveMarkup(document.file, output, marks))
+                val output = File(scratch, "Marked Up.pdf")
+                keepCopy(document, engine.saveMarkup(document.file, output, marks), FileChange.MARKED_UP)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            pop()
-            openSaved(saved, SavedFile.COPY, page = session.page)
+            openCopy(saved, document, page = session.page)
         }
     }
 
@@ -1082,11 +1075,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Saving searchable PDF…", {
             val scratch = library.scratch()
             try {
-                val output = File(scratch, cleanName(document.title, 150) + " Searchable.pdf")
-                keepCopy(document, engine.makeSearchable(document.file, output, index))
+                val output = File(scratch, "Searchable.pdf")
+                keepCopy(document, engine.makeSearchable(document.file, output, index), FileChange.SEARCHABLE)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            openSaved(saved, SavedFile.COPY, page = pageBeingRead(document))
+            openCopy(saved, document, page = pageBeingRead(document))
         }
     }
 
@@ -1096,19 +1089,17 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Saving filled copy…", {
             val scratch = library.scratch()
             try {
-                val output = File(scratch, cleanName(document.title, 155) + " Filled.pdf")
-                keepCopy(document, engine.saveFill(document.file, output, fields, marks))
+                val output = File(scratch, "Filled.pdf")
+                keepCopy(document, engine.saveFill(document.file, output, fields, marks), FileChange.FILLED)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            pop()
-            openSaved(saved, SavedFile.COPY, page = session.page)
+            openCopy(saved, document, page = session.page)
         }
     }
 
     fun exportEditable(document: OpenDocument, format: ExportFormat) {
         perform("Converting to ${format.label}…", {
             val scratch = library.scratch()
-            if (route is Route.EditableFormats) pop()
             try {
                 val output = File(scratch, cleanName(document.title, 160) + "." + format.extension)
                 val recognized = engine.exportEditable(document.file, output, format)
@@ -1117,6 +1108,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }) { result ->
             rememberConversion(listOf(result.item.id))
             rememberOpened(result.item.id)
+            if (route is Route.EditableFormats) pop()
             push(result)
         }
     }
@@ -1132,16 +1124,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun saveEdit(document: OpenDocument, session: EditorState) {
         val pages = session.pages
         perform("Saving edited copy…", { saveEditedCopy(document, pages) }) { saved ->
-            session.lastSaved = pages
-            openSaved(saved, SavedFile.COPY, page = session.currentIndex)
+            openCopy(saved, document, page = session.currentIndex)
         }
     }
 
     private suspend fun saveEditedCopy(document: OpenDocument, pages: List<EditablePage>): OpenDocument {
         val scratch = library.scratch()
         return try {
-            val title = cleanName(document.title, 160) + " Edited.pdf"
-            keepCopy(document, engine.saveEdit(document.file, pages, File(scratch, title)), pages.size)
+            keepCopy(document, engine.saveEdit(document.file, pages, File(scratch, "Edited.pdf")), FileChange.EDITED, pages.size)
         } finally { scratch.deleteRecursively() }
     }
 
@@ -1176,9 +1166,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Extracting pages…", {
             val scratch = library.scratch()
             try {
-                val name = cleanName(document.title, 160) + " Extracted.pdf"
-                val result = engine.extractPages(document.file, pages, File(scratch, name))
-                keepCopy(document, result, pages.size)
+                val result = engine.extractPages(document.file, pages, File(scratch, "Extracted.pdf"))
+                keepCopy(document, result, FileChange.EXTRACTED, pages.size)
             } finally { scratch.deleteRecursively() }
         }) { result ->
             pop()
@@ -1193,16 +1182,15 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Compressing PDF…", {
             val scratch = library.scratch()
             try {
-                val output = File(scratch, cleanName(document.title, 160) + " Compressed.pdf")
+                val output = File(scratch, "Compressed.pdf")
                 var limit: CompressionLimit? = null
                 engine.compressPdf(document.file, output, level) { limit = it }
-                    ?.let { reduction -> keepCopy(document, output, document.pages) to reduction } to limit
+                    ?.let { reduction -> keepCopy(document, output, FileChange.COMPRESSED) to reduction } to limit
             } finally { scratch.deleteRecursively() }
         }) { (result, limit) ->
             if (result == null) choice.stopped(level, limit)
             else {
-                pop()
-                openSaved(result.first, SavedFile.COPY, result.second, page = pageBeingRead(document))
+                openCopy(result.first, document, reduction = result.second, page = pageBeingRead(document))
             }
         }
     }
@@ -1734,6 +1722,19 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         rememberOpened(document.id)
         rememberPdfPage(document, page)
         push(detail(document, reduction, officeNotes).copy(saved = saved))
+    }
+
+    /**
+     * Opens a changed copy in place of the tool that made it and of the version it was made from. Otherwise Back would lead
+     * through every older version. A scan that is not saved yet stays, because it exists nowhere else.
+     */
+    private fun openCopy(copy: OpenDocument, of: OpenDocument, saved: SavedFile = SavedFile.COPY, reduction: PdfSizeReduction? = null, page: Int = 0) {
+        while (true) {
+            val top = route ?: break
+            if (top.pdf != of.file || (top is Route.Detail && top.unsaved)) break
+            release(routes.removeAt(routes.lastIndex))
+        }
+        openSaved(copy, saved, reduction, page = page)
     }
 
     /** For a file that stays in the background, because the next step is already open. */

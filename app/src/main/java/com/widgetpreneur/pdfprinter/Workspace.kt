@@ -508,7 +508,7 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
                 if (model.recent.isNotEmpty()) TextButton(onClick = seeAll) { Text("See all") }
             }
             if (model.recent.isEmpty()) EmptyCard("No recent files", "Scan a document or open a file to get started.")
-            else model.recent.forEach { item -> FileRow(item, previewEngine = model.engine, onOpen = { model.open(item) }) }
+            else model.recent.forEach { item -> FileRow(item, changes = model.libraryState.placement(item.id).changeLabel, previewEngine = model.engine, onOpen = { model.open(item) }) }
         }
     }
 }
@@ -529,7 +529,7 @@ private val filePreviewDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedPar
 
 @Composable
 fun FileRow(item: LibraryFile, onOpen: () -> Unit, favorite: Boolean = false, selected: Boolean? = null,
-            detail: String? = null, previewEngine: PdfEngine? = null, menu: (@Composable (() -> Unit) -> Unit)? = null) {
+            detail: String? = null, changes: String? = null, previewEngine: PdfEngine? = null, menu: (@Composable (() -> Unit) -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(15.dp)
     Row(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)
@@ -563,7 +563,7 @@ fun FileRow(item: LibraryFile, onOpen: () -> Unit, favorite: Boolean = false, se
                 val date = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
                     .format(java.util.Date(item.file.lastModified()))
                 val format = ExportFormat.forFile(item.file)?.extension?.uppercase() ?: item.kind.label
-                Text(format + " · " + (detail ?: date), style = MaterialTheme.typography.bodySmall,
+                Text(listOfNotNull(format, changes, detail ?: date).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

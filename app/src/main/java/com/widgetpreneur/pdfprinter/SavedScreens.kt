@@ -294,7 +294,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
     private fun edit(route: Route.Edit): JSONObject = route.session.let { editor ->
         screen("edit", "document" to document(route.document), "canAnnotate" to editor.canAnnotate, "canOrganize" to editor.canOrganize,
             "initial" to editor.initial.map(::page).toJson(), "pages" to editor.pages.map(::page).toJson(),
-            "saved" to editor.lastSaved.map(::page).toJson(), "selected" to editor.selectedSource,
+            "selected" to editor.selectedSource,
             "removed" to editor.removed.map { json("index" to it.index, "page" to page(it.page)) }.toJson(), "style" to style(editor.style),
             "typing" to editor.dialog?.let { json("text" to it.text, "note" to it.subject?.let(::note)) },
             "placing" to editor.placement?.let { json("text" to it.text, "note" to it.existing?.let(::note)) })
@@ -489,7 +489,6 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
     private fun editor(value: JSONObject) = EditorState(EditSource(value.pages("initial"), value.getBoolean("canAnnotate"),
         value.getBoolean("canOrganize"))).apply {
             pages = value.pages("pages")
-            lastSaved = value.pages("saved")
             selectedSource = value.getInt("selected")
             removed = value.getJSONArray("removed").objects().map { RemovedPage(it.getInt("index"), page(it.getJSONObject("page"))) }
             style = style(value.getJSONObject("style"))

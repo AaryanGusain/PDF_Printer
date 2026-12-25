@@ -139,10 +139,10 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                         "Deleted " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it))
                     } else folderLabel
                     if (selecting) {
-                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, selected = item.id in selected, detail = detail,
+                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, selected = item.id in selected, detail = detail,
                             onOpen = { selected = if (item.id in selected) selected - item.id else selected + item.id })
                     } else {
-                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, detail = detail,
+                        FileRow(item, previewEngine = model.engine, favorite = location.favorite, changes = location.changeLabel, detail = detail,
                             onOpen = { if (filter == FileFilter.TRASH) { selected = setOf(item.id); selecting = true } else model.open(item) }) { close ->
                             if (filter == FileFilter.TRASH) {
                                 DropdownMenuItem(text = { Text("Restore") }, onClick = { close(); model.restoreFiles(setOf(item.id)) })

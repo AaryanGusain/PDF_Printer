@@ -26,6 +26,21 @@ class ContentAndPrintTest {
     private val work = DocumentLibrary(context).scratch()
     @After fun clean() { work.deleteRecursively() }
 
+    @Test fun autoTurnsThePaperTheWayThatPrintsPagesLarger() = runBlocking {
+        val upright = makeTextPdf(work.resolve("Upright.pdf"))
+        val wide = work.resolve("Wide.pdf").also { file -> PDDocument().use { pdf -> repeat(2) { pdf.addPage(PDPage(PDRectangle(792f, 612f))) }; pdf.save(file) } }
+        fun lies(source: File, perSheet: Int, orientation: PrintRotation = PrintRotation.AUTO): String {
+            val output = work.resolve("sheet.pdf")
+            runBlocking { engine.composePrintPdf(listOf(source), output, PrintLayout(PdfPaper.LETTER, orientation, perSheet = perSheet), listOf(0, 1)) }
+            return engine.load(output).use { it.getPage(0).mediaBox.run { if (width > height) "sideways" else "upright" } }
+        }
+        assertEquals("Two pages next to each other", "sideways", lies(upright, 2))
+        assertEquals("Two wide pages above each other", "upright", lies(wide, 2))
+        assertEquals(listOf("upright", "upright", "sideways", "sideways"), listOf(lies(upright, 1), lies(upright, 4), lies(wide, 1), lies(wide, 4)))
+        assertEquals("A choice counts", "upright", lies(upright, 2, PrintRotation.PORTRAIT))
+        assertTrue(read(work.resolve("sheet.pdf"), 1).let { "Quarterly report" in it && "Page two notes" in it })
+    }
+
     @Test fun rewritesExistingContentWithoutChangingTheOriginalOrOtherOccurrences() = runBlocking {
         val source = work.resolve("Before.pdf")
         val blue = png("Replacement.png", Color.BLUE)

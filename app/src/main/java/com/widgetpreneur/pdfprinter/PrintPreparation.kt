@@ -78,7 +78,7 @@ internal suspend fun PdfEngine.composePrintPdf(
             val paper = options.copy(paper = options.paper ?: PdfPaper.usual())
             // The first photo of the whole job decides, also when only a later sheet is laid out.
             layoutPhotosForPrint(pictures, output, if (options.orientation != PrintRotation.AUTO) paper
-                else paper.copy(orientation = photoOrientation(pictures.photo(selected.first()), paper)), jobPages)
+                else photoSize(pictures.photo(selected.first())).let { (width, height) -> paper.turnedFor(width, height) }, jobPages)
         }
         else -> throw FileProblem("Convert this document to PDF before printing.")
     }
@@ -99,7 +99,7 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
     for (batch in original.chunked(options.perSheet)) {
         coroutineContext.ensureActive()
         val reference = batch.first().second
-        val sheet = sheetSize(options, reference.width, reference.height)
+        val sheet = sheetSize(options.turnedFor(reference.width, reference.height), reference.width, reference.height)
         val composed = PDPage(PDRectangle(sheet.width, sheet.height)).also(document::addPage)
         PDPageContentStream(document, composed).use { draw ->
             val slots = printSlots(sheet, options)
@@ -171,17 +171,22 @@ private suspend fun PdfEngine.layoutPhotosForPrint(photos: List<PrintPhoto>, out
     }
 }
 
-/** Auto turns the paper the way that prints the first photo larger. Every sheet of a job has the same size. */
-private fun PdfEngine.photoOrientation(first: PrintPhoto, options: PrintLayout): PrintRotation {
-    val bitmap = thumbnail(first.file, maximum = 400)
-    val (width, height) = try {
-        turnedSize(first.settings.crop.width * bitmap.width, first.settings.crop.height * bitmap.height, first.settings.angle)
-    } finally { bitmap.recycle() }
+/** Auto turns the paper the way that prints the first page or photo larger. */
+private fun PrintLayout.turnedFor(width: Float, height: Float): PrintLayout {
+    if (orientation != PrintRotation.AUTO) return this
     fun printed(orientation: PrintRotation): Float {
-        val slot = printSlots(sheetSize(options.copy(orientation = orientation), 0f, 0f), options).first()
+        val slot = printSlots(sheetSize(copy(orientation = orientation), width, height), this).first()
         return minOf(slot.width() / width, slot.height() / height)
     }
-    return if (printed(PrintRotation.LANDSCAPE) > printed(PrintRotation.PORTRAIT)) PrintRotation.LANDSCAPE else PrintRotation.PORTRAIT
+    return copy(orientation = if (printed(PrintRotation.LANDSCAPE) > printed(PrintRotation.PORTRAIT)) PrintRotation.LANDSCAPE else PrintRotation.PORTRAIT)
+}
+
+/** The size of a photo with its changes. Only the proportions matter. */
+private fun PdfEngine.photoSize(photo: PrintPhoto): Pair<Float, Float> {
+    val bitmap = thumbnail(photo.file, maximum = 400)
+    return try {
+        turnedSize(photo.settings.crop.width * bitmap.width, photo.settings.crop.height * bitmap.height, photo.settings.angle)
+    } finally { bitmap.recycle() }
 }
 
 /** The upright box around a picture turned by [degrees]. */

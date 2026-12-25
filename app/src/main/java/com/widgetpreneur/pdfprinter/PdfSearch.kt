@@ -72,7 +72,7 @@ internal suspend fun PdfEngine.indexPdf(
         val job = coroutineContext
         val reader = SearchTextReader(pdf.numberOfPages) { job.ensureActive() }
         pdf.writeTextTo(reader)
-        reader.pages.mapIndexed { i, lines -> PdfTextPage(i, lines) }.toMutableList() to (pdf.currentAccessPermission.canModify() && !pdf.isEncrypted)
+        reader.pages.mapIndexed { i, lines -> PdfTextPage(i, lines) }.toMutableList() to (PdfRight.CHANGE in pdf.rights)
     }
     if (recognizeScans && native.any { it.lines.isEmpty() }) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
@@ -226,7 +226,6 @@ internal suspend fun PdfEngine.makeSearchable(
         }
     }
     coroutineContext.ensureActive()
-    pdf.save(output)
-    check(output, FileKind.PDF)
+    saveCopy(pdf, file, output)
     output
 }

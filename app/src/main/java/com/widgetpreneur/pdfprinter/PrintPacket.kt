@@ -49,6 +49,9 @@ internal class PrintPacket(initial: List<PrintPacketPage> = emptyList(), current
     }
 }
 
+internal fun printsAlone(file: File) =
+    "“${file.nameWithoutExtension}” is protected or digitally signed, so it can’t be combined with other files. Print it on its own."
+
 /** The preview, saved PDF, and spooler output use the same ordered, signed pages. */
 internal suspend fun PdfEngine.composePrintPacket(
     pages: List<PrintPacketPage>, output: File, options: PrintLayout, work: File,
@@ -72,7 +75,7 @@ internal suspend fun PdfEngine.composePrintPacket(
                     requireFullPrintAccess(source)
                     if (source.isEncrypted || !source.currentAccessPermission.canAssembleDocument() ||
                         source.signatureDictionaries.isNotEmpty()) {
-                        throw FileProblem("Open protected or digitally signed PDFs individually to print them.")
+                        throw FileProblem(printsAlone(file))
                     }
                     offsets[file] = packet.numberOfPages
                     merger.appendDocument(packet, source)

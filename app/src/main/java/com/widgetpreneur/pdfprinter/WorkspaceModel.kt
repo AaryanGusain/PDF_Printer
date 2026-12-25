@@ -52,6 +52,15 @@ enum class SourceMode(val title: String, val prompt: String) {
 
     val acceptsImages get() = this in setOf(OPEN, PRINT, PRINT_JOB_FILES, PRINT_PHOTOS, IMAGES_TO_PDF, SCAN_PHOTOS)
     val multiple get() = this == MERGE || this == PRINT_JOB_FILES || imagesOnly
+    /** What a PDF has to allow for this tool. */
+    val use get() = when (this) {
+        FILL -> PdfUse.FILL
+        EDIT -> PdfUse.EDIT
+        EXTRACT -> PdfUse.EXTRACT
+        COMPRESS -> PdfUse.COMPRESS
+        PDF_TO_IMAGES, EXPORT_EDITABLE -> PdfUse.CONVERT
+        else -> null
+    }
     private val acceptsOffice get() = this in setOf(OPEN, PRINT, PRINT_JOB_FILES, OFFICE_TO_PDF)
     private val imagesOnly get() = this == IMAGES_TO_PDF || this == SCAN_PHOTOS || this == ADD_IMAGES || this == PRINT_PHOTOS
     fun accepts(kind: FileKind): Boolean = when (kind) {
@@ -89,7 +98,8 @@ sealed interface Route {
         val scan: Boolean = false,
     ) : Route
     data class Edit(val document: OpenDocument, val session: EditorState) : Route
-    data class UnlockPdf(val item: LibraryFile, val forPrint: Boolean = false, val owner: Boolean = false) : Route {
+    data class UnlockPdf(val item: LibraryFile, val mode: SourceMode = SourceMode.OPEN, val owner: Boolean = false) : Route {
+        val forPrint get() = mode == SourceMode.PRINT
         var passwordError by mutableStateOf<String?>(null)
         internal var sealed: SealedScreens? = null
     }
@@ -119,7 +129,7 @@ sealed interface Route {
 
 internal fun Route.availableInMyFiles(): Boolean = when (this) {
     is Route.Detail -> document.id != null || scan
-    is Route.UnlockPdf -> !forPrint && !owner
+    is Route.UnlockPdf -> mode == SourceMode.OPEN && !owner
     is Route.Find -> document.id != null
     is Route.EditableResult -> sourceMode == SourceMode.OPEN
     else -> false
@@ -446,14 +456,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         val removed = routes.removeAt(routes.lastIndex)
         // Another app may still be reading a scan that was shared, so that one is left to the daily cleanup.
         val staged = if (removed is Route.Detail) emptyList() else removed.workingFiles()
-        when (removed) {
-            is Route.Detail -> if (removed.document.security != null) engine.forgetPassword(removed.document.file)
-            is Route.PreparePrint -> if (removed.setup.protectedInput &&
-                routes.none { it is Route.Detail && it.document.file == removed.setup.sources.first() }) {
-                engine.forgetPassword(removed.setup.sources.first())
-            }
-            else -> Unit
-        }
+        removed.pdf?.takeIf { file -> routes.none { it.pdf == file } }?.let(engine::forgetPassword)
         if (staged.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { staged.forEach { it.deleteRecursively() } }
         deliverNextShare()
     }
@@ -756,9 +759,14 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun unlockPdf(prompt: Route.UnlockPdf, password: String) {
         prompt.passwordError = null
         perform("Unlocking PDF…", {
-            try { engine.pdfAccess(prompt.item.file, password) }
-            catch (_: PdfPasswordRequired) { null }
-        }) { access ->
+            val access = try { engine.pdfAccess(prompt.item.file, password) } catch (_: PdfPasswordRequired) { null }
+            // The tool that asked for the password goes on with the open file.
+            val next = if (access == null || prompt.owner || prompt.sealed != null || prompt.forPrint || prompt.mode == SourceMode.OPEN) null else {
+                engine.rememberPassword(prompt.item.file, password)
+                prepare(prompt.item.file, prompt.item.kind, prompt.mode, prompt.item)
+            }
+            access to next
+        }) { (access, next) ->
             if (route !== prompt) return@perform
             if (access == null || (prompt.owner && !access.owner)) {
                 prompt.passwordError = if (prompt.owner) "Enter the PDF’s owner password." else "That password didn’t match. Try again."
@@ -777,6 +785,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 routes.addAll(before)
             } else if (prompt.forPrint) {
                 push(Route.PreparePrint(PrintSetup(listOf(item.file), access.pages, item.title, protectedInput = true)))
+            } else if (next != null) {
+                complete(next)
             } else {
                 val document = OpenDocument(item.file, FileKind.PDF, access.pages, item.id, access)
                 val current = route as? Route.Detail
@@ -827,19 +837,22 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
+    /** Says which of the file’s rules stops a tool. */
+    private fun allowed(document: OpenDocument, use: PdfUse): Boolean {
+        error = document.security?.refusal(use) ?: return true
+        return false
+    }
+
     fun edit(document: OpenDocument) {
-        perform("Opening editor…", { engine.readEdits(document.file) }) { edit ->
+        if (allowed(document, PdfUse.EDIT)) perform("Opening editor…", { engine.readEdits(document.file) }) { edit ->
             push(Route.Edit(document, EditorState(edit)))
         }
     }
 
     fun editContent(document: OpenDocument) {
-        perform("Opening content editor…", {
-            engine.load(document.file).use { pdf ->
-                if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
-            }
-            PdfContentSession(library.draftFolder())
-        }) { push(Route.ContentEdit(document, it)) }
+        if (allowed(document, PdfUse.CONTENT)) perform("Opening content editor…", { PdfContentSession(library.draftFolder()) }) {
+            push(Route.ContentEdit(document, it))
+        }
     }
 
     internal fun replaceContentImage(session: PdfContentSession, location: ContentLocation, uri: Uri) {
@@ -869,14 +882,20 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
+    /** Puts a changed copy in My Files. The copy of a protected PDF has the same protection, and stays open without asking for the password again. */
+    private suspend fun keepCopy(original: OpenDocument, copy: File, pages: Int = original.pages): OpenDocument {
+        val saved = library.add(listOf(copy)).single()
+        engine.passwordFor(original.file)?.let { engine.rememberPassword(saved.file, it) }
+        return OpenDocument(saved.file, FileKind.PDF, pages, saved.id, original.security?.copy(pages = pages))
+    }
+
     fun saveContent(document: OpenDocument, session: PdfContentSession) {
         val changes = session.changes
         perform("Saving edited PDF…", {
             val scratch = library.scratch()
             try {
                 val output = File(scratch, cleanName(document.title, 150) + " Content Edited.pdf")
-                val saved = library.add(listOf(engine.saveContentChanges(document.file, output, changes))).single()
-                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+                keepCopy(document, engine.saveContentChanges(document.file, output, changes))
             } finally { scratch.deleteRecursively() }
         }) { document ->
             pop()
@@ -886,14 +905,16 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun fill(document: OpenDocument) {
-        perform("Opening Fill & Sign…", { engine.readFill(document.file) }) { session ->
-            if (!session.canPlaceMarks && session.fields.isEmpty()) error = "This PDF doesn’t allow form changes."
-            else push(Route.Fill(document, session))
-        }
+        if (allowed(document, PdfUse.FILL)) perform("Opening Fill & Sign…", { engine.readFill(document.file) }) { openFill(document, it) }
+    }
+
+    private fun openFill(document: OpenDocument, session: FillSession) {
+        if (session.canPlaceMarks || session.fields.isNotEmpty()) push(Route.Fill(document, session))
+        else error = "This PDF has no form fields, and its owner doesn’t allow adding text or a signature."
     }
 
     fun markup(document: OpenDocument) {
-        perform("Opening markup…", {
+        if (allowed(document, PdfUse.MARKUP)) perform("Opening markup…", {
             val scratch = library.draftFolder()
             try { engine.openMarkup(document.file, scratch) }
             catch (failure: Exception) { scratch.deleteRecursively(); throw failure }
@@ -906,8 +927,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.scratch()
             try {
                 val output = File(scratch, cleanName(document.title, 150) + " Marked Up.pdf")
-                val saved = library.add(listOf(engine.saveMarkup(document.file, output, marks))).single()
-                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+                keepCopy(document, engine.saveMarkup(document.file, output, marks))
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
@@ -933,8 +953,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.scratch()
             try {
                 val output = File(scratch, cleanName(document.title, 150) + " Searchable.pdf")
-                val saved = library.add(listOf(engine.makeSearchable(document.file, output, index))).single()
-                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+                keepCopy(document, engine.makeSearchable(document.file, output, index))
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             rememberOpened(saved.id)
@@ -949,8 +968,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.scratch()
             try {
                 val output = File(scratch, cleanName(document.title, 155) + " Filled.pdf")
-                val saved = library.add(listOf(engine.saveFill(document.file, output, fields, marks))).single()
-                OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
+                keepCopy(document, engine.saveFill(document.file, output, fields, marks))
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
@@ -977,7 +995,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun convert(document: OpenDocument) {
         if (document.kind == FileKind.IMAGE) {
             push(Route.ImageOrder(ImagePdfDraft(listOf(ImageInput(document.file, document.file.name)), SourceMode.IMAGES_TO_PDF, null, null)))
-        } else {
+        } else if (allowed(document, PdfUse.CONVERT)) {
             perform("Exporting pages…", { exportImages(document.file) }, ::complete)
         }
     }
@@ -988,9 +1006,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val scratch = library.scratch()
             try {
                 val title = cleanName(document.title, 160) + " Edited.pdf"
-                val file = engine.saveEdit(document.file, pages, File(scratch, title))
-                val saved = library.add(listOf(file)).first()
-                OpenDocument(saved.file, FileKind.PDF, pages.size, saved.id)
+                keepCopy(document, engine.saveEdit(document.file, pages, File(scratch, title)), pages.size)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             session.lastSaved = pages
@@ -1023,7 +1039,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun selectPages(document: OpenDocument) { push(Route.Extract(document)) }
+    fun selectPages(document: OpenDocument) { if (allowed(document, PdfUse.EXTRACT)) push(Route.Extract(document)) }
+
+    fun chooseFormat(document: OpenDocument) { if (allowed(document, PdfUse.CONVERT)) push(Route.EditableFormats(document)) }
 
     fun extract(document: OpenDocument, pages: Set<Int>) {
         perform("Extracting pages…", {
@@ -1031,8 +1049,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             try {
                 val name = cleanName(document.title, 160) + " Extracted.pdf"
                 val result = engine.extractPages(document.file, pages, File(scratch, name))
-                val saved = library.add(listOf(result)).single()
-                OpenDocument(saved.file, FileKind.PDF, pages.size, saved.id)
+                keepCopy(document, result, pages.size)
             } finally { scratch.deleteRecursively() }
         }) { result ->
             pop()
@@ -1042,7 +1059,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun compress(document: OpenDocument) {
-        perform("Compressing PDF…", { prepareCompression(document.file) }, ::complete)
+        if (allowed(document, PdfUse.COMPRESS)) perform("Compressing PDF…", { prepareCompression(document) }, ::complete)
     }
 
     fun dismissNotice() {
@@ -1085,6 +1102,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
+    fun print(document: OpenDocument) {
+        if (document.security?.canPrint == false) error = "The owner of this PDF doesn’t allow full-quality printing. $OWNER_HINT"
+        else print(document.file)
+    }
+
     fun print(document: File) {
         if (!hasPremiumAccess) return
         perform("Opening print preview…", { prepareSetup(listOf(document)) }) { push(Route.PreparePrint(it)) }
@@ -1114,11 +1136,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                         null -> throw FileProblem("Choose a PDF, photo, or Office document.")
                     }
                     val access = try { engine.pdfAccess(pdf) } catch (_: PdfPasswordRequired) {
-                        throw FileProblem("Open protected PDFs individually to print them.")
+                        throw FileProblem(printsAlone(pdf))
                     }
-                    if (access.protected || access.signed || !access.canPrint) {
-                        throw FileProblem("Open protected or digitally signed PDFs individually to print them.")
-                    }
+                    if (access.protected || access.signed || !access.canPrint) throw FileProblem(printsAlone(pdf))
                     (0 until access.pages).map { PrintPacketPage(pdf, it) }
                 }
                 pages to scratch
@@ -1375,7 +1395,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     private sealed interface Outcome {
-        data class Locked(val item: LibraryFile, val forPrint: Boolean) : Outcome
+        data class Locked(val item: LibraryFile, val mode: SourceMode) : Outcome
+        data class Refused(val document: OpenDocument, val reason: String) : Outcome
         data class Open(val document: OpenDocument, val editor: EditSource?) : Outcome
         data class Exports(val files: List<LibraryFile>) : Outcome
         data class Ordered(
@@ -1404,15 +1425,16 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 if (!mode.accepts(kind)) throw FileProblem("This file type doesn’t match the selected tool.")
                 kind
             }
-            if (sources.size == 1 && kinds.single() == FileKind.PDF && mode in setOf(SourceMode.OPEN, SourceMode.PRINT)) {
+            if (sources.size == 1 && kinds.single() == FileKind.PDF && !mode.multiple) {
                 val protected = try { engine.pdfAccess(sources.single()).protected } catch (_: PdfPasswordRequired) { true }
                 if (protected) return prepare(sources.single(), FileKind.PDF, mode, null, folder)
             }
             sources.zip(kinds).forEach { (file, kind) ->
-                engine.check(file, kind)
-                if (mode.multiple && kind == FileKind.PDF && engine.pdfAccess(file).protected) {
-                    throw FileProblem("Open protected PDFs individually in My Files.")
+                if (mode.multiple && kind == FileKind.PDF) {
+                    val protected = try { engine.pdfAccess(file).protected } catch (_: PdfPasswordRequired) { true }
+                    if (protected) throw FileProblem(if (mode == SourceMode.MERGE) protectedInMerge(file) else printsAlone(file))
                 }
+                engine.check(file, kind)
             }
             if (mode == SourceMode.PRINT_PHOTOS || mode == SourceMode.PRINT && kinds.first() != FileKind.EDITABLE) {
                 val setup = prepareSetup(sources, scratch)
@@ -1442,23 +1464,15 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             val access = try { engine.pdfAccess(file) } catch (_: PdfPasswordRequired) { null }
             signed = access?.signed == true
             if (access == null || access.protected) {
-                if (mode !in setOf(SourceMode.OPEN, SourceMode.PRINT)) {
-                    throw FileProblem("Open the protected PDF in My Files to see which actions are available.")
-                }
                 val stored = item ?: library.add(listOf(file), destinationFolder = folder).single()
-                if (access == null || (mode == SourceMode.PRINT && !access.canPrint)) {
-                    return Outcome.Locked(stored, mode == SourceMode.PRINT)
-                }
-                if (mode == SourceMode.PRINT) {
-                    return Outcome.SetupPrint(PrintSetup(listOf(stored.file), access.pages, stored.title, protectedInput = true))
-                }
-                return Outcome.Open(OpenDocument(stored.file, kind, access.pages, stored.id, access), editor = null)
+                if (access == null || (mode == SourceMode.PRINT && !access.canPrint)) return Outcome.Locked(stored, mode)
+                return prepareProtected(OpenDocument(stored.file, kind, access.pages, stored.id, access), access, mode)
             }
         }
         when (mode) {
             SourceMode.PDF_TO_IMAGES -> return exportImages(file)
             SourceMode.PRINT -> return Outcome.SetupPrint(prepareSetup(listOf(file)))
-            SourceMode.COMPRESS -> return prepareCompression(file)
+            SourceMode.COMPRESS -> return prepareCompression(OpenDocument(file, kind, 0))
             else -> Unit
         }
         val count = engine.check(file, kind)
@@ -1471,15 +1485,28 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         return Outcome.Open(document, editor = edit)
     }
 
-    private suspend fun prepareCompression(file: File): Outcome {
+    /** A PDF that opened, but whose owner may have ruled out some tools. */
+    private suspend fun prepareProtected(document: OpenDocument, access: PdfAccess, mode: SourceMode): Outcome {
+        mode.use?.let(access::refusal)?.let { return Outcome.Refused(document, it) }
+        return when (mode) {
+            SourceMode.PRINT -> Outcome.SetupPrint(PrintSetup(listOf(document.file), access.pages, document.title, protectedInput = true))
+            SourceMode.FILL -> Outcome.FillDocument(document, engine.readFill(document.file))
+            SourceMode.EDIT -> Outcome.Open(document, engine.readEdits(document.file))
+            SourceMode.EXTRACT -> Outcome.ChoosePages(document)
+            SourceMode.EXPORT_EDITABLE -> Outcome.ChooseFormat(document)
+            SourceMode.PDF_TO_IMAGES -> exportImages(document.file)
+            SourceMode.COMPRESS -> prepareCompression(document)
+            else -> Outcome.Open(document, editor = null)
+        }
+    }
+
+    private suspend fun prepareCompression(document: OpenDocument): Outcome {
         val scratch = library.scratch()
         try {
-            val name = cleanName(file.nameWithoutExtension, 160) + " Compressed.pdf"
+            val name = cleanName(document.title, 160) + " Compressed.pdf"
             val output = File(scratch, name)
-            val reduction = engine.compressPdf(file, output) ?: return Outcome.NoSizeReduction
-            val count = engine.check(output, FileKind.PDF)
-            val saved = library.add(listOf(output)).single()
-            return Outcome.Compressed(OpenDocument(saved.file, FileKind.PDF, count, saved.id), reduction)
+            val reduction = engine.compressPdf(document.file, output) ?: return Outcome.NoSizeReduction
+            return Outcome.Compressed(keepCopy(document, output, engine.check(output, FileKind.PDF)), reduction)
         } finally { scratch.deleteRecursively() }
     }
 
@@ -1507,7 +1534,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     private fun complete(outcome: Outcome) {
         when (outcome) {
-            is Outcome.Locked -> push(Route.UnlockPdf(outcome.item, forPrint = outcome.forPrint))
+            is Outcome.Locked -> push(Route.UnlockPdf(outcome.item, outcome.mode))
+            is Outcome.Refused -> {
+                rememberOpened(outcome.document.id)
+                push(detail(outcome.document))
+                error = outcome.reason
+            }
             is Outcome.Open -> {
                 rememberOpened(outcome.document.id)
                 val edit = outcome.editor
@@ -1531,10 +1563,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 rememberOpened(outcome.document.id)
                 push(detail(outcome.document, officeNotes = outcome.notes))
             }
-            is Outcome.FillDocument -> {
-                if (!outcome.session.canPlaceMarks && outcome.session.fields.isEmpty()) error = "This PDF doesn’t allow form changes."
-                else push(Route.Fill(outcome.document, outcome.session))
-            }
+            is Outcome.FillDocument -> openFill(outcome.document, outcome.session)
             is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id, outcome.batch.files).apply {
                 staged.add(outcome.batch.directory)
             }))

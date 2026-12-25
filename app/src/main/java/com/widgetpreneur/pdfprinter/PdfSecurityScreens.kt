@@ -42,6 +42,7 @@ internal fun UnlockPdfScreen(route: Route.UnlockPdf, unlock: (String) -> Unit) {
         Text(if (route.sealed != null) "Enter the password again to go back to where you were in this PDF."
             else if (route.owner) "Enter the owner password to manage protection or redact this PDF."
             else if (route.forPrint) "Enter the password for this PDF before sending it to a printer."
+            else if (route.mode != SourceMode.OPEN) "Enter the password for this PDF to continue with “${route.mode.title}”."
             else "Enter the password to view the document.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         SecretField(password, {
             password = it

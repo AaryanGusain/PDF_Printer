@@ -109,7 +109,7 @@ internal class ScreenStore(context: Context, private val engine: PdfEngine) {
             val inside = ScreenWriter(hidden, encoded)
             val content = json("routes" to covered.mapNotNull(inside::route).toJson(), "pictures" to hidden)
             val item = LibraryFile(checkNotNull(locked.parentFile).name, locked, FileKind.PDF)
-            writer.route(Route.UnlockPdf(item, forPrint = route is Route.PreparePrint).apply {
+            writer.route(Route.UnlockPdf(item, if (route is Route.PreparePrint) SourceMode.PRINT else SourceMode.OPEN).apply {
                 sealed = seal(content)?.let { SealedScreens(it, covered.any { it.unsaved }, covered.flatMap { it.workingFiles() }) }
             })?.let(result::put)
             break
@@ -132,7 +132,7 @@ internal class ScreenStore(context: Context, private val engine: PdfEngine) {
 }
 
 /** The PDF a screen shows or works on. */
-private val Route.pdf: File? get() = when (this) {
+internal val Route.pdf: File? get() = when (this) {
     is Route.Detail -> document.file
     is Route.Edit -> document.file
     is Route.ProtectPdf -> document.file
@@ -204,7 +204,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         is Route.Detail -> screen("detail", "document" to document(route.document), "page" to route.reader.page, "scan" to route.scan,
             "before" to route.reduction?.before, "after" to route.reduction?.after, "notes" to route.officeNotes.toJson())
         is Route.Edit -> edit(route)
-        is Route.UnlockPdf -> screen("unlock", "item" to item(route.item), "print" to route.forPrint, "owner" to route.owner,
+        is Route.UnlockPdf -> screen("unlock", "item" to item(route.item), "mode" to route.mode.name, "owner" to route.owner,
             "sealed" to route.sealed?.content, "unsaved" to route.sealed?.unsaved, "staged" to route.sealed?.files?.paths())
         is Route.ProtectPdf -> screen("protect", "document" to document(route.document))
         is Route.RedactPdf -> screen("redact", "document" to document(route.document), "page" to route.session.page,
@@ -237,7 +237,8 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
 
     private fun document(document: OpenDocument) = json("path" to document.file.path, "kind" to document.kind.name, "pages" to document.pages,
         "id" to document.id, "signed" to document.signed, "access" to document.security?.let {
-            json("pages" to it.pages, "protected" to it.protected, "owner" to it.owner, "print" to it.canPrint, "find" to it.canFind, "signed" to it.signed)
+            json("pages" to it.pages, "protected" to it.protected, "owner" to it.owner, "print" to it.canPrint,
+                "rights" to it.rights.map { right -> right.name }.toJson(), "signed" to it.signed)
         })
 
     private fun item(item: LibraryFile) = json("id" to item.id, "path" to item.file.path, "kind" to item.kind.name)
@@ -368,7 +369,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         }
         "edit" -> document(value)?.let { Route.Edit(it, editor(value)) }
         "unlock" -> item(value.getJSONObject("item"))?.let { item ->
-            Route.UnlockPdf(item, value.getBoolean("print"), value.getBoolean("owner")).apply {
+            Route.UnlockPdf(item, SourceMode.valueOf(value.getString("mode")), value.getBoolean("owner")).apply {
                 sealed = value.text("sealed")?.let { SealedScreens(it, value.getBoolean("unsaved"), value.files("staged")) }
             }
         }
@@ -409,7 +410,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         val file = File(stored.getString("path")).takeIf(File::isFile) ?: return null
         val rights = stored.optJSONObject("access")?.let {
             access ?: PdfAccess(it.getInt("pages"), it.getBoolean("protected"), it.getBoolean("owner"), it.getBoolean("print"),
-                it.getBoolean("find"), it.getBoolean("signed"))
+                it.getJSONArray("rights").strings().map(PdfRight::valueOf).toSet(), it.getBoolean("signed"))
         }
         OpenDocument(file, FileKind.valueOf(stored.getString("kind")), stored.getInt("pages"), stored.text("id"), rights, stored.getBoolean("signed"))
     }

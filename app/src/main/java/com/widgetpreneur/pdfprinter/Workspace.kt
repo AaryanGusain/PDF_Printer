@@ -347,7 +347,7 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
         if (document.security?.canFind != false) IconButton(onClick = { model.push(Route.Find(document)) }) {
             Icon(Icons.Rounded.Search, "Find in PDF")
         }
-        if (!filesOnly && document.security == null) {
+        if (!filesOnly) {
             IconButton(onClick = { model.markup(document) }) { Icon(Icons.Rounded.Highlight, "Markup") }
             IconButton(onClick = { model.fill(document) }) { Icon(Icons.Rounded.Draw, "Fill & Sign") }
         }
@@ -383,7 +383,7 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                     })
                 }
             }
-            if (!filesOnly && document.kind == FileKind.PDF && document.security == null) {
+            if (!filesOnly && document.kind == FileKind.PDF) {
                 DropdownMenuItem(text = { Text("Edit existing content") },
                     leadingIcon = { IconBox(Icons.Rounded.EditNote, 33.dp, ActionTone.APRICOT) }, onClick = {
                         expanded = false
@@ -392,7 +392,7 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                 DropdownMenuItem(text = { Text("Export editable file") },
                     leadingIcon = { IconBox(PdfTool.EXPORT_EDITABLE.icon, 33.dp, ActionTone.INDIGO) }, onClick = {
                         expanded = false
-                        model.push(Route.EditableFormats(document))
+                        model.chooseFormat(document)
                     })
                 DropdownMenuItem(text = { Text("Extract Pages") },
                     leadingIcon = { IconBox(PdfTool.EXTRACT.icon, 33.dp, PdfTool.EXTRACT.tone) }, onClick = {

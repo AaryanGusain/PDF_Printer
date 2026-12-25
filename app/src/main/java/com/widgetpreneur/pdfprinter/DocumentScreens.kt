@@ -265,12 +265,16 @@ fun DocumentScreen(
             verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val hasPageControls = document.kind == FileKind.PDF && document.pages > 1
             if (hasPageControls) PdfPageControls(document, reader, page, model.engine)
+            val protection = when {
+                document.security == null -> null
+                model.engine.passwordFor(document.file).isNullOrEmpty() -> "Protected by its owner"
+                else -> "Password protected"
+            }
             val documentLabel = when {
                 document.kind == FileKind.IMAGE -> "Image"
-                !hasPageControls && document.security != null -> "1 page · Password protected"
+                !hasPageControls && protection != null -> "1 page · $protection"
                 !hasPageControls -> "1 page"
-                document.security != null -> "Password protected"
-                else -> null
+                else -> protection
             }
             if (documentLabel != null) {
                 Text(documentLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -286,20 +290,20 @@ fun DocumentScreen(
                 PrimaryAction("Save PDF", icon = Icons.Rounded.Save) { model.saveScan(document) }
             }
             if (largeText) {
-                if (!filesOnly && document.security?.canPrint != false) {
-                    PreviewAction("Print", Icons.Rounded.Print, Modifier.fillMaxWidth()) { model.print(document.file) }
+                if (!filesOnly) {
+                    PreviewAction("Print", Icons.Rounded.Print, Modifier.fillMaxWidth()) { model.print(document) }
                 }
                 PreviewAction("Share", Icons.Rounded.Share, Modifier.fillMaxWidth()) { share(listOf(document.file)) }
-                if (!filesOnly && document.kind == FileKind.PDF && document.id != null && document.security == null) {
+                if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
                     PreviewAction("Edit", Icons.Rounded.Edit, Modifier.fillMaxWidth()) { model.edit(document) }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!filesOnly && document.security?.canPrint != false) {
-                        PreviewAction("Print", Icons.Rounded.Print, Modifier.weight(1f)) { model.print(document.file) }
+                    if (!filesOnly) {
+                        PreviewAction("Print", Icons.Rounded.Print, Modifier.weight(1f)) { model.print(document) }
                     }
                     PreviewAction("Share", Icons.Rounded.Share, Modifier.weight(1f)) { share(listOf(document.file)) }
-                    if (!filesOnly && document.kind == FileKind.PDF && document.id != null && document.security == null) {
+                    if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
                         PreviewAction("Edit", Icons.Rounded.Edit, Modifier.weight(1f)) { model.edit(document) }
                     }
                 }

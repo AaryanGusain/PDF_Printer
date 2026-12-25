@@ -83,10 +83,10 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
                 try {
                     engine.check(file, kind)
                     if (sources.size != 1 && kind == FileKind.PDF && engine.pdfAccess(file).protected) {
-                        throw FileProblem("Open protected PDFs one at a time.")
+                        throw FileProblem(sharedProtected(file))
                     }
                 } catch (required: PdfPasswordRequired) {
-                    if (kind != FileKind.PDF || sources.size != 1) throw FileProblem("Open protected PDFs one at a time.")
+                    if (kind != FileKind.PDF || sources.size != 1) throw FileProblem(sharedProtected(file))
                 }
                 kind
             }
@@ -102,3 +102,5 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
         }
     }
 }
+
+private fun sharedProtected(file: File) = "“${file.nameWithoutExtension}” is protected. Share protected PDFs one at a time."

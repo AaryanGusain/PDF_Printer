@@ -33,7 +33,7 @@ internal suspend fun PdfEngine.mergePdfs(inputs: List<File>, output: File): File
         inputs.forEach { file ->
             coroutineContext.ensureActive()
             load(file).use { source ->
-                source.requireAssembly()
+                if (source.isEncrypted) throw FileProblem(protectedInMerge(file))
                 merger.appendDocument(destination, source)
             }
         }
@@ -46,10 +46,7 @@ internal suspend fun PdfEngine.mergePdfs(inputs: List<File>, output: File): File
 
 internal suspend fun PdfEngine.extractPages(file: File, selected: Set<Int>, output: File): File {
     load(file).use { source ->
-        source.requireAssembly()
-        if (!source.currentAccessPermission.canExtractContent()) {
-            throw FileProblem("This PDF doesn’t allow exporting its pages.")
-        }
+        if (!PdfUse.EXTRACT.allowedBy(source.rights)) throw FileProblem("This PDF doesn’t allow taking out pages.")
         if (selected.isEmpty()) throw FileProblem("Select at least one page.")
         if (selected.any { it !in 0 until source.numberOfPages }) throw FileProblem("One of the selected pages no longer exists.")
 
@@ -86,19 +83,14 @@ internal suspend fun PdfEngine.extractPages(file: File, selected: Set<Int>, outp
                 }
             }
             coroutineContext.ensureActive()
-            destination.save(output)
+            saveCopy(destination, file, output, original = source)
         }
     }
-    check(output, FileKind.PDF)
     return output
 }
 
-private fun PDDocument.requireAssembly() {
-    val permission = currentAccessPermission
-    if (!permission.canAssembleDocument() || (isEncrypted && !permission.isOwnerPermission)) {
-        throw FileProblem("This PDF doesn’t allow page changes. Choose an unrestricted copy.")
-    }
-}
+internal fun protectedInMerge(file: File) =
+    "“${file.nameWithoutExtension}” is protected, and a merged PDF would lose that protection. Choose PDFs that aren’t protected."
 
 data class PdfSizeReduction(val before: Long, val after: Long)
 
@@ -107,18 +99,14 @@ internal suspend fun PdfEngine.compressPdf(file: File, output: File): PdfSizeRed
     var accepted = false
     try {
         val changed = load(file).use { document ->
-            val permission = document.currentAccessPermission
-            if (!permission.canModify() || (document.isEncrypted && !permission.isOwnerPermission)) {
-                throw FileProblem("This PDF doesn’t allow compression. Choose an unrestricted copy.")
-            }
+            if (!PdfUse.COMPRESS.allowedBy(document.rights)) throw FileProblem("This PDF doesn’t allow compression.")
             val compressor = PdfImageCompressor(document)
             document.pages.forEach { page -> compressor.visit(page.resources) }
             coroutineContext.ensureActive()
-            if (compressor.changed) document.save(output)
+            if (compressor.changed) saveCopy(document, file, output)
             compressor.changed
         }
         if (!changed || output.length() >= before) return null
-        check(output, FileKind.PDF)
         accepted = true
         return PdfSizeReduction(before, output.length())
     } finally {

@@ -3,11 +3,18 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.DecryptionMaterial
+import com.tom_roush.pdfbox.pdmodel.encryption.PDEncryption
+import com.tom_roush.pdfbox.pdmodel.encryption.SecurityHandler
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -19,8 +26,44 @@ import kotlin.math.floor
 
 class PdfPasswordRequired : FileProblem("This PDF is password-protected. Enter its password to open it.")
 
-data class PdfAccess(val pages: Int, val protected: Boolean, val owner: Boolean, val canPrint: Boolean, val canFind: Boolean, val signed: Boolean = false) {
+/** What the owner of a PDF lets other people do with it. */
+enum class PdfRight { FILL, ANNOTATE, CHANGE, PAGES, COPY }
+
+/** A tool, the rights it needs, and how to say that the file rules it out. */
+enum class PdfUse(val words: String, private val needs: (Set<PdfRight>) -> Boolean) {
+    FILL("filling it in or signing it", { PdfRight.FILL in it || PdfRight.ANNOTATE in it || PdfRight.CHANGE in it }),
+    MARKUP("adding marks or comments", { PdfRight.ANNOTATE in it }),
+    EDIT("adding text or changing its pages", { PdfRight.ANNOTATE in it || PdfRight.PAGES in it }),
+    CONTENT("changing its content", { PdfRight.CHANGE in it }),
+    COMPRESS("changing it, not even to make it smaller", { PdfRight.CHANGE in it }),
+    EXTRACT("taking out pages", { PdfRight.PAGES in it && PdfRight.COPY in it }),
+    CONVERT("copying its content into another file", { PdfRight.COPY in it });
+
+    fun allowedBy(rights: Set<PdfRight>) = needs(rights)
+}
+
+data class PdfAccess(
+    val pages: Int, val protected: Boolean, val owner: Boolean, val canPrint: Boolean, val rights: Set<PdfRight>, val signed: Boolean = false,
+) {
     val canPrepareSecureCopy get() = !protected || owner
+    val canFind get() = PdfRight.COPY in rights
+
+    /** Why a tool can’t be used, or null when it can. */
+    fun refusal(use: PdfUse): String? = if (use.allowedBy(rights)) null
+        else "The owner of this PDF doesn’t allow ${use.words}. $OWNER_HINT"
+}
+
+internal const val OWNER_HINT = "If you have the owner password, choose “Unlock as owner” in PDF actions."
+
+internal val PDDocument.rights: Set<PdfRight> get() = currentAccessPermission.run {
+    buildSet {
+        if (canModify()) add(PdfRight.CHANGE)
+        if (canModifyAnnotations()) add(PdfRight.ANNOTATE)
+        // Whoever may add notes may also fill in fields, and whoever may change everything may also move pages.
+        if (canFillInForm() || canModifyAnnotations()) add(PdfRight.FILL)
+        if (canAssembleDocument() || canModify()) add(PdfRight.PAGES)
+        if (canExtractContent()) add(PdfRight.COPY)
+    }
 }
 
 internal fun PdfEngine.pdfAccess(file: File, password: String? = null): PdfAccess =
@@ -29,8 +72,43 @@ internal fun PdfEngine.pdfAccess(file: File, password: String? = null): PdfAcces
         if (pdf.numberOfPages == 0) throw FileProblem("This PDF has no pages.")
         PdfAccess(pdf.numberOfPages, pdf.isEncrypted, permission.isOwnerPermission,
             permission.canPrint() && (permission.isOwnerPermission || permission.canPrintFaithful()),
-            permission.canExtractContent(), pdf.signatureDictionaries.isNotEmpty())
+            pdf.rights, pdf.signatureDictionaries.isNotEmpty())
     }
+
+/** Encrypts a changed PDF with the key it was opened with. Its passwords and limits stay as they are, and nobody needs to know them. */
+private class SameProtection(opened: SecurityHandler) : SecurityHandler() {
+    init {
+        encryptionKey = opened.encryptionKey
+        keyLength = opened.getKeyLength().toShort()
+        isAES = opened.isAES
+        setDecryptMetadata(opened.isDecryptMetadata)
+        currentAccessPermission = opened.currentAccessPermission
+    }
+
+    override fun hasProtectionPolicy() = true
+    override fun prepareDocumentForEncryption(document: PDDocument) = Unit
+    override fun prepareForDecryption(encryption: PDEncryption, id: COSArray, material: DecryptionMaterial) = error("Only used for saving")
+
+    override fun encryptStream(stream: COSStream, objectNumber: Long, generation: Int) {
+        if (isDecryptMetadata || stream.getItem(COSName.TYPE) != COSName.METADATA) super.encryptStream(stream, objectNumber, generation)
+    }
+}
+
+/** Saves [pdf], which was made from [source], with the same protection as [source]. */
+internal fun PdfEngine.saveCopy(pdf: PDDocument, source: File, output: File, original: PDDocument = pdf) {
+    if (original.isEncrypted) {
+        if (pdf !== original) {
+            val protection = COSDictionary(original.encryption.cosObject)
+            pdf.setEncryptionDictionary(PDEncryption(protection))
+            pdf.document.setEncryptionDictionary(protection)
+            pdf.document.documentID = original.document.documentID // Part of the key in older files.
+        }
+        pdf.encryption.securityHandler = SameProtection(original.encryption.securityHandler)
+    }
+    pdf.save(output)
+    passwordFor(source)?.let { rememberPassword(output, it) }
+    check(output, FileKind.PDF)
+}
 
 internal fun usableNewPassword(value: String): Boolean = value.isNotBlank() && value.toByteArray(Charsets.UTF_8).size <= 127
 

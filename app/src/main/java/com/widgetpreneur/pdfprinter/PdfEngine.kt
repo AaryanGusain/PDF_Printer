@@ -224,16 +224,17 @@ class PdfEngine(context: Context) {
             pdf.fillIn(fields)
             val page = pdf.getPage(index)
             val edits = page.editable(index)
-            // The contents of a protected file only leave its protection on the screen, never in a temporary file.
-            if (pdf.isEncrypted) return@use drawPage(pdf, index, maximum, edits)
+            val password = passwordFor(file)?.takeIf(String::isNotEmpty)
+            // Before Android 15 the system can’t show a PDF with a password.
+            if (password != null && android.os.Build.VERSION.SDK_INT < 35) return@use drawPage(pdf, index, maximum, edits)
             flattenAnnotations(pdf, page, printing = false)
             for (other in pdf.numberOfPages - 1 downTo 0) if (other != index) pdf.removePage(other)
             coroutineContext.ensureActive()
             val folder = library.scratch()
             try {
                 val copy = File(folder, "filled-page.pdf")
-                pdf.save(copy)
-                openRenderer(copy).use { renderPage(it, 0, maximum, edits) }
+                saveCopy(pdf, file, copy)
+                openRenderer(copy, password).use { renderPage(it, 0, maximum, edits) }
             } finally { folder.deleteRecursively() }
         }
     }
@@ -268,11 +269,7 @@ class PdfEngine(context: Context) {
                             if (showMarkup) flattenAnnotations(document, page, printing = false)
                             else page.annotations = page.annotations.filterNot { it.appMarkup() }
                         }
-                        // The rendering copy of a file with a password gets the same password.
-                        if (document.isEncrypted) {
-                            if (password == null) document.isAllSecurityToBeRemoved = true else applyPdfPassword(document, password)
-                        }
-                        document.save(preview)
+                        saveCopy(document, file, preview)
                     }
                     openRenderer(preview, password).also { markupPreviews.put(key, preview) }
                 } catch (failure: Exception) {
@@ -336,15 +333,15 @@ class PdfEngine(context: Context) {
 
     suspend fun pdfToImages(file: File, folder: File): List<File> {
         load(file).use { document ->
-            if (!document.currentAccessPermission.canExtractContent()) throw FileProblem("This PDF doesn’t allow exporting its pages.")
+            if (!PdfUse.CONVERT.allowedBy(document.rights)) throw FileProblem("This PDF doesn’t allow exporting its pages.")
         }
         val info = previewInfo(file)
-        return previewRenderer(file, info, forOutput = true).use { renderer ->
-            val width = max(2, renderer.pageCount.toString().length)
+        return (if (info.protected) null else previewRenderer(file, info, forOutput = true)).use { renderer ->
+            val width = max(2, info.pages.size.toString().length)
             val prefix = cleanName(file.nameWithoutExtension, 150)
-            (0 until renderer.pageCount).map { index ->
+            info.pages.indices.map { index ->
                 coroutineContext.ensureActive()
-                val image = renderPage(renderer, index, 2200, info.pages.getOrNull(index))
+                val image = if (renderer == null) renderProtected(file, index, 2200, info) else renderPage(renderer, index, 2200, info.pages[index])
                 val suffix = (index + 1).toString().padStart(width, '0')
                 val output = File(folder, "$prefix - page $suffix.jpg")
                 try {
@@ -358,9 +355,9 @@ class PdfEngine(context: Context) {
     }
 
     fun readEdits(file: File): EditSource = load(file).use { document ->
-        val permissions = document.currentAccessPermission
+        val rights = document.rights
         EditSource(document.pages.mapIndexed { index, page -> page.editable(index) },
-            permissions.canModifyAnnotations(), permissions.canAssembleDocument())
+            PdfRight.ANNOTATE in rights, PdfRight.PAGES in rights)
     }
 
     suspend fun saveEdit(original: File, pages: List<EditablePage>, output: File): File = load(original).use { document ->
@@ -368,19 +365,19 @@ class PdfEngine(context: Context) {
         if (pages.isEmpty() || pages.any { it.source !in source.indices } ||
             pages.map { it.source }.distinct().size != pages.size) throw FileProblem("Keep at least one valid page.")
         val order = pages.map { it.source }
-        val permission = document.currentAccessPermission
+        val rights = document.rights
         val reorganized = order != source.indices.toList()
-        if (reorganized && !permission.canAssembleDocument()) throw FileProblem("This PDF doesn’t allow page changes.")
+        if (reorganized && PdfRight.PAGES !in rights) throw FileProblem("This PDF doesn’t allow page changes.")
 
         pages.forEach { edit ->
             coroutineContext.ensureActive()
             val page = source[edit.source]
             if (edit.rotation != rotation(page.rotation)) {
-                if (!permission.canAssembleDocument()) throw FileProblem("This PDF doesn’t allow page changes.")
+                if (PdfRight.PAGES !in rights) throw FileProblem("This PDF doesn’t allow page changes.")
                 page.rotation = edit.rotation
             }
             if (page.editable(edit.source).notes != edit.notes) {
-                if (!permission.canModifyAnnotations()) throw FileProblem("This PDF doesn’t allow annotations.")
+                if (PdfRight.ANNOTATE !in rights) throw FileProblem("This PDF doesn’t allow annotations.")
                 val retained = page.annotations.filterNot { it.isTextBox() }
                 page.annotations = retained + edit.notes.map { createNote(document, it) }
             }
@@ -398,8 +395,7 @@ class PdfEngine(context: Context) {
             keep.forEach(document::addPage)
         }
         coroutineContext.ensureActive()
-        document.save(output)
-        check(output, FileKind.PDF)
+        saveCopy(document, original, output)
         output
     }
 

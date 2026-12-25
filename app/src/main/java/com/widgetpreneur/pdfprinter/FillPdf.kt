@@ -23,6 +23,9 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
@@ -32,6 +35,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -91,8 +95,8 @@ class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
 internal const val NO_OPTION = "Off"
 
 internal fun PdfEngine.readFill(file: File): FillSession = load(file).use { pdf ->
-    val permission = pdf.currentAccessPermission
-    FillSession(if (permission.canFillInForm()) pdf.fillableFields() else emptyList(), permission.canModify())
+    val rights = pdf.rights
+    FillSession(if (PdfRight.FILL in rights) pdf.fillableFields() else emptyList(), PdfRight.CHANGE in rights || PdfRight.ANNOTATE in rights)
 }
 
 internal suspend fun PdfEngine.saveFill(
@@ -101,8 +105,7 @@ internal suspend fun PdfEngine.saveFill(
     pdf.fillIn(fields)
     pdf.appendFillMarks(marks)
     coroutineContext.ensureActive()
-    pdf.save(output)
-    check(output, FileKind.PDF)
+    saveCopy(pdf, source, output)
     output
 }
 
@@ -110,7 +113,7 @@ internal suspend fun PdfEngine.saveFill(
 internal suspend fun PDDocument.fillIn(fields: Map<String, String>) {
     if (fields.isEmpty()) return
     val form = documentCatalog.acroForm
-    if (!currentAccessPermission.canFillInForm() || form == null) throw FileProblem("This PDF doesn’t allow form changes.")
+    if (PdfRight.FILL !in rights || form == null) throw FileProblem("This PDF doesn’t allow form changes.")
     if (form.defaultResources == null) form.defaultResources = PDResources()
     val helvetica = COSName.getPDFName("Helv")
     if (form.defaultResources.getFont(helvetica) == null) form.defaultResources.put(helvetica, PDType1Font.HELVETICA)
@@ -205,24 +208,42 @@ private fun fieldTextBitmap(text: String, width: Float, height: Float, points: F
 }
 
 internal suspend fun PDDocument.appendFillMarks(marks: List<FillMark>) {
-    if (marks.isNotEmpty() && !currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow adding marks.")
+    val printed = PdfRight.CHANGE in rights
+    if (marks.isNotEmpty() && !printed && PdfRight.ANNOTATE !in rights) throw FileProblem("This PDF doesn’t allow adding marks.")
     for ((index, pageMarks) in marks.groupBy { it.page }) {
         coroutineContext.ensureActive()
         val page = getPage(index)
         val layout = PdfPageLayout(page)
         val pageWidth = layout.width
         val pageHeight = layout.height
-        PDPageContentStream(this, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
-            content.saveGraphicsState()
-            content.transform(layout.displayToPdf)
-            val images = java.util.IdentityHashMap<Bitmap, com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject>()
-            for (mark in pageMarks) {
-                coroutineContext.ensureActive()
+        val images = java.util.IdentityHashMap<Bitmap, com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject>()
+        fun PDPageContentStream.draw(marks: List<FillMark>) {
+            saveGraphicsState()
+            transform(layout.displayToPdf)
+            for (mark in marks) {
                 val box = mark.bounds(pageWidth, pageHeight)
-                val ink = images.getOrPut(mark.image) { LosslessFactory.createFromImage(this, mark.image) }
-                content.drawImage(ink, box.left, pageHeight - box.bottom, box.width(), box.height())
+                val ink = images.getOrPut(mark.image) { LosslessFactory.createFromImage(this@appendFillMarks, mark.image) }
+                drawImage(ink, box.left, pageHeight - box.bottom, box.width(), box.height())
             }
-            content.restoreGraphicsState()
+            restoreGraphicsState()
+        }
+        if (printed) PDPageContentStream(this, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.draw(pageMarks) }
+        // Some owners only allow additions on top of the page, such as stamps.
+        else page.annotations = page.annotations + pageMarks.map { mark ->
+            val box = mark.bounds(pageWidth, pageHeight)
+            val corners = listOf(PagePoint(box.left / pageWidth, box.top / pageHeight), PagePoint(box.right / pageWidth, box.bottom / pageHeight)).map(layout::toPdf)
+            val place = PDRectangle(corners.minOf { it.x }, corners.minOf { it.y }, abs(corners[0].x - corners[1].x), abs(corners[0].y - corners[1].y))
+            PDAnnotationRubberStamp().apply {
+                rectangle = place
+                contents = mark.label
+                isPrinted = true
+                this.page = page
+                appearance = PDAppearanceDictionary().apply {
+                    // Drawn in the coordinates of the page, so the stamp ends up exactly where it was placed.
+                    setNormalAppearance(PDAppearanceStream(this@appendFillMarks).apply { bBox = place; resources = PDResources() }
+                        .also { drawing -> PDPageContentStream(this@appendFillMarks, drawing).use { it.draw(listOf(mark)) } })
+                }
+            }
         }
     }
 }

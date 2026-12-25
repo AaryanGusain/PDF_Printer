@@ -124,7 +124,7 @@ internal suspend fun PdfEngine.openMarkup(source: File, scratch: File): MarkupSe
         MarkupSession(marks, source, null)
     } else {
         val base = File(scratch, "markup-preview.pdf")
-        pdf.save(base)
+        saveCopy(pdf, source, base)
         MarkupSession(marks, base, scratch)
     }
 }
@@ -142,8 +142,7 @@ internal suspend fun PdfEngine.saveMarkup(source: File, output: File, marks: Lis
             if (retained.size != prior.size || edits.isNotEmpty()) page.annotations = retained + edits
         }
         coroutineContext.ensureActive()
-        pdf.save(output)
-        check(output, FileKind.PDF)
+        saveCopy(pdf, source, output)
         output
     }
 

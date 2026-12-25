@@ -1,0 +1,144 @@
+package com.widgetpreneur.pdfprinter
+
+import android.net.Uri
+import androidx.compose.ui.test.*
+import androidx.core.content.FileProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** PDFs whose owner allows some things and not others. Most of them open without a password. */
+@RunWith(AndroidJUnit4::class)
+class RestrictedPdfTest : WorkspaceTest() {
+    private fun protect(source: File, name: String, password: String = "", bits: Int = 256, aes: Boolean = true, allow: AccessPermission.() -> Unit): File =
+        work.resolve("$tag $name.pdf").also { output ->
+            engine.load(source).use { pdf ->
+                val nothing = AccessPermission().apply {
+                    setCanModify(false); setCanModifyAnnotations(false); setCanFillInForm(false); setCanAssembleDocument(false); setCanExtractContent(false)
+                }
+                pdf.protect(StandardProtectionPolicy("owner-secret", password, nothing.apply(allow)).apply { encryptionKeyLength = bits; isPreferAES = aes })
+                pdf.save(output)
+            }
+        }
+
+    private fun form(name: String = "Form", password: String = "") =
+        protect(makeTextPdf(work.resolve("plain $name.pdf"), form = true), name, password) { setCanFillInForm(true) }
+
+    /** What happens after a file was chosen in Android’s file picker. */
+    private fun WorkspaceModel.importFiles(uris: List<Uri>, mode: SourceMode) { pendingMode = mode; consumeUris(uris) }
+
+    private fun uri(file: File) = FileProvider.getUriForFile(app, app.packageName + ".files", file)
+
+    @Test fun aFormThatMayBeFilledInOpensFromEveryPlace() {
+        val file = form()
+        val saved = stored(form("Saved"), 2)
+        home {
+            open<Route.Fill> { importFiles(listOf(uri(file)), SourceMode.FILL) }
+            onUi { model.pop() }
+            val item = runBlocking { library.files().filter { it.id == saved.id } }
+            open<Route.Fill> { useSaved(item, SourceMode.FILL) }
+            onUi { model.pop() }
+            open<Route.Detail> { importFiles(listOf(uri(file)), SourceMode.OPEN) }
+            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            val session = arrived<Route.Fill>().session
+            onUi { session.values = session.values + ("Name" to "Riley Parker") }
+            visible("Save filled copy").performClick()
+            val copy = arrived<Route.Detail>().document.file
+            assertTrue("Riley Parker" in read(copy))
+            onUi { while (model.route != null) model.pop() }
+            open<Route.Detail> { receiveSharedFiles(listOf(uri(file))) }
+            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            arrived<Route.Fill>()
+        }
+    }
+
+    @Test fun aRefusedToolSaysWhichRuleStopsItAndLeavesTheFileOpen() {
+        val file = form()
+        home {
+            for ((mode, rule) in listOf(SourceMode.EDIT to "adding text or changing its pages", SourceMode.EXTRACT to "taking out pages",
+                SourceMode.COMPRESS to "changing it", SourceMode.PDF_TO_IMAGES to "copying its content")) {
+                onUi { model.importFiles(listOf(uri(file)), mode) }
+                visible("The owner of this PDF doesn’t allow $rule", substring = true).assertIsDisplayed()
+                onUi { model.dismissError() }
+                val shown = arrived<Route.Detail>().document
+                assertTrue("The file is in My Files", newFiles().any { it.id == shown.id })
+                compose.onNodeWithContentDescription("PDF actions").performClick()
+                visible("Unlock as owner").assertExists()
+                onUi { model.pop() }
+            }
+            open<Route.Detail> { importFiles(listOf(uri(file)), SourceMode.OPEN) }
+            compose.onNodeWithContentDescription("Markup").performClick()
+            visible("The owner of this PDF doesn’t allow adding marks", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test fun aToolAsksForThePasswordAndGoesOnFromThere() {
+        val file = form("Locked", password = "reader-secret")
+        home {
+            val prompt = open<Route.UnlockPdf> { importFiles(listOf(uri(file)), SourceMode.FILL) }
+            onUi { model.unlockPdf(prompt, "reader-secret") }
+            val session = arrived<Route.Fill>().session
+            onUi { session.values = session.values + ("Name" to "Riley Parker") }
+            visible("Save filled copy").performClick()
+            val copy = arrived<Route.Detail>().document
+            described("PDF page 1").assertIsDisplayed()
+            assertTrue("The copy still needs the password", runCatching { PdfEngine(app).pdfAccess(copy.file) }.exceptionOrNull() is PdfPasswordRequired)
+            assertTrue("Riley Parker" in engine.load(copy.file, "reader-secret").use { com.tom_roush.pdfbox.text.PDFTextStripper().getText(it) })
+        }
+    }
+
+    @Test fun aMergeNamesTheProtectedFile() {
+        val file = form()
+        val other = makeTextPdf(work.resolve("$tag other.pdf"))
+        home {
+            onUi { model.importFiles(listOf(uri(other), uri(file)), SourceMode.MERGE) }
+            visible("“${file.nameWithoutExtension}” is protected", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test fun copiesKeepThePasswordsAndLimitsOfTheOriginal() = runBlocking {
+        val plain = makeTextPdf(work.resolve("plain.pdf"), form = true)
+        for ((bits, aes) in listOf(40 to false, 128 to false, 128 to true, 256 to true)) for (password in listOf("", "reader-secret")) {
+            val kind = "$bits bits, AES $aes, password “$password”"
+            val source = protect(plain, "$bits $aes $password", password, bits, aes) { setCanFillInForm(true); setCanAssembleDocument(true); setCanExtractContent(true) }
+            if (password.isNotEmpty()) engine.rememberPassword(source, password)
+            val filled = engine.saveFill(source, work.resolve("Filled $bits $aes $password.pdf"), mapOf("Name" to "Riley Parker"), emptyList())
+            val extracted = engine.extractPages(source, setOf(1), work.resolve("Extracted $bits $aes $password.pdf"))
+            for ((copy, words) in listOf(filled to "Riley Parker", extracted to "Page two notes")) {
+                assertFalse("$kind: readable in the file itself", String(copy.readBytes(), Charsets.ISO_8859_1).contains("(Riley Parker)"))
+                engine.load(copy, password).use { pdf ->
+                    val text = com.tom_roush.pdfbox.text.PDFTextStripper().getText(pdf)
+                    assertTrue("$kind: $text", words.replace(" ", "") in text.filterNot(Char::isWhitespace)) // The second page is turned.
+                    val rights = pdf.currentAccessPermission
+                    assertTrue(kind, rights.canFillInForm() && !rights.canModify() && !rights.canModifyAnnotations() && !rights.isOwnerPermission)
+                }
+                assertTrue("$kind: the owner password still works", engine.load(copy, "owner-secret").use { it.currentAccessPermission.isOwnerPermission })
+                if (password.isNotEmpty()) assertTrue(kind, runCatching { engine.load(copy, "") }.exceptionOrNull() is PdfPasswordRequired)
+            }
+        }
+    }
+
+    @Test fun aSignatureGoesOnTopWhereTheContentMustStayAsItIs() = runBlocking {
+        val source = protect(makeTextPdf(work.resolve("plain.pdf"), form = true), "Notes") { setCanModifyAnnotations(true) }
+        assertTrue(engine.readFill(source).canPlaceMarks)
+        val ink = android.graphics.Bitmap.createBitmap(120, 24, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+        val signed = engine.saveFill(source, work.resolve("Signed.pdf"), emptyMap(), listOf(FillMark(0, .22f, .72f, .31f, ink, "Signature"), FillMark(1, .22f, .72f, .31f, ink, "Signature")))
+        engine.load(signed).use { pdf ->
+            assertEquals(listOf(1, 1), pdf.pages.map { page -> page.annotations.count { it.subtype == "Stamp" } })
+            assertNotNull(pdf.document.trailer.getDictionaryObject(COSName.ENCRYPT))
+        }
+        for (page in 0..1) {
+            val shown = engine.thumbnail(signed, page, 600)
+            assertTrue("Page ${page + 1}", shown.ink(PageRegion(.18f, .715f, .26f, .725f)) > .95f)
+        }
+        val printed = work.resolve("Print.pdf")
+        printed.outputStream().use { engine.writePrintPages(signed, listOf(1), it) }
+        assertTrue("On paper", engine.thumbnail(printed, 0, 600).ink(PageRegion(.18f, .715f, .26f, .725f)) > .95f)
+    }
+}

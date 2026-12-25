@@ -128,8 +128,7 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
             page.setContents(stream)
         }
         cancellation.ensureActive()
-        pdf.save(destination)
-        check(destination, FileKind.PDF)
+        saveCopy(pdf, source, destination)
         destination
     }
 

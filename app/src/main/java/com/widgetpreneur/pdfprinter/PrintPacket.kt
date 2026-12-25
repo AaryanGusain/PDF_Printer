@@ -18,9 +18,10 @@ internal data class PrintPacketPage(
     val signature: FillMark? = null,
 )
 
-internal class PrintPacket(initial: List<PrintPacketPage> = emptyList()) {
-    private var savedPages = initial
-    var pages by mutableStateOf(initial)
+internal class PrintPacket(initial: List<PrintPacketPage> = emptyList(), current: List<PrintPacketPage> = initial) {
+    var savedPages = initial
+        private set
+    var pages by mutableStateOf(current)
         private set
     val staged = mutableListOf<File>()
     /** A finished signature that still needs its place, and the one being written. */

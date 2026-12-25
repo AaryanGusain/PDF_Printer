@@ -59,12 +59,19 @@ internal class Draft<T>(val subject: T, text: String = "") {
     var text by mutableStateOf(text)
 }
 
-class MarkupSession(initial: List<PdfMarkup>, val base: File, val scratch: File?) {
-    private val initial = initial.toList()
-    private var undo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
-    private var redo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
-    var marks by mutableStateOf(initial)
+internal class MarkupHistory(val initial: List<PdfMarkup>, val undo: List<List<PdfMarkup>>, val marks: List<PdfMarkup>,
+                             val redo: List<List<PdfMarkup>>)
+
+class MarkupSession internal constructor(start: MarkupHistory, val base: File, val scratch: File?) {
+    constructor(initial: List<PdfMarkup>, base: File, scratch: File?) :
+        this(MarkupHistory(initial.toList(), emptyList(), initial.toList(), emptyList()), base, scratch)
+
+    private val initial = start.initial
+    private var undo by mutableStateOf(start.undo)
+    private var redo by mutableStateOf(start.redo)
+    var marks by mutableStateOf(start.marks)
         private set
+    internal val history get() = MarkupHistory(initial, undo, marks, redo)
     var page by mutableIntStateOf(0)
     internal var editing by mutableStateOf<Draft<PdfMarkup.Comment>?>(null)
     val dirty get() = initial != marks

@@ -28,7 +28,8 @@ class TextPdfDraft(
     val print: Boolean = false,
     val labels: Boolean = false,
 ) {
-    private var saved by mutableStateOf(initial)
+    var saved by mutableStateOf(initial)
+        private set
     var text by mutableStateOf(initial)
     val changed get() = text != saved
     var name by mutableStateOf(initialName)

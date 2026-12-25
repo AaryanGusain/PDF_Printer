@@ -51,8 +51,9 @@ data class ImagePdfOptions(
     val quality: ImagePdfQuality = ImagePdfQuality.HIGH,
 )
 
-class ImagePdfDraft(private val inputs: List<ImageInput>, val mode: SourceMode, val shareId: String?, folder: File?) {
-    var images by mutableStateOf(inputs)
+class ImagePdfDraft(val inputs: List<ImageInput>, val mode: SourceMode, val shareId: String?, folder: File?,
+                    current: List<ImageInput> = inputs) {
+    var images by mutableStateOf(current)
         private set
     var name by mutableStateOf(datedName(if (mode == SourceMode.SCAN_PHOTOS) "Scan" else "Photos"))
     val outputName: String get() {

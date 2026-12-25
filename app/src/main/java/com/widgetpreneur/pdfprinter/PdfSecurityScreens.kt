@@ -39,7 +39,8 @@ internal fun UnlockPdfScreen(route: Route.UnlockPdf, unlock: (String) -> Unit) {
     FlowColumn {
         IconBox(Icons.Rounded.Lock, 54.dp, ActionTone.VIOLET)
         SectionLabel(route.item.title)
-        Text(if (route.owner) "Enter the owner password to manage protection or redact this PDF."
+        Text(if (route.sealed != null) "Enter the password again to go back to where you were in this PDF."
+            else if (route.owner) "Enter the owner password to manage protection or redact this PDF."
             else if (route.forPrint) "Enter the password for this PDF before sending it to a printer."
             else "Enter the password to view the document.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         SecretField(password, {
@@ -98,7 +99,8 @@ private fun SecretField(value: String, update: (String) -> Unit, label: String, 
 }
 
 class RedactionSession {
-    private var boxes by mutableStateOf<List<Pair<Int, PageRegion>>>(emptyList())
+    var boxes by mutableStateOf<List<Pair<Int, PageRegion>>>(emptyList())
+        private set
     var page by mutableIntStateOf(0)
     val marks get() = boxes.groupBy({ it.first }, { it.second })
     val count get() = boxes.size

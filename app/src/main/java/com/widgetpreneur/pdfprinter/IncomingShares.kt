@@ -38,15 +38,16 @@ internal class IncomingShares(context: Context, private val library: DocumentLib
     private companion object { val open = java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
     private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    private fun claim(id: String): Boolean = open.add(id).also { if (it) claimed.add(id) }
+    fun claim(id: String): Boolean = open.add(id).also { if (it) claimed.add(id) }
 
     /** Lets the next window pick up shares this one did not finish. */
     fun release() { open.removeAll(claimed) }
 
-    suspend fun ready(): List<SharedBatch> = lock.withLock {
+    /** Shares that arrived but were never opened. [reserved] belongs to windows that will open their own again. */
+    suspend fun ready(reserved: Set<File> = emptySet()): List<SharedBatch> = lock.withLock {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { directory ->
-            if (directory.name in open) null
+            if (directory.name in open || directory in reserved) null
             else if (directory.lastModified() < cutoff) {
                 directory.deleteRecursively()
                 null

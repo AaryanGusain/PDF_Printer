@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Bundle
 import android.net.nsd.NsdManager
 import android.print.PrintJob
 import android.print.PrintManager
@@ -16,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -83,10 +85,13 @@ sealed interface Route {
         val reduction: PdfSizeReduction? = null,
         val officeNotes: List<String> = emptyList(),
         val reader: PdfReaderState = PdfReaderState(),
+        /** Just made with the camera or a scanner, so it can still turn out to be unwanted. */
+        val scan: Boolean = false,
     ) : Route
     data class Edit(val document: OpenDocument, val session: EditorState) : Route
     data class UnlockPdf(val item: LibraryFile, val forPrint: Boolean = false, val owner: Boolean = false) : Route {
         var passwordError by mutableStateOf<String?>(null)
+        internal var sealed: SealedScreens? = null
     }
     data class ProtectPdf(val document: OpenDocument) : Route
     data class RedactPdf(val document: OpenDocument, val session: RedactionSession = RedactionSession()) : Route
@@ -113,7 +118,7 @@ sealed interface Route {
 }
 
 internal fun Route.availableInMyFiles(): Boolean = when (this) {
-    is Route.Detail -> document.id != null
+    is Route.Detail -> document.id != null || scan
     is Route.UnlockPdf -> !forPrint && !owner
     is Route.Find -> document.id != null
     is Route.EditableResult -> sourceMode == SourceMode.OPEN
@@ -132,11 +137,12 @@ internal val Route.unsaved: Boolean get() = when (this) {
     is Route.CreateTextPdf -> draft.changed
     is Route.ImageOrder -> draft.changed
     is Route.Merge -> draft.changed
+    is Route.UnlockPdf -> sealed?.unsaved == true
     else -> false
 }
 
-class PdfMergeDraft(val shareId: String? = null, private val initial: List<File> = emptyList()) {
-    var files by mutableStateOf(initial)
+class PdfMergeDraft(val shareId: String? = null, val initial: List<File> = emptyList(), current: List<File> = initial) {
+    var files by mutableStateOf(current)
         private set
     val staged = mutableListOf<File>()
     val changed get() = files != initial
@@ -197,7 +203,9 @@ class EditorState(source: EditSource) {
     }
 }
 
-class WorkspaceModel(application: Application) : AndroidViewModel(application) {
+class WorkspaceModel(application: Application, state: SavedStateHandle) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, SavedStateHandle())
+
     private val prefs = application.getSharedPreferences("workspace", 0)
     private val readingPositions = linkedMapOf<String, Int>().apply { putAll(storedPositions()) }
     private fun storedPositions(): Map<String, Int> {
@@ -218,13 +226,17 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         private set
     private val printer = application.getSystemService(PrintManager::class.java)
     val engine = PdfEngine(application)
+    private val screens = ScreenStore(application, engine)
+    /** Android hands this name back when it reopens a window whose memory it had taken. */
+    private val window = state.get<String>("window") ?: java.util.UUID.randomUUID().toString().also { state["window"] = it }
     private val searchCache = LruCache<String, PdfTextIndex>(3)
     private val inbox = IncomingShares(application, library, engine)
     private val queuedShares = mutableListOf<SharedBatch>()
     private var sharedTextDraft: TextPdfDraft? = null
     private val knownShareIds = mutableSetOf<String>()
     private val intakeJobs = mutableStateListOf<Job>()
-    private val waitingResults = mutableListOf<() -> Unit>()
+    private class WaitingResult(val needsAccess: Boolean, val deliver: () -> Unit)
+    private val waitingResults = mutableListOf<WaitingResult>()
     private var inboxRestored = false
     private var job: Job? = null
     private var workMessage by mutableStateOf<String?>(null)
@@ -303,12 +315,16 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     private var onScreen = false
 
     init {
+        restoreScreens()
+        // Runs when the window leaves the screen, which is the last moment before Android may remove the app from memory.
+        state.setSavedStateProvider("screens") {
+            saveScreens()
+            Bundle.EMPTY
+        }
         viewModelScope.launch {
-            snapshotFlow { phase }.collect {
-                if (it == SessionPhase.WORKSPACE) {
-                    waitingResults.toList().also { waitingResults.clear() }.forEach { result -> result() }
-                    deliverNextShare()
-                }
+            snapshotFlow { phase to subscriptions.checkingAccess }.collect { (phase, _) ->
+                deliverResults()
+                if (phase == SessionPhase.WORKSPACE) deliverNextShare()
             }
         }
         viewModelScope.launch {
@@ -325,13 +341,35 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val (stored, pending) = withContext(Dispatchers.IO) {
                 printStore.cleanOrphans(storedPrintIds)
-                library.clearOldTransfers()
-                library.snapshot() to inbox.ready()
+                val reserved = screens.reservedFiles()
+                library.clearOldTransfers(reserved)
+                library.snapshot() to inbox.ready(reserved)
             }
             libraryState = stored
             pending.forEach(::queueShare)
             inboxRestored = true
             deliverNextShare()
+        }
+    }
+
+    private fun restoreScreens() {
+        val saved = screens.load(window) ?: return
+        tab = saved.tab
+        currentFolder = saved.folder
+        showingSavedFiles = saved.filesOnly
+        routes.addAll(saved.routes)
+        saved.routes.mapNotNull { (it as? Route.ImageOrder)?.draft?.shareId ?: (it as? Route.Merge)?.draft?.shareId }.forEach {
+            knownShareIds.add(it)
+            inbox.claim(it)
+        }
+    }
+
+    private fun saveScreens() {
+        try {
+            screens.save(window, SavedScreens(tab, currentFolder, showingSavedFiles, routes.toList()))
+        } catch (failure: java.io.IOException) {
+            // Without free storage the screens only last as long as the app stays in memory.
+            android.util.Log.w("PDFPrinter", "Couldn’t store the open screens", failure)
         }
     }
 
@@ -406,14 +444,8 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     fun pop() {
         if (routes.isEmpty()) return
         val removed = routes.removeAt(routes.lastIndex)
-        val staged = when (removed) {
-            is Route.ImageOrder -> removed.draft.staged.toList()
-            is Route.Merge -> removed.draft.staged.toList()
-            is Route.Markup -> listOfNotNull(removed.session.scratch)
-            is Route.ContentEdit -> listOf(removed.session.scratch)
-            is Route.PreparePrint -> listOfNotNull(removed.setup.scratch) + removed.setup.packet?.staged.orEmpty()
-            else -> emptyList()
-        }
+        // Another app may still be reading a scan that was shared, so that one is left to the daily cleanup.
+        val staged = if (removed is Route.Detail) emptyList() else removed.workingFiles()
         when (removed) {
             is Route.Detail -> if (removed.document.security != null) engine.forgetPassword(removed.document.file)
             is Route.PreparePrint -> if (removed.setup.protectedInput &&
@@ -509,7 +541,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             deliverNextShare()
             return
         }
-        whenUnlocked {
+        whenReady {
             if (mode == SourceMode.PRINT_JOB_FILES) appendToPrintPacket(openPrintPacket()) { library.importUris(uris, it) }
             else {
                 val folder = (route as? Route.Sources)?.destinationFolder
@@ -521,9 +553,19 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     /**
      * Android can remove the app from memory while a picker or the scanner is open. Its result then reaches a new
      * model: the subscription may still be loading, and the screen that asked for the files has to be opened again.
+     * A result can also arrive while other work is running. It waits for that work, because it only arrives once.
      */
-    private fun whenUnlocked(action: () -> Unit) {
-        if (hasPremiumAccess) action() else if (subscriptions.checkingAccess) waitingResults.add(action)
+    private fun whenReady(action: () -> Unit) {
+        waitingResults.add(WaitingResult(needsAccess = true) { if (hasPremiumAccess) action() })
+        deliverResults()
+    }
+
+    private fun deliverResults() {
+        while (job == null) {
+            val next = waitingResults.firstOrNull { !it.needsAccess || !subscriptions.checkingAccess } ?: return
+            waitingResults.remove(next)
+            next.deliver()
+        }
     }
 
     private fun openPrintPacket(): PrintPacket {
@@ -531,30 +573,58 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         return checkNotNull(currentPrintPacket)
     }
 
-    fun acceptScan(uri: Uri, forPrintJob: Boolean = currentPrintPacket != null) = whenUnlocked {
-        if (forPrintJob) {
-            appendToPrintPacket(openPrintPacket()) { folder ->
-                val pdf = library.importUris(listOf(uri), folder).first()
-                val named = File(pdf.parentFile, datedName("Scan") + ".pdf")
-                if (!pdf.renameTo(named)) throw FileProblem("Couldn’t prepare this scan.")
-                listOf(named)
+    /** The pages are saved before anything else, whatever happened to the subscription while the camera was open. */
+    fun acceptScan(uri: Uri, forPrintJob: Boolean = currentPrintPacket != null) {
+        waitingResults.add(WaitingResult(needsAccess = false) {
+            perform("Saving scan…", {
+                keepScan { folder ->
+                    val pdf = library.importUris(listOf(uri), folder).first()
+                    File(folder, datedName("Scan") + ".pdf").also {
+                        if (!pdf.renameTo(it)) throw FileProblem("Couldn’t prepare this scan.")
+                    }
+                }
+            }) { scan ->
+                waitingResults.add(0, WaitingResult(needsAccess = true) {
+                    if (forPrintJob && hasPremiumAccess) {
+                        rememberOpened(scan.id)
+                        appendToPrintPacket(openPrintPacket()) { folder -> listOf(scan.file.copyTo(File(folder, scan.file.name))) }
+                    } else {
+                        if (hasPremiumAccess && route !is Route.Scan) push(Route.Scan)
+                        openScan(scan)
+                    }
+                })
             }
-            return@whenUnlocked
-        }
-        if (route !is Route.Scan) push(Route.Scan)
-        perform("Preparing scan…", {
-            val scratch = library.scratch()
-            try {
-                val pdf = library.importUris(listOf(uri), scratch).first()
-                val named = File(scratch, datedName("Scan") + ".pdf")
-                if (!pdf.renameTo(named)) throw FileProblem("Couldn’t prepare this scan.")
-                val count = engine.check(named, FileKind.PDF)
-                Outcome.Open(OpenDocument(named, FileKind.PDF, count), save = false, editor = null)
-            } catch (failure: Exception) {
-                scratch.deleteRecursively()
-                throw failure
+        })
+        deliverResults()
+    }
+
+    /** Puts a finished scan in My Files. Without room for it there, the scan stays open so that it can be saved later. */
+    private suspend fun keepScan(scan: suspend (File) -> File): OpenDocument {
+        val folder = library.draftFolder()
+        var keep = false
+        try {
+            val pdf = scan(folder)
+            val pages = engine.check(pdf, FileKind.PDF)
+            return try {
+                val saved = library.add(listOf(pdf)).single()
+                OpenDocument(saved.file, FileKind.PDF, pages, saved.id)
+            } catch (_: java.io.IOException) {
+                keep = true
+                OpenDocument(pdf, FileKind.PDF, pages)
             }
-        }, ::complete)
+        } finally { if (!keep) folder.deleteRecursively() }
+    }
+
+    private fun openScan(scan: OpenDocument) {
+        rememberOpened(scan.id)
+        if (scan.id == null) error = "Couldn’t save this scan to My Files. Free some storage on your phone, then select Save PDF."
+        if (!hasPremiumAccess) showingSavedFiles = true
+        routes.add(detail(scan).copy(scan = true))
+    }
+
+    fun deleteScan(scan: Route.Detail) {
+        val id = scan.document.id ?: return
+        perform("Deleting scan…", { library.trash(setOf(id)) }) { if (route === scan) pop() }
     }
 
     fun useSaved(files: List<LibraryFile>, mode: SourceMode) {
@@ -593,7 +663,15 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     fun convertImages(draft: ImagePdfDraft) {
         val images = draft.images
-        val scan = draft.mode == SourceMode.SCAN_PHOTOS
+        if (draft.mode == SourceMode.SCAN_PHOTOS) {
+            val scanName = draft.outputName
+            val scanOptions = draft.options
+            perform("Creating PDF…", { keepScan { folder -> engine.imagesToPdf(images.map { it.file }, File(folder, "$scanName.pdf"), scanOptions) } }) {
+                pop()
+                openScan(it)
+            }
+            return
+        }
         val shareId = draft.shareId
         val name = draft.outputName
         val options = draft.options
@@ -603,17 +681,10 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             try {
                 engine.imagesToPdf(images.map { it.file }, result, options)
                 val count = engine.check(result, FileKind.PDF)
-                if (scan) Outcome.Open(OpenDocument(result, FileKind.PDF, count), save = false, editor = null)
-                else {
-                    val stored = if (shareId == null) library.add(listOf(result)).single()
-                    else library.add(listOf(result), shareId).single()
-                    scratch.deleteRecursively()
-                    Outcome.Open(OpenDocument(stored.file, FileKind.PDF, count, stored.id), save = true, editor = null)
-                }
-            } catch (failure: Exception) {
-                scratch.deleteRecursively()
-                throw failure
-            }
+                val stored = if (shareId == null) library.add(listOf(result)).single()
+                else library.add(listOf(result), shareId).single()
+                Outcome.Open(OpenDocument(stored.file, FileKind.PDF, count, stored.id), editor = null)
+            } finally { scratch.deleteRecursively() }
         }) { output ->
             pop()
             rememberConversion(listOfNotNull(output.document.id))
@@ -701,7 +772,10 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             engine.rememberPassword(item.file, password)
             routes.removeAt(routes.lastIndex)
             rememberOpened(item.id)
-            if (prompt.forPrint) {
+            val before = prompt.sealed?.let { screens.open(it, access) }.orEmpty()
+            if (before.isNotEmpty()) {
+                routes.addAll(before)
+            } else if (prompt.forPrint) {
                 push(Route.PreparePrint(PrintSetup(listOf(item.file), access.pages, item.title, protectedInput = true)))
             } else {
                 val document = OpenDocument(item.file, FileKind.PDF, access.pages, item.id, access)
@@ -764,7 +838,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             engine.load(document.file).use { pdf ->
                 if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
             }
-            PdfContentSession(library.scratch())
+            PdfContentSession(library.draftFolder())
         }) { push(Route.ContentEdit(document, it)) }
     }
 
@@ -820,7 +894,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     fun markup(document: OpenDocument) {
         perform("Opening markup…", {
-            val scratch = library.scratch()
+            val scratch = library.draftFolder()
             try { engine.openMarkup(document.file, scratch) }
             catch (failure: Exception) { scratch.deleteRecursively(); throw failure }
         }) { session -> push(Route.Markup(document, session)) }
@@ -1026,7 +1100,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     private fun appendToPrintPacket(packet: PrintPacket, sources: suspend (File) -> List<File>) {
         perform("Adding pages…", {
-            val scratch = library.scratch()
+            val scratch = library.draftFolder()
             try {
                 val pages = sources(scratch).flatMapIndexed { index, source ->
                     val pdf = when (fileKind(source)) {
@@ -1265,21 +1339,16 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     internal fun scanNetworkDevice(device: SavedNetworkDevice, options: ScanSource, feeder: Boolean) {
         perform("Scanning from " + device.name + "…", {
-            val scratch = library.scratch()
-            try {
+            keepScan { scratch ->
                 val files = reachingDevice { scanFromDevice(java.net.URI(device.address), options, feeder, scratch) }
-                val title = datedName("Scan")
-                val pdf = File(scratch, title + ".pdf")
+                val pdf = File(scratch, datedName("Scan") + ".pdf")
                 if (files.all { fileKind(it) == FileKind.IMAGE }) engine.imagesToPdf(files, pdf)
                 else if (files.size == 1 && fileKind(files.single()) == FileKind.PDF) files.single().copyTo(pdf)
                 else if (files.all { fileKind(it) == FileKind.PDF }) engine.mergePdfs(files, pdf)
                 else throw FileProblem("The scanner returned a mix of unsupported page types.")
-                Outcome.Open(OpenDocument(pdf, FileKind.PDF, engine.check(pdf, FileKind.PDF)), save = false, editor = null)
-            } catch (failure: Exception) {
-                scratch.deleteRecursively()
-                throw failure
+                pdf
             }
-        }, ::complete)
+        }, ::openScan)
     }
 
     fun previewPrinter() {
@@ -1308,7 +1377,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
 
     private sealed interface Outcome {
         data class Locked(val item: LibraryFile, val forPrint: Boolean) : Outcome
-        data class Open(val document: OpenDocument, val save: Boolean, val editor: EditSource?) : Outcome
+        data class Open(val document: OpenDocument, val editor: EditSource?) : Outcome
         data class Exports(val files: List<LibraryFile>) : Outcome
         data class Ordered(
             val files: List<ImageInput>, val mode: SourceMode, val staged: File? = null, val shareId: String? = null
@@ -1327,7 +1396,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun prepareImported(uris: List<Uri>, mode: SourceMode, folder: String?): Outcome {
-        val scratch = library.scratch()
+        val scratch = library.draftFolder()
         var keep = false
         try {
             val sources = library.importUris(uris, scratch)
@@ -1384,7 +1453,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
                 if (mode == SourceMode.PRINT) {
                     return Outcome.SetupPrint(PrintSetup(listOf(stored.file), access.pages, stored.title, protectedInput = true))
                 }
-                return Outcome.Open(OpenDocument(stored.file, kind, access.pages, stored.id, access), save = true, editor = null)
+                return Outcome.Open(OpenDocument(stored.file, kind, access.pages, stored.id, access), editor = null)
             }
         }
         when (mode) {
@@ -1400,7 +1469,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         if (mode == SourceMode.EXTRACT) return Outcome.ChoosePages(document)
         if (mode == SourceMode.EXPORT_EDITABLE) return Outcome.ChooseFormat(document)
         if (mode == SourceMode.FILL) return Outcome.FillDocument(document, engine.readFill(stored.file))
-        return Outcome.Open(document, save = true, editor = edit)
+        return Outcome.Open(document, editor = edit)
     }
 
     private suspend fun prepareCompression(file: File): Outcome {
@@ -1441,7 +1510,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         when (outcome) {
             is Outcome.Locked -> push(Route.UnlockPdf(outcome.item, forPrint = outcome.forPrint))
             is Outcome.Open -> {
-                if (outcome.save) rememberOpened(outcome.document.id)
+                rememberOpened(outcome.document.id)
                 val edit = outcome.editor
                 if (edit != null) push(Route.Edit(outcome.document, EditorState(edit)))
                 else push(detail(outcome.document))
@@ -1494,6 +1563,9 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString("conversions", conversionIds.joinToString(",")).apply()
     }
 
+    /** The window was closed for good, so there is nothing to come back to. */
+    fun forgetScreens() = screens.forget(window)
+
     override fun onCleared() {
         subscriptions.close()
         inbox.release()
@@ -1520,6 +1592,7 @@ class WorkspaceModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 workMessage = null
                 job = null
+                deliverResults()
                 deliverNextShare()
             }
         }

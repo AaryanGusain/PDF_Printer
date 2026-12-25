@@ -16,13 +16,18 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val model: WorkspaceModel by viewModels()
+    // What another app put in its intent is not part of the saved state of this window.
+    private val model: WorkspaceModel by viewModels(extrasProducer = {
+        MutableCreationExtras(defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, Bundle.EMPTY) }
+    })
     private var pendingExport: File? = null
     private var scanForPrintJob = false
     private var paused = false
@@ -128,6 +133,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         model.pausePrintPolling()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) model.forgetScreens()
+        super.onDestroy()
     }
 
     override fun onPause() {

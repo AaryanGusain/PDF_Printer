@@ -30,13 +30,14 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarku
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.util.Matrix
-import kotlinx.coroutines.ensureActive
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class MarkupColor(val label: String, val rgb: Int) {
     YELLOW("Yellow", 0xFFCF35), MINT("Mint", 0x41C9A1), PINK("Pink", 0xF879A7),
@@ -363,13 +364,56 @@ internal fun paintMarkup(bitmap: Bitmap, marks: List<PaintedMark>) {
     }
 }
 
+/** What every PDF app can draw by itself. The app that made it may have left that to the others. */
+private val knownKinds = setOf("Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut",
+    "Caret", "Ink", "FileAttachment")
+
 /**
  * Whether other PDF apps show this annotation: highlights, stamps, comments and filled-in form fields.
  * Android’s page renderer leaves all of them out, so they have to become part of the page first.
  */
 internal fun PDAnnotation.isDrawn(printing: Boolean): Boolean =
     !isHidden && (if (printing) isPrinted else !isNoView) && subtype != "Popup" &&
-        runCatching { normalAppearanceStream }.getOrNull() != null
+        (runCatching { normalAppearanceStream }.getOrNull() != null || (subtype in knownKinds && !isReply))
+
+/** A wavy line under the words. PDFBox fills it with a pattern, and Android shows that as a black bar. */
+private fun PDAnnotation.drawWave(pdf: PDDocument) {
+    val corners = (this as? PDAnnotationTextMarkup)?.quadPoints?.toList()?.chunked(2) { (x, y) -> PagePoint(x, y) } ?: return
+    val lines = corners.chunked(4).filter { it.size == 4 }.ifEmpty { return }
+    val drawing = PDAppearanceStream(pdf).apply { resources = PDResources() }
+    PDPageContentStream(pdf, drawing).use { content ->
+        color?.let(content::setStrokingColor)
+        for ((topLeft, _, left, right) in lines) {
+            val height = hypot(topLeft.x - left.x, topLeft.y - left.y)
+            val length = hypot(right.x - left.x, right.y - left.y)
+            if (height <= 0f || length <= 0f) continue
+            val step = height / 8
+            content.setLineWidth(height / 18)
+            content.moveTo(left.x, left.y)
+            for (wave in 1..(length / step).toInt().coerceAtMost(5_000)) {
+                val along = wave * step / length
+                val up = if (wave % 2 == 1) step / height else 0f
+                content.lineTo(left.x + (right.x - left.x) * along + (topLeft.x - left.x) * up, left.y + (right.y - left.y) * along + (topLeft.y - left.y) * up)
+            }
+            content.stroke()
+        }
+    }
+    val around = PageRegion.around(lines.flatten())
+    rectangle = PDRectangle(around.left - 1, around.top - 1, around.width + 2, around.height + 2)
+    drawing.bBox = rectangle
+    appearance = PDAppearanceDictionary().apply { setNormalAppearance(drawing) }
+}
+
+/** What the annotation looks like: the way it was saved, or the usual way for its kind. */
+internal fun PDAnnotation.look(pdf: PDDocument): PDAppearanceStream? {
+    if (normalAppearanceStream == null) if (subtype == PDAnnotationTextMarkup.SUB_TYPE_SQUIGGLY) drawWave(pdf) else constructAppearances(pdf)
+    if (normalAppearanceStream == null && this is PDAnnotationText) {
+        // An icon that only the other app has.
+        name = PDAnnotationText.NAME_NOTE
+        constructAppearances(pdf)
+    }
+    return normalAppearanceStream
+}
 
 /** The appearance has its own origin, size and rotation. Its outer box is stretched onto the annotation’s rectangle. */
 private fun PDAnnotation.placement(appearance: PDAppearanceStream): Matrix? {
@@ -389,8 +433,8 @@ internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean
     if (visible.isEmpty()) return false
     PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
         visible.forEach { annotation ->
-            val appearance = annotation.normalAppearanceStream
-            // One annotation with a broken position must not cost the rest of the document.
+            // One annotation with broken data must not cost the rest of the document.
+            val appearance = runCatching { annotation.look(pdf) }.getOrNull() ?: return@forEach
             val placement = runCatching { annotation.placement(appearance) }.getOrNull() ?: return@forEach
             content.saveGraphicsState()
             content.transform(placement)

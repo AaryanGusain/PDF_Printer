@@ -32,6 +32,8 @@ The introduction has three pages and can be skipped on each. A file that is open
 
 Long work, such as an export of many pages, goes on while another app is open. A notification shows the page it is at and can cancel it, and another one says when it is finished. After three seconds the window with the progress offers to ask for the permission for notifications. If Android closes the app before the work is finished, the app says so at the next start.
 
+Links and comments in a PDF answer to a tap. A link to another page goes there. A website, an email address or a phone number is shown first and opens after a yes. A comment opens with its replies. Text on a page can’t be selected and copied yet.
+
 My Files supports folders, favorites, and multi-select actions. Files moved to Recently Deleted can be restored to their previous folder until permanently deleted. Existing files appear in My Files without migration.
 
 Open password-protected PDFs with their password. Print and Find follow the PDF’s permissions. Protected copies use AES-256, and print jobs from protected PDFs do not keep a decrypted reprint copy. Passwords are held in memory while needed for the open document.

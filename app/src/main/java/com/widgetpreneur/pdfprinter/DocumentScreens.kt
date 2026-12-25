@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -216,6 +218,12 @@ fun DocumentScreen(
     val largeText = LocalDensity.current.fontScale >= 1.4f
     var showNotes by rememberSaveable(document.file) { mutableStateOf(false) }
     val page = rememberPdfPage(reader) { model.rememberPdfPage(document, it) }
+    // The pages say it if the file can’t be read.
+    val targets by produceState(emptyMap<Int, List<PageTarget>>(), document.file) {
+        if (document.kind == FileKind.PDF) value = withContext(Dispatchers.IO) { runCatching { model.engine.targets(document.file) } }.getOrDefault(emptyMap())
+    }
+    /** The page and the place in its list. */
+    var opened by rememberSaveable(document.file) { mutableStateOf<IntArray?>(null) }
     // Upright, a page is seen as a whole. Sideways that would make it tiny, so it fills the width there.
     val sideways = LocalWindowInfo.current.containerSize.run { width > height }
     Column(Modifier.fillMaxSize()) {
@@ -257,7 +265,11 @@ fun DocumentScreen(
                                             ZoomablePreview(image, "PDF page " + (index + 1),
                                                 Modifier.fillMaxWidth().height(pageHeight(index))
                                                     .background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                marks = reader.found?.takeIf { it.page == index }?.boxes.orEmpty(), onTap = { reader.found = null }) {
+                                                marks = reader.found?.takeIf { it.page == index }?.boxes.orEmpty(), onTap = { reader.found = null },
+                                                targets = targets[index].orEmpty(), onTarget = {
+                                                    if (it is PageTarget.Jump) reader.requestedPage = it.page
+                                                    else opened = intArrayOf(index, targets.getValue(index).indexOf(it))
+                                                }) {
                                                 model.engine.thumbnail(document.file, index, maximum = 2800)
                                             }
                                         } else {
@@ -330,9 +342,38 @@ fun DocumentScreen(
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (action in actions) PreviewAction(action, Modifier.weight(1f)) }
         }
     }
+    opened?.let { (page, place) -> targets[page]?.getOrNull(place) }?.let { target -> TargetDialog(target, model) { opened = null } }
     if (showNotes) {
         AppDialog("Review before printing", { showNotes = false },
             confirmButton = { TextButton(onClick = { showNotes = false }) { Text("Done") } }) { Text(officeNotes.joinToString("\n\n")) }
+    }
+}
+
+@Composable
+private fun TargetDialog(target: PageTarget, model: WorkspaceModel, close: () -> Unit) {
+    when (target) {
+        is PageTarget.Link -> {
+            val uriHandler = LocalUriHandler.current
+            AppDialog(target.question, close, dismissButton = { TextButton(close) { Text("Cancel") } }, confirmButton = {
+                TextButton({
+                    close()
+                    runCatching { uriHandler.openUri(target.address) }.onFailure { model.error = "No app could open this link." }
+                }) { Text("Open") }
+            }) { SelectionContainer { Text(target.shown) } }
+        }
+        is PageTarget.Comment -> AppDialog("Comment", close, confirmButton = { TextButton(close) { Text("Done") } }) {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    target.said.forEach { remark ->
+                        Column {
+                            if (remark.author != null) Text(remark.author, style = MaterialTheme.typography.labelLarge)
+                            Text(remark.text)
+                        }
+                    }
+                }
+            }
+        }
+        is PageTarget.Jump -> Unit
     }
 }
 

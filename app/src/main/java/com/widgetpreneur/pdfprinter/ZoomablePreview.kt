@@ -2,6 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -14,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,10 +31,14 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
@@ -116,6 +122,8 @@ internal fun ZoomablePreview(
     modifier: Modifier,
     marks: List<PageRegion> = emptyList(),
     onTap: () -> Unit = {},
+    targets: List<PageTarget> = emptyList(),
+    onTarget: (PageTarget) -> Unit = {},
     renderDetail: () -> Bitmap,
 ) {
     val zoom = rememberSaveable(saver = PageZoom.Saver) { PageZoom() }
@@ -130,6 +138,31 @@ internal fun ZoomablePreview(
                 val page = Size(minOf(size.width, size.height * preview.shape), minOf(size.height, size.width / preview.shape))
                 inset((size.width - page.width) / 2, (size.height - page.height) / 2) { paintFound(marks) }
             }), contentScale = ContentScale.Fit)
+        if (targets.isNotEmpty()) TouchTargets(targets, preview.shape, Modifier.fillMaxSize().zoomed(zoom), onTarget)
+    }
+}
+
+/** An invisible button on each link and comment. Compose also takes a touch next to a small one. */
+@Composable
+private fun TouchTargets(targets: List<PageTarget>, shape: Float, modifier: Modifier, open: (PageTarget) -> Unit) {
+    // A small one can lie on a large one, so the small ones come on top.
+    val ordered = remember(targets) { targets.sortedByDescending { it.area.width * it.area.height } }
+    Layout({
+        ordered.forEach { target ->
+            Box(Modifier.semantics { contentDescription = target.name }.clickable(role = Role.Button) { open(target) })
+        }
+    }, modifier) { buttons, room ->
+        val width = minOf(room.maxWidth.toFloat(), room.maxHeight * shape)
+        val height = width / shape
+        val placed = buttons.zip(ordered) { button, target ->
+            val area = target.area.scaled(width, height)
+            button.measure(Constraints.fixed(area.width.roundToInt().coerceAtLeast(1), area.height.roundToInt().coerceAtLeast(1))) to area
+        }
+        layout(room.maxWidth, room.maxHeight) {
+            placed.forEach { (button, area) ->
+                button.place(((room.maxWidth - width) / 2 + area.left).roundToInt(), ((room.maxHeight - height) / 2 + area.top).roundToInt())
+            }
+        }
     }
 }
 

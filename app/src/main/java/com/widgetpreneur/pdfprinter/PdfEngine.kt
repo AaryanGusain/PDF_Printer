@@ -99,7 +99,7 @@ class PdfEngine(context: Context) {
     private val library = DocumentLibrary(context.applicationContext)
 
     /** What lies on the pages besides their own content. */
-    private class PageExtras(val markup: Boolean, val annotations: Boolean, val notes: Boolean, val addedText: Boolean)
+    private class PageExtras(val markup: Boolean, val annotations: Boolean, val notes: Boolean, val addedText: Boolean, val targets: Map<Int, List<PageTarget>>)
 
     /** What a PDF told when it was read with [password]. */
     private class PdfFacts(val password: String?, val access: PdfAccess, private val found: Result<PageExtras>) {
@@ -194,7 +194,7 @@ class PdfEngine(context: Context) {
         val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1f))
         // PDFBox draws every highlight opaque, which hides the words under it. Those are painted here instead.
         val highlights = if (showMarkup) source.markupToPaint(index, page) else emptyList()
-        source.annotations = if (showMarkup) source.annotations.filterNot { it.appMarkup() || it.isHighlight() } else emptyList()
+        source.annotations = if (showMarkup) source.annotations.filter { it.isDrawn(printing = false) && !it.appMarkup() && !it.isHighlight() }.onEach { runCatching { it.look(pdf) } } else emptyList()
         return com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale).also { bitmap ->
             paintMarkup(bitmap, highlights)
         }
@@ -255,8 +255,11 @@ class PdfEngine(context: Context) {
     private fun PDDocument.extras(): PageExtras {
         val pages = pages.toList()
         return PageExtras(pages.any { page -> page.annotations.any { it.isLaterThanTheScan() } },
-            pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText })
+            pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText }, targets(pages))
     }
+
+    /** What can be tapped on each page. */
+    internal fun targets(file: File): Map<Int, List<PageTarget>> = facts(file).extras.targets
 
     /** What the owner of a PDF allows, with the password it was opened with. */
     internal fun access(file: File): PdfAccess = facts(file).access

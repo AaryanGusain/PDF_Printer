@@ -62,7 +62,7 @@ internal fun SavedCard(
                         fontWeight = FontWeight.Bold, maxLines = if (low) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                     reduction?.let {
                         val context = LocalContext.current
-                        fun size(bytes: Long) = Formatter.formatFileSize(context, bytes)
+                        fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
                         Text("${size(it.before)} → ${size(it.after)} · ${size(it.before - it.after)} saved", style = MaterialTheme.typography.bodyMedium)
                     }
                     saved.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

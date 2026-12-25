@@ -135,7 +135,7 @@ fun FindPdfScreen(document: OpenDocument, session: PdfFindSession, model: Worksp
             result != null -> {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text((selected + 1).toString() + " of " + matches.size + " matches", fontWeight = FontWeight.Bold)
+                        Text((selected + 1).toString() + " of " + matches.size + if (matches.size == 1) " match" else " matches", fontWeight = FontWeight.Bold)
                         Text("Page " + (result.page + 1), color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall)
                     }

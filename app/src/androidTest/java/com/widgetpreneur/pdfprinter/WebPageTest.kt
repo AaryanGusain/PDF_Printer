@@ -1,0 +1,115 @@
+package com.widgetpreneur.pdfprinter
+
+import android.graphics.Color
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** Prints pages that a small server on the phone itself provides. */
+@RunWith(AndroidJUnit4::class)
+class WebPageTest : WorkspaceTest() {
+    private val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
+    private val address = "http://127.0.0.1:${server.localPort}"
+    private val pages = HashMap<String, Pair<Long, String>>()
+
+    init {
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        socket.use {
+                            val path = it.getInputStream().bufferedReader().readLine().split(' ')[1]
+                            val (wait, body) = pages[path] ?: (0L to "")
+                            Thread.sleep(wait)
+                            val type = if (path.endsWith(".zip")) "application/zip" else "text/html; charset=utf-8"
+                            val content = body.toByteArray()
+                            it.getOutputStream().write(("HTTP/1.1 ${if (path in pages) "200 OK" else "404 Not Found"}\r\nContent-Type: $type\r\n" +
+                                "Content-Length: ${content.size}\r\nConnection: close\r\n\r\n").toByteArray() + content)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @After fun stop() { server.close() }
+
+    private fun load(path: String) {
+        onUi { model.push(Route.WebPrint()) }
+        compose.onNode(hasSetTextAction()).performTextInput(address + path)
+        visible("Load").performClick()
+    }
+
+    private fun pageText(): String {
+        var text = ""
+        val done = CountDownLatch(1)
+        onUi {
+            val page = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).firstNotNullOfOrNull { webView(it.window.decorView) }
+            checkNotNull(page) { "No web page on the screen" }.evaluateJavascript("document.body.innerText") { text = it; done.countDown() }
+        }
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        return text
+    }
+
+    private fun webView(view: View): WebView? = view as? WebView
+        ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { webView(group.getChildAt(it)) } }
+
+    @Test fun wordsAPageWritesByItselfAreThereBeforeItCanBePrinted() {
+        pages["/"] = 0L to """<html><body><h1>Boarding pass</h1><div id="seat"></div><script>
+            setTimeout(function() { fetch('/seat').then(function(answer) { return answer.text(); })
+                .then(function(seat) { document.getElementById('seat').innerText = seat; }); }, 300);
+        </script></body></html>"""
+        pages["/seat"] = 300L to "Seat 14C"
+        home {
+            load("/")
+            compose.waitUntil(20_000) { compose.onAllNodes(hasText("Print or save as PDF") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(pageText(), "Boarding pass" in pageText() && "Seat 14C" in pageText())
+        }
+    }
+
+    @Test fun theAddressAndTheProgressStayVisibleWhileAPageLoads() {
+        pages["/slow"] = 5_000L to "<html><body><h1>At last</h1></body></html>"
+        home {
+            load("/slow")
+            visible("Loading 127.0.0.1…").assertIsDisplayed()
+            repeat(6) {
+                Thread.sleep(300)
+                val field = compose.onNode(hasSetTextAction()).captureToImage().asAndroidBitmap()
+                assertTrue("The address box is painted over", field.words() > .005f)
+            }
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Loading 127.0.0.1…").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(20_000) { compose.onAllNodes(hasText("Print or save as PDF") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("At last" in pageText())
+        }
+    }
+
+    @Test fun aFileInsteadOfAPageIsExplained() {
+        pages["/tickets.zip"] = 0L to "not a page"
+        home {
+            load("/tickets.zip")
+            visible("This address is a file, not a web page.", substring = true).assertIsDisplayed()
+            visible("Print or save as PDF").assertIsNotEnabled()
+        }
+    }
+
+    /** Dark text on a light screen or light text on a dark one. */
+    private fun android.graphics.Bitmap.words(): Float {
+        val light = (0 until width).flatMap { x -> (0 until height).map { y -> Color.luminance(getPixel(x, y)) } }
+        val background = light.sorted()[light.size / 2]
+        return light.count { kotlin.math.abs(it - background) > .4f } / light.size.toFloat()
+    }
+}

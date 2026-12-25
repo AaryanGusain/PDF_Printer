@@ -1,5 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import androidx.compose.ui.test.*
@@ -41,6 +43,7 @@ class PrinterSearchTest : WorkspaceTest() {
     private fun shown(text: String, substring: Boolean = true) = compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun inFlightModeNoPrinterIsFoundAndNothingOpensByItself() {
+        val connected = onWifi()
         shell("cmd connectivity airplane-mode enable")
         try {
             introduction {
@@ -57,11 +60,21 @@ class PrinterSearchTest : WorkspaceTest() {
                 visible("CONTINUE").performClick()
                 visible("START 3-DAY FREE TRIAL").assertIsEnabled()
             }
-        } finally { shell("cmd connectivity airplane-mode disable") }
+        } finally {
+            shell("cmd connectivity airplane-mode disable")
+            // The other tests need the network, and Android can take minutes to look for it again by itself.
+            val end = System.currentTimeMillis() + 60_000
+            while (connected && !onWifi() && System.currentTimeMillis() < end) { shell("cmd wifi start-scan"); Thread.sleep(3_000) }
+        }
+    }
+
+    private fun onWifi() = app.getSystemService(ConnectivityManager::class.java).run {
+        activeNetwork?.let(::getNetworkCapabilities)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     }
 
     /** Announces a printer on the network, as a real one does. */
     private fun withPrinter(name: String, steps: () -> Unit) {
+        assertTrue("This test needs a phone with Wi-Fi", onWifi())
         val manager = app.getSystemService(NsdManager::class.java)
         val announced = CountDownLatch(1)
         val listener = object : NsdManager.RegistrationListener {

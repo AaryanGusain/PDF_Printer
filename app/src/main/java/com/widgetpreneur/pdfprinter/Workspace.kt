@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Description
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -450,16 +450,16 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
             IconBox(Icons.Rounded.Description, 35.dp, ActionTone.VIOLET)
             Text("PDF Printer", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             val uriHandler = LocalUriHandler.current
-            var settingsOpen by remember { mutableStateOf(false) }
+            var helpOpen by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { settingsOpen = true }) { Icon(Icons.Rounded.Settings, "Settings") }
-                DropdownMenu(settingsOpen, onDismissRequest = { settingsOpen = false }) {
+                IconButton(onClick = { helpOpen = true }) { Icon(Icons.AutoMirrored.Rounded.HelpOutline, "Help") }
+                DropdownMenu(helpOpen, onDismissRequest = { helpOpen = false }) {
                     if (model.subscriptions.configured) DropdownMenuItem({ Text("Manage subscription") }, {
-                        settingsOpen = false
+                        helpOpen = false
                         manageSubscription()
                     })
                     for ((label, url) in helpLinks) DropdownMenuItem({ Text(label) }, {
-                        settingsOpen = false
+                        helpOpen = false
                         runCatching { uriHandler.openUri(url) }.onFailure { model.error = "Couldn’t open the browser." }
                     })
                 }

@@ -2,6 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import android.print.PrintJobInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -136,6 +137,24 @@ class LargeTextTest : WorkspaceTest() {
             onUi { fill.pending = PendingMark(Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888), "Text", .1f) }
             look("Place on the form")
         }
+        report()
+    }
+
+    @Test fun printedJobs() {
+        val store = PrintHistoryStore(app)
+        val before = store.load()
+        val states = listOf(PrintJobInfo.STATE_COMPLETED, PrintJobInfo.STATE_FAILED, PrintJobInfo.STATE_BLOCKED)
+        store.save(states.map { PrintHistoryEntry("$tag $it", "$tag $it", "Invoice $it", 1, System.currentTimeMillis(), it) })
+        try {
+            home {
+                onUi { model.push(Route.PrintHistory) }
+                visible("Clear history")
+                for (index in states.indices) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+                    look("Print history")
+                }
+            }
+        } finally { store.save(before) }
         report()
     }
 

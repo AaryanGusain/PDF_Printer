@@ -19,14 +19,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val STATUS_UNAVAILABLE = -1
 
@@ -132,6 +133,7 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
                        manage: (PrintHistoryEntry, Boolean) -> Unit, clear: () -> Unit) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     var canceling by rememberSaveable { mutableStateOf<String?>(null) }
+    val largeText = LocalDensity.current.fontScale >= 1.4f
     Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (entries.isEmpty()) EmptyCard("No print jobs", "Jobs started from this app appear here.")
@@ -139,23 +141,27 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
             Text("Status from Android printing", color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(entries, key = { it.id }) { entry ->
-                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(15.dp))
-                        .padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        IconBox(Icons.Rounded.Print, 38.dp, if (entry.status == PrintJobInfo.STATE_COMPLETED) ActionTone.MINT else ActionTone.VIOLET)
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                            Text(entry.statusLabel + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.time)),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val buttons = @Composable {
+                        when {
+                            entry.active -> TextButton(onClick = { canceling = entry.id }) { Text("Cancel job") }
+                            entry.failed -> TextButton(onClick = { manage(entry, true) }) { Text("Restart") }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            when {
-                                entry.active -> TextButton(onClick = { canceling = entry.id }) { Text("Cancel job") }
-                                entry.failed -> TextButton(onClick = { manage(entry, true) }) { Text("Restart") }
-                            }
-                            if (!entry.active && (entry.archived || entry.webAddress != null)) TextButton(onClick = { reprint(entry) }) {
-                                Text(if (entry.archived) "Reprint" else "Open page")
-                            }
+                        if (!entry.active && (entry.archived || entry.webAddress != null)) TextButton(onClick = { reprint(entry) }) {
+                            Text(if (entry.archived) "Reprint" else "Open page")
                         }
+                    }
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(15.dp)).padding(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            IconBox(Icons.Rounded.Print, 38.dp, if (entry.status == PrintJobInfo.STATE_COMPLETED) ActionTone.MINT else ActionTone.VIOLET)
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                Text(entry.statusLabel + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.time)),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (!largeText) Column(horizontalAlignment = Alignment.End) { buttons() }
+                        }
+                        // Beside large buttons there would be no room for the words.
+                        if (largeText) FlowRow(Modifier.align(Alignment.End)) { buttons() }
                     }
                 }
             }

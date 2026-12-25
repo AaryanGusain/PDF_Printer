@@ -32,6 +32,8 @@ abstract class WorkspaceTest {
     internal val engine = PdfEngine(app)
     internal val work = library.scratch()
     protected val tag = "Test " + UUID.randomUUID().toString().take(8)
+    /** How long a screen may take. A run that is meant to fail can say "-e patience 10000", so that it does not wait a minute each time. */
+    protected val patience = InstrumentationRegistry.getArguments().getString("patience")?.toLong() ?: 60_000L
     private val access = app.getSharedPreferences("access", 0)
     private val workspace = app.getSharedPreferences("workspace", 0)
     private var previousAccess: Boolean? = null
@@ -82,6 +84,9 @@ abstract class WorkspaceTest {
 
     protected fun onUi(action: () -> Unit) { launched.onActivity { action() }; compose.waitForIdle() }
 
+    /** What Android does when the phone is turned: it closes the window and builds it again. */
+    protected fun recreate() { compose.waitForIdle(); launched.recreate(); compose.waitForIdle() }
+
     /** Two touches on one place, both before Android can show whatever the first one opens. */
     protected fun tapTwice(place: Offset) = launched.onActivity { activity ->
         repeat(2) {
@@ -119,19 +124,19 @@ abstract class WorkspaceTest {
 
     internal inline fun <reified T : Route> arrived(): T {
         val model = model
-        compose.waitUntil(60_000) { model.route is T || model.error != null }
+        compose.waitUntil(patience) { model.route is T || model.error != null }
         model.error?.let { throw AssertionError("The app says: $it") }
         compose.waitForIdle()
         return model.route as T
     }
 
     protected fun visible(text: String, substring: Boolean = false): SemanticsNodeInteraction {
-        compose.waitUntil(60_000) { compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(patience) { compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
         return compose.onAllNodesWithText(text, substring).onFirst()
     }
 
     protected fun described(description: String): SemanticsNodeInteraction {
-        compose.waitUntil(60_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(patience) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         return compose.onAllNodesWithContentDescription(description).onFirst()
     }
 

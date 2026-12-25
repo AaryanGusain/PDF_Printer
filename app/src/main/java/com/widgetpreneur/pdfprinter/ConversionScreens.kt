@@ -17,7 +17,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
@@ -93,8 +92,8 @@ class ImagePdfDraft(val inputs: List<ImageInput>, val mode: SourceMode, val shar
 @Composable
 fun ConversionSetupScreen(draft: ImagePdfDraft, engine: PdfEngine, addPhotos: () -> Unit,
                           browse: () -> Unit, myFiles: () -> Unit, finish: () -> Unit) {
-    var settings by remember { mutableStateOf(false) }
-    var sources by remember { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var sources by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,7 +163,7 @@ internal fun <T> SettingChoices(title: String, options: List<T>, selected: T, la
 
 @Composable
 fun EditableFormatScreen(document: OpenDocument, export: (ExportFormat) -> Unit) {
-    var format by remember { mutableStateOf(ExportFormat.WORD) }
+    var format by rememberChoice(ExportFormat.WORD)
     Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {

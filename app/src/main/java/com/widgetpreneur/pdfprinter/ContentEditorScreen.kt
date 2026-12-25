@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +85,8 @@ private data class ContentPage(val items: List<PdfContentItem>? = null, val erro
 @Composable
 fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, model: WorkspaceModel) {
     val page = session.page
-    var showList by remember { mutableStateOf(false) }
-    var images by remember { mutableStateOf(false) }
+    var showList by rememberSaveable { mutableStateOf(false) }
+    var images by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = session.pickingImage
         session.pickingImage = null

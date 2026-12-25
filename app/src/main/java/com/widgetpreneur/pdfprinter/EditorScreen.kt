@@ -34,18 +34,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.withSave
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private class TextToChange(val at: PagePoint?)
+internal class TextToChange(val at: PagePoint?)
 internal data class Placement(val text: String, val existing: PdfNote?)
 
 @Composable
 fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceModel) {
-    var pagesOpen by remember { mutableStateOf(false) }
+    var pagesOpen by rememberSaveable { mutableStateOf(false) }
     val placement = session.placement
     var menuOpen by remember { mutableStateOf(false) }
     val page = session.current
@@ -63,10 +64,8 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             catch (_: Exception) { emptyList() }
         }
     }
-    /** Waits for an answer: the text that was tapped can only be changed in a copy that has the other changes. */
-    var savingFirst by remember { mutableStateOf<TextToChange?>(null) }
     fun changeText(at: PagePoint?) {
-        if (session.dirty && mayChangeText) savingFirst = TextToChange(at) else model.editContent(document, page.source, at)
+        if (session.dirty && mayChangeText) session.savingFirst = TextToChange(at) else model.editContent(document, page.source, at)
     }
 
     fun change(note: PdfNote) {
@@ -143,10 +142,10 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
             }
         }
     })
-    savingFirst?.let { wanted ->
-        AppDialog("Save your changes first?", { savingFirst = null },
-            confirmButton = { TextButton(onClick = { savingFirst = null; model.saveEditAndChangeText(document, session, wanted.at) }) { Text("Save and continue") } },
-            dismissButton = { TextButton(onClick = { savingFirst = null }) { Text("Cancel") } }) {
+    session.savingFirst?.let { wanted ->
+        AppDialog("Save your changes first?", { session.savingFirst = null },
+            confirmButton = { TextButton(onClick = { session.savingFirst = null; model.saveEditAndChangeText(document, session, wanted.at) }) { Text("Save and continue") } },
+            dismissButton = { TextButton(onClick = { session.savingFirst = null }) { Text("Cancel") } }) {
             Text("What you did here is saved as a copy. Then you can change the printed text in that copy.")
         }
     }

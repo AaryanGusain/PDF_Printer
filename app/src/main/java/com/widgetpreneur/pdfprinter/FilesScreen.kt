@@ -22,20 +22,20 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 
 private enum class FileFilter(val label: String) { ALL("All files"), FAVORITES("Favorites"), TRASH("Recently Deleted") }
-private data class NameRequest(val title: String, val label: String, val initial: String, val button: String, val save: (String) -> Unit)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
                          filesOnly: Boolean) {
     var filter by rememberSaveable { mutableStateOf(FileFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
-    var selecting by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(setOf<String>()) }
-    var naming by remember { mutableStateOf<NameRequest?>(null) }
-    var removingFolder by remember { mutableStateOf<LibraryFolder?>(null) }
-    var moving by remember { mutableStateOf<Set<String>?>(null) }
-    var deleting by remember { mutableStateOf<Set<String>?>(null) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberPicked()
+    // What the open window is about. Files and folders are kept by their ids, so that a window is still there after the phone was turned.
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    var moving by rememberPicked()
+    var newFolder by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberPicked()
     val state = model.libraryState
     val folder = state.folders.firstOrNull { it.id == model.currentFolder }
     val prompt = query.trim()
@@ -53,15 +53,6 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
 
     fun reset() { selected = emptySet(); selecting = false }
     fun returnToRoot() { query = ""; model.currentFolder = null; reset() }
-    fun renameFolder(entry: LibraryFolder) {
-        naming = NameRequest("Rename folder", "Folder name", entry.name, "Save") { model.renameFolder(entry, it) }
-    }
-    fun newFolder(ids: Set<String> = emptySet()) {
-        naming = NameRequest("New folder", "Folder name", "", if (ids.isEmpty()) "Create" else "Create and move") {
-            model.createFolder(it, ids)
-            reset()
-        }
-    }
 
     BackHandler(selecting || folder != null || filter != FileFilter.ALL) {
         if (selecting) reset() else { filter = FileFilter.ALL; returnToRoot() }
@@ -83,7 +74,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = ::returnToRoot) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to folders") }
                 Box(Modifier.weight(1f)) { SectionLabel(folder.name) }
-                FolderMenu(folder, onRename = { renameFolder(folder) }, onRemove = { removingFolder = folder })
+                FolderMenu(folder, onRename = { renaming = folder.id }, onRemove = { removing = folder.id })
             }
         }
         if (selecting) {
@@ -109,7 +100,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             }
         } else if (!nothingToManage) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (filter == FileFilter.ALL && folder == null && (!filesOnly || state.files.isNotEmpty())) TextButton(onClick = { newFolder() }) {
+                if (filter == FileFilter.ALL && folder == null && (!filesOnly || state.files.isNotEmpty())) TextButton(onClick = { newFolder = true }) {
                     Icon(Icons.Rounded.CreateNewFolder, null, Modifier.padding(end = 6.dp))
                     Text("New folder")
                 }
@@ -137,7 +128,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                             ActionRow(entry.name, if (count == 1) "1 file" else "$count files", Icons.Rounded.Folder,
                                 tone = ActionTone.VIOLET) { reset(); model.currentFolder = entry.id }
                         }
-                        FolderMenu(entry, onRename = { renameFolder(entry) }, onRemove = { removingFolder = entry })
+                        FolderMenu(entry, onRename = { renaming = entry.id }, onRemove = { removing = entry.id })
                     }
                 }
                 items(shown, key = { it.id }) { item ->
@@ -169,10 +160,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                                 DropdownMenuItem(text = { Text(if (location.favorite) "Remove from favorites" else "Add to favorites") },
                                     onClick = { close(); model.favoriteFiles(setOf(item.id), !location.favorite) })
                                 DropdownMenuItem(text = { Text("Move to folder") }, onClick = { close(); moving = setOf(item.id) })
-                                DropdownMenuItem(text = { Text("Rename") }, onClick = {
-                                    close()
-                                    naming = NameRequest("Rename file", "File name", item.title, "Save") { model.rename(item, it) }
-                                })
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = { close(); renaming = item.id })
                                 DropdownMenuItem(text = { Text("Share") }, onClick = { close(); share(listOf(item.file)) })
                                 DropdownMenuItem(text = { Text("Save to Files") }, onClick = { close(); saveToFiles(item.file) })
                                 DropdownMenuItem(text = { Text("Move to Recently Deleted") }, onClick = {
@@ -186,41 +174,46 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
         }
     }
 
-    naming?.let { request ->
-        NameDialog(request.title, request.label, request.initial, request.button, close = { naming = null }, save = request.save)
+    val file = state.files.firstOrNull { it.id == renaming }
+    val renamedFolder = state.folders.firstOrNull { it.id == renaming }
+    if (file != null) NameDialog("Rename file", "File name", file.title, "Save", close = { renaming = null }) { model.rename(file, it) }
+    if (renamedFolder != null) NameDialog("Rename folder", "Folder name", renamedFolder.name, "Save", close = { renaming = null }) {
+        model.renameFolder(renamedFolder, it)
     }
-    removingFolder?.let { entry ->
-        AppDialog("Remove folder?", { removingFolder = null },
-            confirmButton = { TextButton(onClick = { model.removeFolder(entry); removingFolder = null }) { Text("Remove folder") } },
-            dismissButton = { TextButton(onClick = { removingFolder = null }) { Text("Cancel") } }) {
+    state.folders.firstOrNull { it.id == removing }?.let { entry ->
+        AppDialog("Remove folder?", { removing = null },
+            confirmButton = { TextButton(onClick = { model.removeFolder(entry); removing = null }) { Text("Remove folder") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) {
             Text("Files in “" + entry.name + "” will move to My Files.")
         }
     }
-    moving?.let { ids ->
-        AppDialog("Move to folder", { moving = null }, scrolls = false,
-            confirmButton = { TextButton(onClick = { moving = null }) { Text("Cancel") } }) {
+    if (newFolder) {
+        val ids = moving
+        NameDialog("New folder", "Folder name", "", if (ids.isEmpty()) "Create" else "Create and move",
+            close = { newFolder = false; moving = emptySet() }) {
+            model.createFolder(it, ids)
+            reset()
+        }
+    } else if (moving.isNotEmpty()) {
+        fun move(folder: String?) { model.moveFiles(moving, folder); reset(); moving = emptySet() }
+        AppDialog("Move to folder", { moving = emptySet() }, scrolls = false,
+            confirmButton = { TextButton(onClick = { moving = emptySet() }) { Text("Cancel") } }) {
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                item {
-                    ActionRow("My Files root", "Keep these files outside folders", Icons.Rounded.Folder) {
-                        model.moveFiles(ids, null); reset(); moving = null
-                    }
-                }
+                item { ActionRow("My Files root", "Keep these files outside folders", Icons.Rounded.Folder) { move(null) } }
                 items(state.folders, key = { it.id }) { entry ->
-                    ActionRow(entry.name, "Move selected files here", Icons.Rounded.Folder, tone = ActionTone.VIOLET) {
-                        model.moveFiles(ids, entry.id); reset(); moving = null
-                    }
+                    ActionRow(entry.name, "Move selected files here", Icons.Rounded.Folder, tone = ActionTone.VIOLET) { move(entry.id) }
                 }
-                item { TextButton(onClick = { moving = null; newFolder(ids) }) { Text("Create folder and move") } }
+                item { TextButton(onClick = { newFolder = true }) { Text("Create folder and move") } }
             }
         }
     }
-    deleting?.let { ids ->
-        val quantity = if (ids.size == 1) "1 file" else ids.size.toString() + " files"
-        AppDialog("Permanently delete $quantity?", { deleting = null },
+    if (deleting.isNotEmpty()) {
+        val quantity = if (deleting.size == 1) "1 file" else deleting.size.toString() + " files"
+        AppDialog("Permanently delete $quantity?", { deleting = emptySet() },
             confirmButton = { TextButton(onClick = {
-                model.permanentlyDeleteFiles(ids); deleting = null; reset()
+                model.permanentlyDeleteFiles(deleting); deleting = emptySet(); reset()
             }) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }) {
+            dismissButton = { TextButton(onClick = { deleting = emptySet() }) { Text("Cancel") } }) {
             Text("These files will be removed from this app and can’t be restored.")
         }
     }

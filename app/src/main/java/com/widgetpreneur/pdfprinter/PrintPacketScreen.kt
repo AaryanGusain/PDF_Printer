@@ -1,6 +1,5 @@
 package com.widgetpreneur.pdfprinter
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,7 +40,6 @@ import kotlinx.coroutines.delay
 internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: WorkspaceModel,
                                scan: () -> Unit, saved: () -> Unit, browse: () -> Unit, photos: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
-    var showOptions by remember { mutableStateOf(false) }
     var editingOrder by rememberSaveable { mutableStateOf(false) }
     val signature = packet.pendingSignature
     var focusedPage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -172,7 +170,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
             }
             if (!editing && pages.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showOptions = true }) { Text("Print options") }
+                    OutlinedButton(onClick = setup::changeOptions) { Text("Print options") }
                     OutlinedButton(enabled = preview.image != null, onClick = { model.savePrintPacket(setup, selected) }) { Text("Save PDF") }
                 }
                 PrimaryAction("Choose printer", icon = Icons.Rounded.Print, enabled = preview.image != null) {
@@ -181,7 +179,7 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
             }
         }
     }
-    if (showOptions) PrintOptionsDialog(setup, onClose = { showOptions = false })
+    setup.optionsDraft?.let { PrintOptionsDialog(setup, it) }
     packet.signatureDraft?.let { draft ->
         SignatureDialog(draft, onDismiss = { packet.signatureDraft = null }) { ink ->
             packet.signatureDraft = null

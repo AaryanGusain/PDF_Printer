@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,11 +77,11 @@ private enum class MarkupTool(val label: String, val icon: ImageVector, val inst
 
 @Composable
 fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: WorkspaceModel) {
-    var tool by remember(session) { mutableStateOf(MarkupTool.HIGHLIGHT) }
-    var highlightColor by remember(session) { mutableStateOf(MarkupColor.YELLOW) }
-    var inkColor by remember(session) { mutableStateOf(MarkupColor.INDIGO) }
+    var tool by rememberChoice(MarkupTool.HIGHLIGHT, session)
+    var highlightColor by rememberChoice(MarkupColor.YELLOW, session)
+    var inkColor by rememberChoice(MarkupColor.INDIGO, session)
     var textPages by remember(session) { mutableStateOf<List<PdfTextPage>>(emptyList()) }
-    var showComments by remember(session) { mutableStateOf(false) }
+    var showComments by rememberSaveable(session) { mutableStateOf(false) }
     val page = session.page
     val preview = loadPreview(session.base, page) { model.engine.thumbnail(session.base, page, 1500) }
     val comments = session.marks.filterIsInstance<PdfMarkup.Comment>()

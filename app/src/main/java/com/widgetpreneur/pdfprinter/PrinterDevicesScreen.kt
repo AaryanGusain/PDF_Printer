@@ -2,7 +2,6 @@ package com.widgetpreneur.pdfprinter
 
 import android.net.nsd.NsdManager
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +40,7 @@ fun PrinterDevicesScreen(model: WorkspaceModel) {
     val search = remember(manager) { DeviceSearch(manager) }
     var wanted by remember { mutableStateOf(false) }
     val searching = search.state == DeviceSearch.State.SEARCHING
-    var showAddress by remember { mutableStateOf(false) }
+    var showAddress by rememberSaveable { mutableStateOf(false) }
 
     if (wanted) LaunchedEffect(search) {
         try { search.run() } finally { wanted = false }
@@ -85,8 +85,8 @@ fun PrinterDevicesScreen(model: WorkspaceModel) {
 
 @Composable
 private fun DeviceAddressDialog(onClose: () -> Unit, add: (NetworkDeviceKind, String) -> Unit) {
-    var kind by remember { mutableStateOf(NetworkDeviceKind.PRINTER) }
-    var address by remember { mutableStateOf("") }
+    var kind by rememberChoice(NetworkDeviceKind.PRINTER)
+    var address by rememberSaveable { mutableStateOf("") }
     val valid = deviceAddress(address, kind) != null
     AppDialog("Add a device", onClose, confirmButton = { TextButton(enabled = valid, onClick = { add(kind, address) }) { Text("Connect") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
@@ -103,8 +103,8 @@ private fun DeviceAddressDialog(onClose: () -> Unit, add: (NetworkDeviceKind, St
 
 @Composable
 internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceReading, model: WorkspaceModel) {
-    var feeder by remember(device.id) { mutableStateOf((reading as? DeviceReading.Scanner)?.options?.flatbed == null) }
-    var remove by remember { mutableStateOf(false) }
+    var feeder by rememberSaveable(device.id) { mutableStateOf((reading as? DeviceReading.Scanner)?.options?.flatbed == null) }
+    var remove by rememberSaveable { mutableStateOf(false) }
     FlowColumn {
         when (reading) {
             is DeviceReading.Printer -> {

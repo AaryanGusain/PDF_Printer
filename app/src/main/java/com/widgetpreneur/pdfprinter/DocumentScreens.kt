@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -37,7 +35,6 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -47,16 +44,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -99,8 +93,9 @@ fun SourceScreen(mode: SourceMode, saved: () -> Unit, browse: () -> Unit, photos
 
 @Composable
 fun SavedSourceScreen(mode: SourceMode, files: List<LibraryFile>, onChoose: (List<LibraryFile>) -> Unit) {
-    var selection by remember { mutableStateOf<List<LibraryFile>>(emptyList()) }
+    var picked by rememberPicked()
     val candidates = files.filter { mode.accepts(it.kind) }
+    val selection = picked.mapNotNull { id -> candidates.firstOrNull { it.id == id } }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
         if (candidates.isEmpty()) {
             EmptyCard("No matching files", "Go back to choose from your device.")
@@ -117,7 +112,7 @@ fun SavedSourceScreen(mode: SourceMode, files: List<LibraryFile>, onChoose: (Lis
                         tone = if (number > 0 || !pdf) ActionTone.MINT else ActionTone.ROSE,
                     ) {
                         if (mode.multiple) {
-                            selection = if (number > 0) selection.filterNot { it.id == item.id } else selection + item
+                            picked = if (number > 0) picked - item.id else picked + item.id
                         } else onChoose(listOf(item))
                     }
                 }
@@ -198,7 +193,7 @@ fun DocumentScreen(
     reader: PdfReaderState, officeNotes: List<String> = emptyList(), filesOnly: Boolean = false, saved: @Composable () -> Unit = {},
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.4f
-    var showNotes by remember(document.file) { mutableStateOf(false) }
+    var showNotes by rememberSaveable(document.file) { mutableStateOf(false) }
     val page = rememberPdfPage(reader) { model.rememberPdfPage(document, it) }
     Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.weight(1f)) {

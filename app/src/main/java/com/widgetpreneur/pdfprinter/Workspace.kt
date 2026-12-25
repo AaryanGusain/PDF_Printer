@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
@@ -61,7 +60,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -153,7 +151,7 @@ private fun Workspace(
             model.saveConfirmation = 0L
         }
     }
-    var confirmBack by remember { mutableStateOf(false) }
+    var confirmBack by rememberSaveable { mutableStateOf(false) }
     val tabStates = rememberSaveableStateHolder()
     fun back() {
         if (route?.unsaved == true) confirmBack = true else model.pop()
@@ -263,7 +261,7 @@ private fun Workspace(
                         }
                     }
                     is Route.UnlockPdf -> UnlockPdfScreen(route) { model.unlockPdf(route, it) }
-                    is Route.ProtectPdf -> ProtectPdfScreen(route.document) { model.protectPdf(route.document, it) }
+                    is Route.ProtectPdf -> ProtectPdfScreen(route) { model.protectPdf(route.document, it) }
                     is Route.RedactPdf -> RedactPdfScreen(route.document, route.session, model.engine) { model.redactPdf(route.document, route.session) }
                     is Route.Edit -> EditorScreen(route.document, route.session, model)
                     is Route.ContentEdit -> ContentEditorScreen(route.document, route.session, model)

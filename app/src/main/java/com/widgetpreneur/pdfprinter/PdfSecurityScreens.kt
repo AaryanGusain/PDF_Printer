@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,9 +31,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun UnlockPdfScreen(route: Route.UnlockPdf, unlock: (String) -> Unit) {
-    var password by remember(route) { mutableStateOf("") }
     val focus = LocalFocusManager.current
-    fun submit() { focus.clearFocus(); unlock(password) }
+    fun submit() { focus.clearFocus(); unlock(route.password) }
     FlowColumn {
         IconBox(Icons.Rounded.Lock, 54.dp, ActionTone.VIOLET)
         SectionLabel(route.item.title)
@@ -41,21 +41,22 @@ internal fun UnlockPdfScreen(route: Route.UnlockPdf, unlock: (String) -> Unit) {
             else if (route.forPrint) "Enter the password for this PDF before sending it to a printer."
             else if (route.mode != SourceMode.OPEN) "Enter the password for this PDF to continue with “${route.mode.title}”."
             else "Enter the password to view the document.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SecretField(password, {
-            password = it
+        SecretField(route.password, {
+            route.password = it
             route.passwordError = null
         }, if (route.owner) "Owner password" else "PDF password", route.passwordError, ImeAction.Done) {
-            if (password.isNotEmpty()) submit()
+            if (route.password.isNotEmpty()) submit()
         }
         PrimaryAction(if (route.forPrint) "Unlock and prepare print" else "Unlock PDF",
-            icon = Icons.Rounded.Lock, enabled = password.isNotEmpty(), onClick = ::submit)
+            icon = Icons.Rounded.Lock, enabled = route.password.isNotEmpty(), onClick = ::submit)
     }
 }
 
 @Composable
-internal fun ProtectPdfScreen(document: OpenDocument, save: (String) -> Unit) {
-    var password by remember(document.file) { mutableStateOf("") }
-    var confirm by remember(document.file) { mutableStateOf("") }
+internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
+    val document = route.document
+    val password = route.password
+    val confirm = route.confirmation
     val focus = LocalFocusManager.current
     val valid = usableNewPassword(password) && password == confirm
     FlowColumn {
@@ -65,10 +66,10 @@ internal fun ProtectPdfScreen(document: OpenDocument, save: (String) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (document.signed || document.security?.signed == true) Text("A rewritten copy may invalidate digital signatures.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SecretField(password, { password = it }, "New password",
+        SecretField(password, { route.password = it }, "New password",
             if (password.isNotEmpty() && !usableNewPassword(password)) "Enter a password of up to 127 UTF-8 bytes." else null,
             ImeAction.Next)
-        SecretField(confirm, { confirm = it }, "Confirm password",
+        SecretField(confirm, { route.confirmation = it }, "Confirm password",
             if (confirm.isNotEmpty() && password != confirm) "The passwords don’t match." else null, ImeAction.Done) {
             if (valid) { focus.clearFocus(); save(password) }
         }
@@ -82,7 +83,7 @@ internal fun ProtectPdfScreen(document: OpenDocument, save: (String) -> Unit) {
 @Composable
 private fun SecretField(value: String, update: (String) -> Unit, label: String, error: String? = null,
                         action: ImeAction, onDone: () -> Unit = {}) {
-    var show by remember { mutableStateOf(false) }
+    var show by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(value, { update(it.take(1024)) }, Modifier.fillMaxWidth(), label = { Text(label) },
         singleLine = true, isError = error != null, supportingText = error?.let { message -> { Text(message) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action),
@@ -110,7 +111,7 @@ class RedactionSession {
 
 @Composable
 internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, engine: PdfEngine, save: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     val page = session.page
     val preview = loadPreview(document.file, page) { engine.thumbnail(document.file, page, 1900) }
     val regions = session.marks[page].orEmpty()

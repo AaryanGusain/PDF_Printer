@@ -15,7 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,8 +130,8 @@ fun PrinterConnectionScreen(jobCount: Int, settings: () -> Unit, testPage: () ->
 @Composable
 fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryEntry) -> Unit,
                        manage: (PrintHistoryEntry, Boolean) -> Unit, clear: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
-    var canceling by remember { mutableStateOf<PrintHistoryEntry?>(null) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    var canceling by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (entries.isEmpty()) EmptyCard("No print jobs", "Jobs started from this app appear here.")
@@ -149,7 +149,7 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             when {
-                                entry.active -> TextButton(onClick = { canceling = entry }) { Text("Cancel job") }
+                                entry.active -> TextButton(onClick = { canceling = entry.id }) { Text("Cancel job") }
                                 entry.failed -> TextButton(onClick = { manage(entry, true) }) { Text("Restart") }
                             }
                             if (!entry.active && (entry.archived || entry.webAddress != null)) TextButton(onClick = { reprint(entry) }) {
@@ -162,7 +162,7 @@ fun PrintHistoryScreen(entries: List<PrintHistoryEntry>, reprint: (PrintHistoryE
             TextButton(onClick = { confirm = true }, modifier = Modifier.align(Alignment.End)) { Text("Clear history") }
         }
     }
-    canceling?.let { entry ->
+    entries.firstOrNull { it.id == canceling }?.let { entry ->
         AppDialog("Cancel print job?", { canceling = null },
             confirmButton = { TextButton(onClick = { canceling = null; manage(entry, false) }) { Text("Cancel job") } },
             dismissButton = { TextButton(onClick = { canceling = null }) { Text("Keep printing") } }) { Text(entry.title) }

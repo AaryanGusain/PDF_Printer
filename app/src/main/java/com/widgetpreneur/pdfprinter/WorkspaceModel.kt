@@ -1,7 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
 import android.app.Application
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
@@ -112,10 +111,16 @@ sealed interface Route {
     data class Edit(val document: OpenDocument, val session: EditorState) : Route
     data class UnlockPdf(val item: LibraryFile, val mode: SourceMode = SourceMode.OPEN, val owner: Boolean = false) : Route {
         val forPrint get() = mode == SourceMode.PRINT
+        /** Only here, in memory. A password is never stored, also not for the moment in which the phone is turned. */
+        var password by mutableStateOf("")
         var passwordError by mutableStateOf<String?>(null)
         internal var sealed: SealedScreens? = null
     }
-    data class ProtectPdf(val document: OpenDocument) : Route
+    data class ProtectPdf(val document: OpenDocument) : Route {
+        /** Only here, in memory, like the one that opens a PDF. */
+        var password by mutableStateOf("")
+        var confirmation by mutableStateOf("")
+    }
     data class RedactPdf(val document: OpenDocument, val session: RedactionSession = RedactionSession()) : Route
     data class ContentEdit(val document: OpenDocument, val session: PdfContentSession) : Route
     data class Fill(val document: OpenDocument, val session: FillSession) : Route
@@ -199,6 +204,8 @@ class EditorState(source: EditSource) {
     /** Text that is being typed, and text that still needs its place on the page. */
     internal var dialog by mutableStateOf<Draft<PdfNote?>?>(null)
     internal var placement by mutableStateOf<Placement?>(null)
+    /** Waits for an answer: the text that was tapped can only be changed in a copy that has the other changes. */
+    internal var savingFirst by mutableStateOf<TextToChange?>(null)
     /** The look of the text in the dialog, and of the next text box. */
     internal var style by mutableStateOf(TextBoxStyle())
     val currentIndex get() = pages.indexOfFirst { it.source == selectedSource }.coerceAtLeast(0)

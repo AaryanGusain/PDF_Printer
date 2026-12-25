@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
-import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -17,12 +16,10 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
-import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
-import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -31,6 +28,7 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
 
 data class EditablePage(
     val source: Int, val rotation: Int, val originalRotation: Int,
@@ -323,9 +321,7 @@ class PdfEngine(context: Context) {
                         val scale = min((width - margin) / bitmap.width, (height - margin) / bitmap.height)
                         val w = bitmap.width * scale
                         val h = bitmap.height * scale
-                        val quality = options.quality.jpeg
-                        val imageObject = if (quality == null) LosslessFactory.createFromImage(pdf, bitmap)
-                            else jpegPhoto(pdf, bitmap, quality)
+                        val imageObject = jpegPhoto(pdf, bitmap, options.quality.jpeg)
                         PDPageContentStream(pdf, page).use { content ->
                             content.drawImage(imageObject, (width - w) / 2, (height - h) / 2, w, h)
                         }

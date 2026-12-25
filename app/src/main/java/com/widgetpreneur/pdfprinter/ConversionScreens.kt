@@ -55,8 +55,8 @@ enum class PdfMargin(val label: String, val points: Float) {
     NONE("None", 0f), NORMAL("Normal", 18f), WIDE("Wide", 36f)
 }
 
-enum class ImagePdfQuality(val label: String, val jpeg: Float?) {
-    HIGH("High quality", null), BALANCED("Balanced", .84f), SMALL("Smaller file", .60f)
+enum class ImagePdfQuality(val label: String, val jpeg: Float) {
+    HIGH("High quality", .92f), BALANCED("Balanced", .84f), SMALL("Smaller file", .60f)
 }
 
 data class ImagePdfOptions(

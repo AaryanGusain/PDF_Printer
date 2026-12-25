@@ -28,6 +28,17 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 enum class SessionPhase { ONBOARDING, CHECKING_SUBSCRIPTION, OFFER, WORKSPACE, FILES_ONLY }
+
+/** What the app shows. */
+internal fun sessionPhase(hasPlan: Boolean, showsSavedFiles: Boolean, introduced: Boolean, checking: Boolean) = when {
+    hasPlan -> SessionPhase.WORKSPACE
+    showsSavedFiles -> SessionPhase.FILES_ONLY
+    // New people meet the app first. Their subscription is checked meanwhile, and whoever has a plan already goes straight on.
+    !introduced -> SessionPhase.ONBOARDING
+    checking -> SessionPhase.CHECKING_SUBSCRIPTION
+    else -> SessionPhase.OFFER
+}
+
 enum class Tab(val title: String) { HOME("Home"), FILES("My Files"), TOOLS("Tools") }
 
 enum class SourceMode(val title: String, val prompt: String) {
@@ -352,13 +363,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         return null
     }
 
-    val phase get() = when {
-        hasPremiumAccess -> SessionPhase.WORKSPACE
-        showingSavedFiles -> SessionPhase.FILES_ONLY
-        subscriptions.checkingAccess -> SessionPhase.CHECKING_SUBSCRIPTION
-        onboardingFinished -> SessionPhase.OFFER
-        else -> SessionPhase.ONBOARDING
-    }
+    val phase get() = sessionPhase(hasPremiumAccess, showingSavedFiles, onboardingFinished, subscriptions.checkingAccess)
 
     var tab by mutableStateOf(Tab.HOME)
     val routes = mutableStateListOf<Route>()

@@ -69,12 +69,8 @@ class WorkspaceFlowTest {
             visible("CREATE & EDIT\nPDFs").assertIsDisplayed()
             visible("Create PDFs").assertIsDisplayed()
             visible("Edit & sign").assertIsDisplayed()
-            visible("Organize pages").assertIsDisplayed()
-            visible("Convert PDFs").assertIsDisplayed()
-            visible("CONTINUE").performClick()
-            visible("PRINT FROM\nYOUR PHONE").assertIsDisplayed()
-            visible("CONTINUE").performClick()
-            visible("SCAN. SIGN.\nSEND.").assertIsDisplayed()
+            visible("Scan paper").assertIsDisplayed()
+            visible("Organize & convert").assertIsDisplayed()
             val continueButton = visible("CONTINUE")
             compose.mainClock.autoAdvance = false
             try {

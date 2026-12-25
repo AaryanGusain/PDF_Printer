@@ -3,6 +3,7 @@ package com.widgetpreneur.pdfprinter
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var pendingExport: File? = null
     private var scanForPrintJob = false
     private var paused = false
+    private var lastLaunch = NEVER
     private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val source = pendingExport
         pendingExport = null
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
         // Results arrive before this. A picker that never answered must not block the next one. A window that was
         // recreated behind an open picker, for example by turning the phone, is still waiting for its answer.
         if (paused) model.pendingMode = null
+        lastLaunch = NEVER
         model.resumeSharedFiles()
         model.subscriptions.refreshAccess()
     }
@@ -262,12 +265,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Opens another app’s page. Until that is on the screen, further taps still land here, and must not open it again. */
     private fun safelyLaunch(message: String, onFailure: () -> Unit = {}, action: () -> Unit) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastLaunch < LAUNCH_MILLIS) return onFailure()
         try {
             action()
+            lastLaunch = now
         } catch (_: Exception) {
             onFailure()
             model.error = message
         }
+    }
+
+    private companion object {
+        const val NEVER = Long.MIN_VALUE / 2
+        /** Longer than another app’s page takes to come up. */
+        const val LAUNCH_MILLIS = 1_000L
     }
 }

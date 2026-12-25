@@ -102,7 +102,7 @@ internal fun PdfPrinterApp(
 ) {
     val background = if (model.phase == SessionPhase.OFFER) Modifier.entryBackground()
         else Modifier.background(MaterialTheme.colorScheme.background)
-    Box(Modifier.fillMaxSize().then(background),
+    Box(Modifier.fillMaxSize().then(background).oneTapPerPage(model.phase),
         contentAlignment = Alignment.TopCenter) {
         when (model.phase) {
             SessionPhase.ONBOARDING -> OnboardingScreen(onFinish = model::finishOnboarding)

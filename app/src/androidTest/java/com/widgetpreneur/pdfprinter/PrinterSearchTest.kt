@@ -31,7 +31,7 @@ class PrinterSearchTest : WorkspaceTest() {
         access.edit().remove("preview_unlocked").commit()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                for (page in listOf("ALL YOUR\nDOCUMENT TOOLS", "CREATE & EDIT\nPDFs", "PRINT FROM\nYOUR PHONE", "SCAN. SIGN.\nSEND.")) {
+                for (page in listOf("ALL YOUR\nDOCUMENT TOOLS", "CREATE & EDIT\nPDFs")) {
                     visible(page).assertExists()
                     visible("CONTINUE").performClick()
                 }

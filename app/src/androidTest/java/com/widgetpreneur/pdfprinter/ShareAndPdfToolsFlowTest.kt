@@ -85,10 +85,6 @@ class ShareAndPdfToolsFlowTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             visible("ALL YOUR\nDOCUMENT TOOLS").assertIsDisplayed()
             repeat(2) { visible("CONTINUE").performClick() }
-            visible("PRINT FROM\nYOUR PHONE").assertIsDisplayed()
-            visible("CONTINUE").performClick()
-            visible("SCAN. SIGN.\nSEND.").assertIsDisplayed()
-            visible("CONTINUE").performClick()
             visible("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
             visible("CONTINUE").performClick()
             visible("START 3-DAY FREE TRIAL").performClick()

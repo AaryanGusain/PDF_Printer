@@ -45,7 +45,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,7 +57,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -193,4 +200,27 @@ internal fun AppDialog(
     AlertDialog(onDismiss, confirmButton, Modifier.imePadding(), dismissButton, title = { Text(title) }, text = {
         Column(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier, Arrangement.spacedBy(8.dp), content = content)
     }, properties = DialogProperties(dismissOnClickOutside = closeOutside, decorFitsSystemWindows = false))
+}
+
+/**
+ * One tap counts on one page only. After [page] changes, touches are ignored for as long as a double tap takes, because the second
+ * tap of an impatient finger was meant for the button that has just gone.
+ */
+@Composable
+internal fun Modifier.oneTapPerPage(page: Any): Modifier {
+    val wait = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    var settled by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(page) {
+        val shown = withFrameMillis { it }
+        while (withFrameMillis { it } - shown < wait) Unit
+        settled = page
+    }
+    return pointerInput(page) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (settled != page) event.changes.forEach { it.consume() }
+            }
+        }
+    }
 }

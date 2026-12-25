@@ -31,8 +31,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Wifi
@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -78,7 +79,8 @@ private val PrinterReady = Color(0xFF83F0CA)
 internal fun Modifier.entryBackground(top: Color = EntryTop, base: Color = EntryBackground) =
     background(Brush.verticalGradient(listOf(top, base, base)))
 
-private enum class IntroStep { WELCOME, PDF, PRINT, SCAN, PRINTERS }
+/** Few enough pages to be read in half a minute, and each of them can be skipped. */
+private enum class IntroStep { WELCOME, PDF, PRINTERS }
 
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
@@ -103,19 +105,21 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     val base by animateColorAsState(if (pdf) PdfBackground else EntryBackground, label = "Onboarding background")
     val accent by animateColorAsState(if (pdf) PdfAccent else EntryAccent, label = "Onboarding accent")
 
-    Box(Modifier.fillMaxSize().entryBackground(top, base).safeDrawingPadding(), Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().entryBackground(top, base).safeDrawingPadding().oneTapPerPage(current), Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 580.dp).fillMaxSize().padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 57.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).background(accent, RoundedCornerShape(11.dp)),
                     contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Print, null, Modifier.size(20.dp), tint = EntryText)
                 }
-                Text("PDF PRINTER", Modifier.padding(start = 10.dp).weight(1f),
+                // Large text leaves no room for the name beside the buttons.
+                Text(if (LocalDensity.current.fontScale < 1.35f) "PDF PRINTER" else "", Modifier.padding(start = 10.dp).weight(1f),
                     color = EntryText, style = MaterialTheme.typography.titleSmall, letterSpacing = 1.4.sp,
                     fontWeight = FontWeight.ExtraBold)
                 if (current != IntroStep.WELCOME) IconButton(onClick = back) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = EntryText)
                 }
+                TextButton(onClick = { finish("skipped") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Skip", color = EntryText) }
             }
             AnimatedContent(targetState = current, modifier = Modifier.weight(1f), transitionSpec = {
                 val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -124,21 +128,16 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             }, label = "Onboarding step") { step ->
                 when (step) {
                     IntroStep.WELCOME -> IntroBenefitPage(step, "ALL YOUR\nDOCUMENT TOOLS", R.drawable.entry_welcome,
-                        "Create documents and PDFs, edit and sign, scan paper, and print from your phone.")
+                        "Create, scan, edit, sign, and print documents on your phone.")
                     IntroStep.PDF -> IntroBenefitPage(step, "CREATE & EDIT\nPDFs", R.drawable.entry_pdf_tools) {
                         PdfCapability(Icons.Rounded.AddCircleOutline, "Create PDFs",
-                            "Start from text, photos, Word, Excel, or PowerPoint.")
+                            "From text, photos, Word, Excel, or PowerPoint.")
+                        PdfCapability(Icons.Rounded.DocumentScanner, "Scan paper", "Turn pages into one PDF.")
                         PdfCapability(Icons.Rounded.EditNote, "Edit & sign",
                             "Add text, fill forms, and place signatures.")
-                        PdfCapability(Icons.Rounded.LibraryAdd, "Organize pages",
-                            "Merge, extract, reorder, or remove PDF pages.")
-                        PdfCapability(Icons.Rounded.IosShare, "Convert PDFs",
-                            "Export to Word, Excel, PowerPoint, or images.")
+                        PdfCapability(Icons.Rounded.LibraryAdd, "Organize & convert",
+                            "Merge files. Export to Word, Excel, or images.")
                     }
-                    IntroStep.PRINT -> IntroBenefitPage(step, "PRINT FROM\nYOUR PHONE", R.drawable.entry_print,
-                        "Print documents, photos, and scans on compatible printers through Android.")
-                    IntroStep.SCAN -> IntroBenefitPage(step, "SCAN. SIGN.\nSEND.", R.drawable.entry_pdf,
-                        "Turn paper into PDFs, sign forms on screen, and share the finished file.")
                     IntroStep.PRINTERS -> PrinterSearch(search)
                 }
             }
@@ -173,11 +172,7 @@ private fun IntroBenefitPage(
 ) {
     val pdf = step == IntroStep.PDF
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val artworkFraction = when (step) {
-            IntroStep.PDF -> .36f
-            IntroStep.WELCOME -> .54f
-            else -> .60f
-        }
+        val artworkFraction = if (pdf) .36f else .54f
         val artHeight = (maxHeight * artworkFraction).coerceIn(150.dp, 450.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 7.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {

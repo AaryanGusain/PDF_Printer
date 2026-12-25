@@ -221,7 +221,7 @@ class LargeTextTest : WorkspaceTest() {
         app.getSharedPreferences("access", 0).edit().remove("preview_unlocked").commit()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                for (page in 1..4) { visible("CONTINUE").assertIsDisplayed(); look("Introduction $page"); visible("CONTINUE").performClick() }
+                for (page in 1..2) { visible("CONTINUE").assertIsDisplayed(); look("Introduction $page"); visible("CONTINUE").performClick() }
                 visible("NO PRINTER\nYET"); look("Printer search")
                 visible("CONTINUE").performClick()
                 visible("START 3-DAY FREE TRIAL"); look("Prices")

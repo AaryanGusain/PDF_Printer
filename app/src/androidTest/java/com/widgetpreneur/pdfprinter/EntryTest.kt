@@ -64,7 +64,74 @@ class EntryTest : WorkspaceTest() {
 
     // The introduction
 
+    @Test fun theIntroductionIsReadInHalfAMinute() = withoutPlan(introduced = false) {
+        var pages = 0
+        var words = 0
+        visible("CONTINUE")
+        while (!shown(prices)) {
+            pages++
+            words += texts().sumOf { text -> text.split(Regex("\\s+")).count { word -> word.any(Char::isLetterOrDigit) } }
+            visible("CONTINUE").performClick()
+            compose.waitForIdle()
+            assertTrue("The introduction ends", pages < 10)
+        }
+        // 200 words a minute, and a second for every tap
+        val seconds = words * 60 / 200 + pages
+        assertTrue("$pages pages with $words words take $seconds seconds", pages <= 3 && seconds <= 30)
+    }
+
+    @Test fun everyPageOfTheIntroductionCanBeSkipped() {
+        var page = 0
+        var last = false
+        while (!last) {
+            withoutPlan(introduced = false) {
+                repeat(page) { visible("CONTINUE").performClick(); compose.waitForIdle() }
+                compose.onNodeWithText("Skip").assertIsDisplayed().assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).performClick()
+                visible(prices).assertIsEnabled()
+            }
+            page++
+            withoutPlan(introduced = false) {
+                repeat(page) { visible("CONTINUE").performClick(); compose.waitForIdle() }
+                last = shown(prices)
+            }
+        }
+        assertTrue("Skipped from $page pages", page >= 2)
+    }
+
+    @Test fun aDoubleTapMovesOnePageOnly() {
+        fun page() = texts().filter { '\n' in it }.joinToString()
+        val single = mutableListOf<String>()
+        withoutPlan(introduced = false) {
+            visible("CONTINUE")
+            while (!shown(prices)) { single += page(); visible("CONTINUE").performClick(); compose.waitForIdle() }
+            single += page()
+        }
+        val opened = printerPages {
+            withoutPlan(introduced = false) {
+                visible("CONTINUE")
+                for (next in single.drop(1)) {
+                    doubleTap(visible("CONTINUE").middle())
+                    // The page of the printers may already know more than that it is searching.
+                    if (next != single[single.lastIndex - 1]) assertEquals("After a double tap", next, page()) else visible("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
+                }
+                assertTrue(shown(prices))
+            }
+        }
+        assertEquals("The second tap opens Android’s settings", 0, opened)
+    }
+
     // The page with the prices
+
+    @Test fun aDoubleTapOpensThePrinterSettingsOnce() = withoutPlan {
+        val button = visible("Check printer setup").middle()
+        val opened = printerPages {
+            tapTwice(button)
+            Thread.sleep(1_500)
+        }
+        assertEquals(1, opened)
+        shell("input keyevent KEYCODE_BACK")
+        compose.waitUntil(10_000) { runCatching { shown(prices) }.getOrDefault(false) }
+    }
 
     // A file that was opened with the app
 

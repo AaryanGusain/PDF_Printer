@@ -2,6 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import android.graphics.Bitmap
 import android.graphics.Paint
+import android.util.AtomicFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.*
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,10 +36,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -47,13 +49,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.DateFormat
-import java.util.Date
 
 private fun textMark(value: String, label: String) = formTextBitmap(value).let { PendingMark(it, label, formTextWidth(it), value) }
 
@@ -67,9 +69,11 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
         session.fields.flatMap { field -> field.boxes.filter { it.page == currentPage }.map { field to it } }
     }
 
+    val chosen = session.chosen?.takeIf { pending == null && session.marks.getOrNull(it)?.page == currentPage }
+
     fun place(x: Float, y: Float) {
         val ink = session.pending ?: return
-        session.marks = session.marks + FillMark(currentPage, x, y, ink.width, ink.bitmap, ink.label, ink.text)
+        session.add(FillMark(currentPage, x, y, ink.width, ink.bitmap, ink.label, ink.text))
         session.pending = null
     }
 
@@ -77,7 +81,8 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
         Column(Modifier.fillMaxWidth()) {
             PageStepper(currentPage, document.pages) { session.page = it }
             Text(pending?.let { "Tap the page to place ${it.label.lowercase()}." }
-                ?: if (boxes.isNotEmpty()) "Tap a shaded box to fill it in. Pinch to zoom." else "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
+                ?: if (chosen != null) "Drag it to move it, or its dot to change its size."
+                else if (boxes.isNotEmpty()) "Tap a shaded box to fill it in. Pinch to zoom." else "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }, page = { room ->
@@ -98,20 +103,22 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                             true
                         })
                     }.pointerInput(pending, currentPage) {
-                        if (pending != null) detectTapGestures { touch ->
-                            place(touch.x / size.width, touch.y / size.height)
+                        detectTapGestures { touch ->
+                            if (pending != null) place(touch.x / size.width, touch.y / size.height)
+                            else session.chosen = null
                         }
                     }) {
                     Image(image.asImageBitmap(), "Form page ${currentPage + 1}", Modifier.fillMaxSize())
-                    session.marks.filter { it.page == currentPage }.forEach { mark ->
-                        val bounds = mark.bounds(w.value, h.value)
-                        Image(mark.image.asImageBitmap(), mark.label,
-                            Modifier.offset(bounds.left.dp, bounds.top.dp).size(bounds.width().dp, bounds.height().dp),
-                            contentScale = ContentScale.FillBounds)
-                    }
                     boxes.forEach { (field, box) ->
                         val place = Modifier.offset(w * box.place.left, h * box.place.top).size(w * box.place.width, h * box.place.height)
                         FormBox(field, box, session, place, enabled = pending == null)
+                    }
+                    // Marks lie on top of the boxes, so that a signature on a signature field can be caught.
+                    session.marks.forEachIndexed { index, mark ->
+                        if (mark.page == currentPage) key(index) {
+                            PlacedMark(mark, w, h, mark.label, index == chosen, zoom.scale, { session.chosen = index },
+                                if (pending == null) { { session.change(index, it) } } else null)
+                        }
                     }
                 }
             }
@@ -147,8 +154,11 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                     }
                 }
             }
-            if (session.marks.isNotEmpty()) {
-                TextButton(onClick = { session.marks = session.marks.dropLast(1) }) {
+            val shape = preview.image?.shape
+            if (chosen != null && shape != null)
+                MarkTools(session.marks[chosen], shape, { session.change(chosen, it) }, "Delete") { session.remove(chosen) }
+            else if (session.marks.isNotEmpty()) {
+                TextButton(onClick = { session.remove(session.marks.lastIndex) }) {
                     Icon(Icons.Rounded.Undo, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("Undo last mark")
@@ -169,7 +179,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
         }
         FillDialog.FIELD, FillDialog.FIELDS -> FillFieldsDialog(session, close)
         FillDialog.SIGNATURE -> SignatureDialog(session.signature, close) { image ->
-            session.pending = PendingMark(image, "Signature", .27f)
+            session.pending = PendingMark(image, "Signature", signatureWidth(image))
             close()
         }
         null -> Unit
@@ -297,7 +307,16 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
     val context = LocalContext.current
     val engine = remember { PdfEngine(context) }
     val storage = remember { File(context.filesDir, "reusable-signature.png") }
-    val reusable = loadPreview(storage) { android.graphics.BitmapFactory.decodeFile(storage.path) ?: error("No saved signature") }.image
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var deleted by remember { mutableStateOf(false) }
+    val reusable = loadPreview(storage, deleted) { android.graphics.BitmapFactory.decodeFile(storage.path) ?: error("No saved signature") }.image
+    val photo = draft.selected
+    val part = remember(photo, draft.crop) { photo?.cut(draft.crop) }
+    val taken by produceState<InkSearch?>(null, part) {
+        value = null
+        if (part != null) value = InkSearch(withContext(Dispatchers.Default) { signatureInk(part) })
+    }
+    val picture = if (draft.keepPaper) part else taken?.let { it.ink ?: part }
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -308,9 +327,10 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
                 draft.selected = withContext(Dispatchers.IO) {
                     val library = DocumentLibrary(context)
                     val scratch = library.scratch()
-                    try { engine.thumbnail(library.importUris(listOf(uri), scratch).single(), maximum = 1100) }
+                    try { engine.thumbnail(library.importUris(listOf(uri), scratch).single(), maximum = 1600) }
                     finally { scratch.deleteRecursively() }
                 }
+                draft.crop = PageRegion(0f, 0f, 1f, 1f)
             } catch (_: Exception) {
                 error = "Couldn’t read this image."
             } finally { importing = false }
@@ -319,7 +339,7 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
     val ready = when (draft.mode) {
         SignatureMode.DRAW -> draft.strokes.any { it.size > 1 }
         SignatureMode.TYPE -> draft.typed.isNotBlank()
-        SignatureMode.IMAGE -> draft.selected != null
+        SignatureMode.IMAGE -> picture != null
     }
 
     AppDialog("Add a signature", onDismiss, closeOutside = false, confirmButton = {
@@ -327,7 +347,7 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
             val ink = when (draft.mode) {
                 SignatureMode.DRAW -> drawnSignature(draft.strokes)
                 SignatureMode.TYPE -> formTextBitmap(draft.typed.trim(), signature = true)
-                SignatureMode.IMAGE -> checkNotNull(draft.selected)
+                SignatureMode.IMAGE -> checkNotNull(picture)
             }
             if (draft.reuse) scope.launch {
                 importing = true
@@ -339,6 +359,14 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
             } else onUse(ink)
         }) { Text("Place signature") }
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }) {
+        if (reusable != null) {
+            InkOnPaper(reusable, "Saved signature")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { onUse(reusable) }) { Text("Use saved signature") }
+                TextButton(onClick = { deleting = true }) { Text("Delete saved signature") }
+            }
+            Text("Or make a new one", style = MaterialTheme.typography.labelLarge)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SignatureMode.entries.forEach {
                 FilterChip(selected = draft.mode == it, onClick = { draft.mode = it; error = null }, label = { Text(it.label) })
@@ -374,16 +402,48 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
             SignatureMode.TYPE -> OutlinedTextField(draft.typed, { draft.typed = it.take(65) },
                 label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             SignatureMode.IMAGE -> {
-                draft.selected?.let { Image(it.asImageBitmap(), "Selected signature", Modifier.fillMaxWidth().height(90.dp)) }
+                if (photo != null) {
+                    PhotoCropPreview(photo, draft.crop) { draft.crop = it }
+                    Text("Drag around the signature if there is more in the picture.", style = MaterialTheme.typography.bodySmall)
+                    if (picture == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else InkOnPaper(picture, "Selected signature")
+                    CheckRow("Remove the paper", !draft.keepPaper,
+                        detail = if (!draft.keepPaper && taken?.ink == null && taken != null) "No ink stands out here, so the picture stays as it is." else null) {
+                        draft.keepPaper = !it
+                    }
+                }
                 OutlinedButton(enabled = !importing, onClick = {
                     pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text(if (importing) "Loading image…" else "Choose signature image") }
+                }) { Text(if (importing) "Loading image…" else if (photo == null) "Choose signature image" else "Choose another image") }
             }
         }
-        if (reusable != null) TextButton(onClick = { onUse(reusable) }) { Text("Use saved signature") }
-        CheckRow("Save for reuse on this device", draft.reuse) { draft.reuse = it }
+        CheckRow("Save for reuse on this device", draft.reuse, detail = if (reusable != null) "Replaces the saved one." else null) { draft.reuse = it }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
+    if (deleting) AppDialog("Delete the saved signature?", { deleting = false }, confirmButton = {
+        TextButton(onClick = {
+            deleting = false
+            scope.launch {
+                withContext(Dispatchers.IO) { AtomicFile(storage).delete() }
+                deleted = true
+            }
+        }) { Text("Delete") }
+    }, dismissButton = { TextButton(onClick = { deleting = false }) { Text("Keep") } }) {
+        Text("It stays in the documents that you signed with it.")
+    }
+}
+
+/** What came of looking for ink in a picture. */
+private class InkSearch(val ink: Bitmap?)
+
+/** The ink is dark because it goes on paper, so the paper is white in dark mode too. */
+@Composable
+private fun InkOnPaper(ink: Bitmap, description: String) = Image(remember(ink) { ink.asImageBitmap() }, description,
+    Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(6.dp))
+
+private fun Bitmap.cut(area: PageRegion): Bitmap {
+    val left = (area.left * width).toInt().coerceIn(0, width - 1)
+    val top = (area.top * height).toInt().coerceIn(0, height - 1)
+    return Bitmap.createBitmap(this, left, top, (area.width * width).toInt().coerceIn(1, width - left), (area.height * height).toInt().coerceIn(1, height - top))
 }
 
 private fun drawnSignature(strokes: List<List<Offset>>): Bitmap {

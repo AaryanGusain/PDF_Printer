@@ -1,6 +1,5 @@
 package com.widgetpreneur.pdfprinter
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -11,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Print
@@ -21,9 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +62,9 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
         result
     } else PreviewBitmap()
 
+    val pagePreview = if (editing && page != null) loadPreview(page.file, page.sourcePage) { model.engine.thumbnail(page.file, page.sourcePage) }
+        else PreviewBitmap()
+
     fun focus(index: Int) { focusedPage = pages.getOrNull(index)?.id?.toString() }
     fun showSheetForPage() {
         val next = sheets.indexOfFirst { pageIndex in it }
@@ -72,10 +73,12 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
     fun placeSignature(x: Float, y: Float) {
         val ink = packet.pendingSignature ?: return
         val target = page ?: return
-        packet.sign(target, FillMark(target.sourcePage, x, y, .27f, ink, "Signature"))
+        packet.sign(target, FillMark(target.sourcePage, x, y, signatureWidth(ink), ink, "Signature"))
         packet.pendingSignature = null
-        showSheetForPage()
+        // It can be moved right away, and Done shows the sheet.
+        editingOrder = true
     }
+    fun done() { editingOrder = false; showSheetForPage() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val previewHeight = (maxHeight * .52f).coerceIn(200.dp, 530.dp)
@@ -100,12 +103,8 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                 TextButton(enabled = page != null, onClick = { focus(pageIndex); packet.signatureDraft = SignatureDraft() }) {
                     Icon(Icons.Rounded.Draw, null, Modifier.size(18.dp)); Text("Sign")
                 }
-                TextButton(enabled = page != null && signature == null, onClick = {
-                    focus(pageIndex)
-                    editingOrder = !editingOrder
-                    if (!editingOrder) showSheetForPage()
-                }) {
-                    Icon(Icons.Rounded.SwapVert, null, Modifier.size(18.dp)); Text(if (editingOrder) "Done" else "Reorder")
+                TextButton(enabled = page != null && !editing, onClick = { focus(pageIndex); editingOrder = true }) {
+                    Icon(Icons.Rounded.SwapVert, null, Modifier.size(18.dp)); Text("Reorder")
                 }
             }
             if (model.scannerStarting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -132,10 +131,12 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                     }
                 }
                 if (signature != null) Text("Tap the page to place your signature.", color = MaterialTheme.colorScheme.primary)
+                else if (editingOrder && page?.signature != null)
+                    Text("Drag the signature to move it, or its dot to change its size.", style = MaterialTheme.typography.bodySmall)
                 Box(Modifier.fillMaxWidth().height(previewHeight).clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp), contentAlignment = Alignment.Center) {
                     when {
-                        editing && page != null -> PrintPacketPagePreview(page, model, signature != null, ::placeSignature)
+                        editing && page != null -> PrintPacketPagePreview(page, pagePreview, signature != null, ::placeSignature) { packet.sign(page, it) }
                         preview.image != null -> FittedPdfPage(preview.image, sheetName(sheet)) {}
                         content.isEmpty() -> Text("Enter a valid page range in Print options.")
                         else -> PreviewStatus(preview)
@@ -143,6 +144,9 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                 }
                 if (signature != null) TextButton(onClick = { packet.pendingSignature = null }) { Text("Cancel placement") }
                 if (editingOrder && signature == null && page != null) {
+                    val mark = page.signature
+                    val image = pagePreview.image
+                    if (mark != null && image != null) MarkTools(mark, image.shape, { packet.sign(page, it) }, "Remove signature") { packet.sign(page, null) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(enabled = pageIndex > 0, onClick = { focus(pageIndex); packet.move(pageIndex, -1) }) {
                             Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(18.dp)); Text("Move earlier")
@@ -150,13 +154,13 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
                         TextButton(enabled = pageIndex < pages.lastIndex, onClick = { focus(pageIndex); packet.move(pageIndex, 1) }) {
                             Icon(Icons.Rounded.ArrowDownward, null, Modifier.size(18.dp)); Text("Move later")
                         }
-                        if (page.signature != null) TextButton(onClick = { packet.sign(page, null) }) { Text("Remove signature") }
                         TextButton(onClick = {
                             focusedPage = pages.getOrNull(pageIndex + 1)?.id?.toString() ?: pages.getOrNull(pageIndex - 1)?.id?.toString()
                             packet.remove(page)
                             if (pages.size == 1) editingOrder = false
                         }) { Text("Remove page") }
                     }
+                    PrimaryAction("Done", icon = Icons.Rounded.Check, onClick = ::done)
                 }
             }
             if (!editing && pages.isNotEmpty()) {
@@ -180,9 +184,8 @@ internal fun PrintPacketScreen(setup: PrintSetup, packet: PrintPacket, model: Wo
 }
 
 @Composable
-private fun PrintPacketPagePreview(page: PrintPacketPage, model: WorkspaceModel, placing: Boolean,
-                                   place: (Float, Float) -> Unit) {
-    val preview = loadPreview(page.file, page.sourcePage) { model.engine.thumbnail(page.file, page.sourcePage) }
+private fun PrintPacketPagePreview(page: PrintPacketPage, preview: PreviewBitmap, placing: Boolean,
+                                   place: (Float, Float) -> Unit, change: (FillMark) -> Unit) {
     val image = preview.image
     if (image == null) PreviewStatus(preview)
     else FittedPdfPage(image, "Page to edit") {
@@ -196,10 +199,8 @@ private fun PrintPacketPagePreview(page: PrintPacketPage, model: WorkspaceModel,
             if (placing) detectTapGestures { touch -> onPlace(touch.x / size.width, touch.y / size.height) }
         }) {
             page.signature?.let { mark ->
-                val bounds = mark.bounds(maxWidth.value, maxHeight.value)
-                Image(mark.image.asImageBitmap(), "Placed signature",
-                    Modifier.offset(bounds.left.dp, bounds.top.dp).size(bounds.width().dp, bounds.height().dp),
-                    contentScale = ContentScale.FillBounds)
+                PlacedMark(mark, maxWidth, maxHeight, "Placed signature", chosen = !placing,
+                    change = change.takeUnless { placing })
             }
         }
     }

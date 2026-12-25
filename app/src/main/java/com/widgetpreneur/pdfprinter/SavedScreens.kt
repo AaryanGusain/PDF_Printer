@@ -268,7 +268,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         "picture" to picture(mark.image), "label" to mark.label, "text" to mark.text)
 
     private fun signature(draft: SignatureDraft) = json("mode" to draft.mode.name, "typed" to draft.typed, "reuse" to draft.reuse,
-        "picture" to picture(draft.selected),
+        "picture" to picture(draft.selected), "crop" to region(draft.crop), "keepPaper" to draft.keepPaper,
         "strokes" to draft.strokes.map { line -> line.map { json("x" to it.x, "y" to it.y) }.toJson() }.toJson())
 
     private fun fill(route: Route.Fill): JSONObject = route.session.let { form ->
@@ -453,6 +453,8 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         typed = value.getString("typed")
         reuse = value.getBoolean("reuse")
         selected = picture(value)
+        crop = region(value.getJSONObject("crop"))
+        keepPaper = value.getBoolean("keepPaper")
         strokes = value.getJSONArray("strokes").arrays().map { line -> line.objects().map { Offset(it.float("x"), it.float("y")) } }
     }
 

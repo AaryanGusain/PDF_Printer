@@ -347,7 +347,7 @@ internal fun Steps(position: Int, count: Int, unit: String, label: String? = nul
 }
 
 @Composable
-private fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, change: (PageRegion) -> Unit) {
+internal fun PhotoCropPreview(bitmap: Bitmap, crop: PageRegion, change: (PageRegion) -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     var start by remember { mutableStateOf<PagePoint?>(null) }
     var drag by remember { mutableStateOf<PageRegion?>(null) }

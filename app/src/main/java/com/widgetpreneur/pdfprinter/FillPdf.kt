@@ -55,7 +55,10 @@ internal class SignatureDraft {
     var mode by mutableStateOf(SignatureMode.DRAW)
     var typed by mutableStateOf("")
     var strokes by mutableStateOf<List<List<Offset>>>(emptyList())
+    /** A photo or picture of a signature, the part of it that counts, and whether its paper stays. */
     var selected by mutableStateOf<Bitmap?>(null)
+    var crop by mutableStateOf(PageRegion(0f, 0f, 1f, 1f))
+    var keepPaper by mutableStateOf(false)
     var reuse by mutableStateOf(false)
 }
 
@@ -69,6 +72,8 @@ class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
     internal var signature by mutableStateOf(SignatureDraft())
     var values by mutableStateOf(fields.associate { it.name to it.value })
     var marks by mutableStateOf<List<FillMark>>(emptyList())
+    /** The place in [marks] of the one that can be moved with the handles. */
+    internal var chosen by mutableStateOf<Int?>(null)
     var page by mutableStateOf(0)
     /** Whether the copy gets the answers as part of its pages, where nobody can change them any more. */
     var lock by mutableStateOf(false)
@@ -79,6 +84,18 @@ class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
     internal fun changesOn(page: Int): Map<String, String> {
         val here = fields.filter { field -> field.boxes.any { it.page == page } }.map { it.name }.toSet()
         return changes.filterKeys { it in here }
+    }
+
+    internal fun add(mark: FillMark) {
+        marks = marks + mark
+        chosen = marks.lastIndex
+    }
+
+    internal fun change(index: Int, mark: FillMark) { marks = marks.mapIndexed { at, old -> if (at == index) mark else old } }
+
+    internal fun remove(index: Int) {
+        marks = marks.filterIndexed { at, _ -> at != index }
+        chosen = null
     }
 
     internal fun edit(field: FillField? = null) {
@@ -313,9 +330,15 @@ internal suspend fun PDDocument.appendFillMarks(marks: List<FillMark>) {
     }
 }
 
+/** The largest height of a mark as a part of the page. */
+internal const val LARGEST_MARK = .42f
+
+/** Half an inch high on a Letter page like a signature with a pen, or narrower if it is long. */
+internal fun signatureWidth(ink: Bitmap): Float = min(.27f, 36f * ink.width / ink.height / PDRectangle.LETTER.width)
+
 internal fun FillMark.bounds(pageWidth: Float, pageHeight: Float): android.graphics.RectF {
     val ratio = image.height.toFloat() / image.width
-    val w = min(pageWidth * width, pageHeight * .42f / ratio)
+    val w = min(pageWidth * width, pageHeight * LARGEST_MARK / ratio)
     val h = w * ratio
     val left = (x * pageWidth - w / 2f).coerceIn(0f, (pageWidth - w).coerceAtLeast(0f))
     val top = (y * pageHeight - h / 2f).coerceIn(0f, (pageHeight - h).coerceAtLeast(0f))

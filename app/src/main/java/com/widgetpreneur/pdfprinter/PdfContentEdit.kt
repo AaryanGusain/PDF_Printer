@@ -58,7 +58,8 @@ internal suspend fun PdfEngine.contentItems(source: File, page: Int): List<PdfCo
     load(source).use { pdf ->
         if (!pdf.currentAccessPermission.canModify()) throw FileProblem("This PDF doesn’t allow content editing.")
         val cancellation = coroutineContext
-        scanContent(pdf.getPage(page), page, includeFont = false) { cancellation.ensureActive() }.map { it.item }
+        // Text boxes are changed in the page editor. Here they would only shift the count of the parts below.
+        scanContent(pdf.getPage(page).apply { removeNotes(pdf.rights) }, page, includeFont = false) { cancellation.ensureActive() }.map { it.item }
     }
 
 internal suspend fun PdfEngine.saveContentChanges(source: File, destination: File,
@@ -76,6 +77,8 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
             cancellation.ensureActive()
             if (index !in 0 until pdf.numberOfPages) throw FileProblem("A selected page has changed.")
             val page = pdf.getPage(index)
+            val boxes = page.notes(pdf.rights)
+            page.removeNotes(pdf.rights)
             val editByOperator = pageChanges.associate { it.key.operator to it.value }
             val measured = scanContent(page, index, includeFont = true) { cancellation.ensureActive() }
                 .associateBy { it.item.location.operator }
@@ -126,6 +129,7 @@ internal suspend fun PdfEngine.saveContentChanges(source: File, destination: Fil
             }
             page.resources = resources
             page.setContents(stream)
+            pdf.putNotes(page, boxes)
         }
         cancellation.ensureActive()
         saveCopy(pdf, source, destination)

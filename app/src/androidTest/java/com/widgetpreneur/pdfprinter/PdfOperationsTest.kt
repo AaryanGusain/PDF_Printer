@@ -45,9 +45,9 @@ class PdfOperationsTest {
         val originalHash = hash(marked)
 
         val merged = engine.mergePdfs(listOf(marked, first), File(root, "Combined.pdf"))
-        assertEquals(listOf("BETAONE", "BETATWO", "BETATHREE", "ALPHAONE", "ALPHATWO"), textByPage(merged))
+        assertEquals(listOf("BETAONEKeepthisnote", "BETATWO", "BETATHREE", "ALPHAONE", "ALPHATWO"), textByPage(merged))
         val extracted = engine.extractPages(merged, linkedSetOf(3, 0), File(root, "Extracted.pdf"))
-        assertEquals(listOf("BETAONE", "ALPHAONE"), textByPage(extracted))
+        assertEquals(listOf("BETAONEKeepthisnote", "ALPHAONE"), textByPage(extracted))
         val copied = engine.readEdits(extracted).pages
         assertEquals(90, copied[0].rotation)
         assertEquals(pages[0].width, copied[0].width, .01f)

@@ -61,7 +61,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private fun textMark(value: String, label: String) = formTextBitmap(value).let { PendingMark(it, label, formTextWidth(it)) }
+private fun textMark(value: String, label: String) = formTextBitmap(value).let { PendingMark(it, label, formTextWidth(it), value) }
 
 @Composable
 fun FillSignScreen(document: OpenDocument, session: FillSession, model: WorkspaceModel) {
@@ -75,7 +75,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
 
     fun place(x: Float, y: Float) {
         val ink = session.pending ?: return
-        session.marks = session.marks + FillMark(currentPage, x, y, ink.width, ink.bitmap, ink.label)
+        session.marks = session.marks + FillMark(currentPage, x, y, ink.width, ink.bitmap, ink.label, ink.text)
         session.pending = null
     }
 
@@ -154,7 +154,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                         session.pending = textMark(DateFormat.getDateInstance(DateFormat.SHORT).format(Date()), "Date")
                     }
                     FillTool("Check", Icons.Rounded.Check, ActionTone.MINT) {
-                        session.pending = PendingMark(formTextBitmap("✓"), "Checkmark", .035f)
+                        session.pending = PendingMark(formTextBitmap("✓"), "Checkmark", .035f, "✓")
                     }
                     FillTool("Sign", Icons.Rounded.Draw, ActionTone.VIOLET) {
                         session.signature = SignatureDraft()

@@ -77,19 +77,20 @@ class DocumentEngineTest {
         assertArrayEquals(originalBytes, original.readBytes())
     }
 
+    /** "Reviewed" has to be black and in the middle, on the page’s own colour and without a box around it. */
     private fun assertNoteVisible(file: File) {
-        val rendered = engine.thumbnail(file, maximum = 400)
+        val rendered = engine.thumbnail(file, maximum = 1600)
         try {
             assertTrue(rendered.width > rendered.height)
-            val cx = rendered.width / 2
-            val cy = rendered.height / 2
-            val visible = (cx - 3..cx + 3).any { x ->
-                (cy - 3..cy + 3).any { y ->
-                    val pixel = rendered.getPixel(x, y)
-                    Color.blue(pixel) > 225 && Color.red(pixel) > 180 && Color.green(pixel) > 200
-                }
-            }
-            assertTrue("Expected the text box in " + file.name, visible)
+            val paper = rendered.getPixel(rendered.width / 2, rendered.height * 42 / 100)
+            fun light(x: Int, y: Int) = Color.green(rendered.getPixel(x, y))
+            val rows = (rendered.height * 45 / 100..rendered.height * 55 / 100)
+            val columns = (rendered.width * 40 / 100..rendered.width * 60 / 100)
+            val ink = rows.flatMap { y -> columns.filter { x -> light(x, y) < Color.green(paper) / 2 }.map { x -> x to y } }
+            assertTrue("Expected the text in " + file.name + ", found " + ink.size, ink.size > 150)
+            assertTrue("The text is in the middle", ink.map { it.first }.average().toInt() in rendered.width * 48 / 100..rendered.width * 52 / 100)
+            val beside = rendered.getPixel(ink.minOf { it.first } - 6, rendered.height / 2)
+            assertTrue("No box around the text", listOf(Color::red, Color::green, Color::blue).all { kotlin.math.abs(it(beside) - it(paper)) < 12 })
         } finally { rendered.recycle() }
     }
 

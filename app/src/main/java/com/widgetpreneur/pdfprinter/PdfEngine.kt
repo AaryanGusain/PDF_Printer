@@ -9,27 +9,17 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
 import android.util.LruCache
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
-import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp
-import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
-import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
-import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
@@ -40,15 +30,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A text box in unrotated page coordinates. [angle] is the page rotation at which its text reads upright. */
-data class PdfNote(
-    val id: String, val text: String,
-    val left: Float, val bottom: Float, val width: Float, val height: Float, val angle: Int = 0,
-) {
-    val uprightWidth: Float get() = if (angle % 180 != 0) height else width
-    val uprightHeight: Float get() = if (angle % 180 != 0) width else height
-}
-
 data class EditablePage(
     val source: Int, val rotation: Int, val originalRotation: Int,
     val width: Float, val height: Float, val cropX: Float, val cropY: Float,
@@ -58,21 +39,37 @@ data class EditablePage(
     val displayedWidth: Float get() = if (turned) height else width
     val displayedHeight: Float get() = if (turned) width else height
 
-    fun noteAt(text: String, viewX: Float, viewY: Float, id: String = UUID.randomUUID().toString()): PdfNote {
+    /** A text box with its middle at this place of the page as it is shown, or as near as the edges allow. */
+    fun noteAt(
+        text: String, viewX: Float, viewY: Float, id: String = UUID.randomUUID().toString(), style: TextBoxStyle = TextBoxStyle(),
+    ): PdfNote {
         val (x, y) = when (rotation) {
             90 -> viewY to viewX
             180 -> (1f - viewX) to viewY
             270 -> (1f - viewY) to (1f - viewX)
             else -> viewX to (1f - viewY)
         }
-        val textWidth = min(220f, displayedWidth * .86f)
-        val textHeight = max(32f, textLayout(text, textWidth, 2f).height / 2f + 14).coerceAtMost(displayedHeight * .90f)
-        val noteWidth = if (turned) textHeight else textWidth
-        val noteHeight = if (turned) textWidth else textHeight
+        val box = textBoxSize(text, style, displayedWidth, displayedHeight)
+        val noteWidth = if (turned) box.height else box.width
+        val noteHeight = if (turned) box.width else box.height
         val left = (x * width - noteWidth / 2).coerceIn(0f, max(0f, width - noteWidth)) + cropX
         val bottom = (y * height - noteHeight / 2).coerceIn(0f, max(0f, height - noteHeight)) + cropY
-        return PdfNote(id, text, left, bottom, noteWidth, noteHeight, rotation)
+        return PdfNote(id, text, left, bottom, noteWidth, noteHeight, rotation, box.style)
     }
+
+    /** The same box with other words or another look. Its upper left corner stays where it is. */
+    fun rewritten(note: PdfNote, text: String, style: TextBoxStyle): PdfNote {
+        val before = placement(note)
+        val size = placement(noteAt(text, .5f, .5f, note.id, style))
+        return noteAt(text, before.left + size.width() / 2, before.top + size.height() / 2, note.id, style)
+    }
+
+    /** The text box under a finger. Small ones can be hit a little beside them too. */
+    fun noteNear(viewX: Float, viewY: Float, reachX: Float, reachY: Float): PdfNote? =
+        notes.lastOrNull { placement(it).contains(viewX, viewY) } ?: notes.lastOrNull { note ->
+            val place = placement(note)
+            kotlin.math.abs(viewX - place.centerX()) <= max(reachX, place.width() / 2) && kotlin.math.abs(viewY - place.centerY()) <= max(reachY, place.height() / 2)
+        }
 
     // PDF crop coordinates start at the lower-left. Compose places items from the upper-left.
     fun placement(note: PdfNote): RectF {
@@ -95,40 +92,15 @@ data class EditSource(
     val canOrganize: Boolean,
 )
 
-private const val NOTE_PREFIX = "PDFPrinter-"
-private const val TEXT_SIZE = 13f
-// Absent in text boxes saved by earlier versions, which were always laid out for an unrotated page.
-private val noteAngle = COSName.getPDFName("PDFPrinterAngle")
-
-/** A text box added in this app’s editor. */
-internal fun PDAnnotation.isTextBox() = annotationName?.startsWith(NOTE_PREFIX) == true
-
-private fun textLayout(text: String, width: Float, scale: Float): StaticLayout {
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(29, 53, 126)
-        textSize = TEXT_SIZE * scale
-    }
-    return StaticLayout.Builder.obtain(text, 0, text.length, paint, max(1, ((width - 12) * scale).roundToInt()))
-        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-        .setIncludePad(false)
-        .build()
-}
-
-fun notePreviewBitmap(note: PdfNote): Bitmap {
-    val scale = 2f
-    val bitmap = Bitmap.createBitmap(max(1, (note.uprightWidth * scale).roundToInt()),
-        max(1, (note.uprightHeight * scale).roundToInt()), Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    canvas.drawColor(Color.rgb(233, 240, 255))
-    canvas.translate(6 * scale, 7 * scale)
-    textLayout(note.text, note.uprightWidth, scale).draw(canvas)
-    return bitmap
-}
-
 class PdfEngine(context: Context) {
     private val cache = context.cacheDir
     private val library = DocumentLibrary(context.applicationContext)
-    private data class PreviewInfo(val pages: List<EditablePage>, val hasMarkup: Boolean, val hasAnnotations: Boolean, val protected: Boolean)
+    private data class PreviewInfo(
+        val pages: Int, val hasMarkup: Boolean, val hasAnnotations: Boolean, val hasNotes: Boolean, val hasAddedText: Boolean, val protected: Boolean,
+    )
+
+    /** What a picture of a page is for: to read it, to lie under the text boxes that are being edited, or to recognize the words of a scan. */
+    private enum class PageView { READ, EDIT, SCAN }
     private val credentials = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     internal fun passwordFor(file: File): String? = credentials[previewKey(file)]
@@ -175,45 +147,44 @@ class PdfEngine(context: Context) {
 
     fun thumbnail(file: File, page: Int = 0, maximum: Int = 1600, forOutput: Boolean = false): Bitmap =
         if (fileKind(file) == FileKind.IMAGE) decodeImage(file, maximum)
-        else {
-            val info = try { previewInfo(file) } catch (_: FileProblem) { null }
-            if (info?.protected == true) renderProtected(file, page, maximum, info)
-            else previewRenderer(file, info, forOutput = forOutput).use { renderPage(it, page, maximum, info?.pages?.getOrNull(page)) }
-        }
+        else showPage(file, page, maximum, PageView.READ, forOutput)
 
     /** The first sheet of a finished print file. What is still an annotation in it was not meant for paper. */
     internal fun printSheet(file: File): Bitmap = openRenderer(file).use { renderPage(it, 0, 1200) }
 
-    fun editorThumbnail(file: File, page: EditablePage): Bitmap =
-        previewRenderer(file, previewInfo(file)).use { renderPage(it, page.source, 1600) }
+    /** The page without its text boxes. The editor draws those itself. */
+    fun editorThumbnail(file: File, page: EditablePage): Bitmap = showPage(file, page.source, 1600, PageView.EDIT)
 
-    internal fun ocrThumbnail(file: File, page: Int): Bitmap {
-        val info = previewInfo(file)
-        return if (info.protected) renderProtected(file, page, 2300, info, showMarkup = false)
-        else previewRenderer(file, info, showMarkup = false).use { renderPage(it, page, 2300) }
-    }
+    /** The page without text that was added in this app. That text can be read from the file. */
+    internal fun ocrThumbnail(file: File, page: Int): Bitmap = showPage(file, page, 2300, PageView.SCAN)
 
-    private fun renderProtected(file: File, index: Int, maximum: Int, info: PreviewInfo, showMarkup: Boolean = true): Bitmap {
-        val edits = info.pages.getOrNull(index)?.takeIf { showMarkup }
+    private fun showPage(file: File, index: Int, maximum: Int, view: PageView, forOutput: Boolean = false): Bitmap {
+        val info = try { previewInfo(file) } catch (_: FileProblem) { null }
+        if (info?.protected != true) return previewRenderer(file, info, view, forOutput).use { renderPage(it, index, maximum) }
         // Files that only restrict changes open without a password on every Android version.
         if (passwordFor(file).isNullOrEmpty() || android.os.Build.VERSION.SDK_INT >= 35) {
-            val native = try { previewRenderer(file, info, showMarkup) } catch (_: Exception) { null }
-            if (native != null) return native.use { renderPage(it, index, maximum, edits) }
+            val native = try { previewRenderer(file, info, view) } catch (_: Exception) { null }
+            if (native != null) return native.use { renderPage(it, index, maximum) }
         }
-        return load(file).use { pdf -> drawPage(pdf, index, maximum, edits, showMarkup) }
+        return load(file).use { pdf -> drawPage(pdf, index, maximum, view) }
     }
 
     /** Draws a page of an open document, without a file for Android to read it from. */
-    private fun drawPage(pdf: PDDocument, index: Int, maximum: Int, edits: EditablePage?, showMarkup: Boolean = true): Bitmap {
+    private fun drawPage(pdf: PDDocument, index: Int, maximum: Int, view: PageView): Bitmap {
         val source = pdf.getPage(index)
+        when (view) {
+            PageView.READ -> Unit
+            PageView.EDIT -> source.removeNotes(pdf.rights)
+            PageView.SCAN -> source.removeAddedText()
+        }
+        val showMarkup = view != PageView.SCAN
         val page = PdfPageLayout(source)
         val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1f))
         // PDFBox draws every highlight opaque, which hides the words under it. Those are painted here instead.
         val highlights = if (showMarkup) source.markupToPaint(index, page) else emptyList()
-        source.annotations = if (showMarkup) source.annotations.filterNot { it.isTextBox() || it.appMarkup() || it.isHighlight() } else emptyList()
+        source.annotations = if (showMarkup) source.annotations.filterNot { it.appMarkup() || it.isHighlight() } else emptyList()
         return com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale).also { bitmap ->
             paintMarkup(bitmap, highlights)
-            if (edits != null) drawNotePreviews(bitmap, edits)
         }
     }
 
@@ -223,10 +194,9 @@ class PdfEngine(context: Context) {
         return load(file).use { pdf ->
             pdf.fillIn(fields)
             val page = pdf.getPage(index)
-            val edits = page.editable(index)
             val password = passwordFor(file)?.takeIf(String::isNotEmpty)
             // Before Android 15 the system can’t show a PDF with a password.
-            if (password != null && android.os.Build.VERSION.SDK_INT < 35) return@use drawPage(pdf, index, maximum, edits)
+            if (password != null && android.os.Build.VERSION.SDK_INT < 35) return@use drawPage(pdf, index, maximum, PageView.READ)
             flattenAnnotations(pdf, page, printing = false)
             for (other in pdf.numberOfPages - 1 downTo 0) if (other != index) pdf.removePage(other)
             coroutineContext.ensureActive()
@@ -234,7 +204,7 @@ class PdfEngine(context: Context) {
             try {
                 val copy = File(folder, "filled-page.pdf")
                 saveCopy(pdf, file, copy)
-                openRenderer(copy, password).use { renderPage(it, 0, maximum, edits) }
+                openRenderer(copy, password).use { renderPage(it, 0, maximum) }
             } finally { folder.deleteRecursively() }
         }
     }
@@ -245,17 +215,22 @@ class PdfEngine(context: Context) {
         val key = previewKey(file)
         return previewInfoCache.get(key) ?: load(file).use { document ->
             val pages = document.pages.toList()
-            PreviewInfo(pages.mapIndexed { index, page -> page.editable(index) },
-                pages.any { page -> page.annotations.any { it.appMarkup() } },
-                pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, document.isEncrypted).also { previewInfoCache.put(key, it) }
+            PreviewInfo(pages.size, pages.any { page -> page.annotations.any { it.appMarkup() } },
+                pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText },
+                document.isEncrypted).also { previewInfoCache.put(key, it) }
         }
     }
 
-    private fun previewRenderer(file: File, info: PreviewInfo?, showMarkup: Boolean = true, forOutput: Boolean = false): PdfRenderer {
+    private fun previewRenderer(file: File, info: PreviewInfo?, view: PageView, forOutput: Boolean = false): PdfRenderer {
         val password = passwordFor(file)?.takeIf(String::isNotEmpty)
-        if (info == null || !(if (showMarkup) info.hasAnnotations else info.hasMarkup)) return openRenderer(file, password)
+        val asSaved = info == null || when (view) {
+            PageView.READ -> !info.hasAnnotations
+            PageView.EDIT -> !info.hasAnnotations && !info.hasNotes
+            PageView.SCAN -> !info.hasMarkup && !info.hasAddedText
+        }
+        if (asSaved) return openRenderer(file, password)
         return synchronized(markupPreviews) {
-            val key = previewKey(file) + ":" + showMarkup
+            val key = previewKey(file) + ":" + view
             val ready = markupPreviews.get(key)?.takeIf { it.isFile }
             if (ready != null) openRenderer(ready, password)
             else {
@@ -266,15 +241,20 @@ class PdfEngine(context: Context) {
                     // Flatten them into a temporary rendering copy and keep the saved PDF editable.
                     load(file).use { document ->
                         document.pages.forEach { page ->
-                            if (showMarkup) flattenAnnotations(document, page, printing = false)
-                            else page.annotations = page.annotations.filterNot { it.appMarkup() }
+                            if (view == PageView.SCAN) {
+                                page.removeAddedText()
+                                page.annotations = page.annotations.filterNot { it.appMarkup() }
+                            } else {
+                                if (view == PageView.EDIT) page.removeNotes(document.rights)
+                                flattenAnnotations(document, page, printing = false)
+                            }
                         }
                         saveCopy(document, file, preview)
                     }
                     openRenderer(preview, password).also { markupPreviews.put(key, preview) }
                 } catch (failure: Exception) {
                     folder.deleteRecursively()
-                    if (forOutput || info.protected) throw failure
+                    if (forOutput || view == PageView.EDIT || info?.protected == true) throw failure
                     // Without room for the copy the pages can still be read. Only the annotations are missing, which a saved file must not hide.
                     openRenderer(file, password)
                 }
@@ -336,12 +316,12 @@ class PdfEngine(context: Context) {
             if (!PdfUse.CONVERT.allowedBy(document.rights)) throw FileProblem("This PDF doesn’t allow exporting its pages.")
         }
         val info = previewInfo(file)
-        return (if (info.protected) null else previewRenderer(file, info, forOutput = true)).use { renderer ->
-            val width = max(2, info.pages.size.toString().length)
+        return (if (info.protected) null else previewRenderer(file, info, PageView.READ, forOutput = true)).use { renderer ->
+            val width = max(2, info.pages.toString().length)
             val prefix = cleanName(file.nameWithoutExtension, 150)
-            info.pages.indices.map { index ->
+            List(info.pages) { index ->
                 coroutineContext.ensureActive()
-                val image = if (renderer == null) renderProtected(file, index, 2200, info) else renderPage(renderer, index, 2200, info.pages[index])
+                val image = if (renderer == null) showPage(file, index, 2200, PageView.READ, forOutput = true) else renderPage(renderer, index, 2200)
                 val suffix = (index + 1).toString().padStart(width, '0')
                 val output = File(folder, "$prefix - page $suffix.jpg")
                 try {
@@ -356,8 +336,8 @@ class PdfEngine(context: Context) {
 
     fun readEdits(file: File): EditSource = load(file).use { document ->
         val rights = document.rights
-        EditSource(document.pages.mapIndexed { index, page -> page.editable(index) },
-            PdfRight.ANNOTATE in rights, PdfRight.PAGES in rights)
+        EditSource(document.pages.mapIndexed { index, page -> page.editable(index, rights) },
+            PdfRight.ANNOTATE in rights || PdfRight.CHANGE in rights, PdfRight.PAGES in rights)
     }
 
     suspend fun saveEdit(original: File, pages: List<EditablePage>, output: File): File = load(original).use { document ->
@@ -372,14 +352,13 @@ class PdfEngine(context: Context) {
         pages.forEach { edit ->
             coroutineContext.ensureActive()
             val page = source[edit.source]
-            if (edit.rotation != rotation(page.rotation)) {
+            if (edit.rotation != quarterTurn(page.rotation)) {
                 if (PdfRight.PAGES !in rights) throw FileProblem("This PDF doesn’t allow page changes.")
                 page.rotation = edit.rotation
             }
-            if (page.editable(edit.source).notes != edit.notes) {
-                if (PdfRight.ANNOTATE !in rights) throw FileProblem("This PDF doesn’t allow annotations.")
-                val retained = page.annotations.filterNot { it.isTextBox() }
-                page.annotations = retained + edit.notes.map { createNote(document, it) }
+            if (page.notes(rights) != edit.notes) {
+                if (PdfRight.ANNOTATE !in rights && PdfRight.CHANGE !in rights) throw FileProblem("This PDF doesn’t allow adding text.")
+                document.putNotes(page, edit.notes)
             }
         }
         if (reorganized) {
@@ -412,8 +391,8 @@ class PdfEngine(context: Context) {
         coroutineContext.ensureActive()
         load(file).use { document ->
             requireFullPrintAccess(document)
-            val chosenPages = indices.map { index -> document.getPage(index).let { it to it.editable(index).notes } }
-            val requiresFlattening = chosenPages.any { it.second.isNotEmpty() || it.first.annotations.any { mark -> mark.isDrawn(printing = true) } }
+            val chosenPages = indices.map(document::getPage)
+            val requiresFlattening = chosenPages.any { page -> page.hasNotes || page.annotations.any { it.isDrawn(printing = true) } }
             if (!document.isEncrypted && !requiresFlattening && indices.size == document.numberOfPages && indices.withIndex().all { it.index == it.value }) {
                 file.inputStream().use { input ->
                     val buffer = ByteArray(64 * 1024)
@@ -430,10 +409,10 @@ class PdfEngine(context: Context) {
                     coroutineContext.ensureActive()
                     if (page !in keep) document.removePage(page)
                 }
-                for ((page, notes) in chosenPages) {
+                for (page in chosenPages) {
                     coroutineContext.ensureActive()
-                    flattenPrintNotes(document, page, notes)
                     flattenAnnotations(document, page, printing = true)
+                    page.forgetNotes()
                 }
                 if (document.isEncrypted) document.isAllSecurityToBeRemoved = true
                 document.save(sink)
@@ -449,91 +428,14 @@ class PdfEngine(context: Context) {
         }
     }
 
-    internal fun flattenPrintArtwork(document: PDDocument, page: PDPage) {
-        flattenPrintNotes(document, page, page.editable(0).notes)
-        flattenAnnotations(document, page, printing = true)
-    }
-
-    private fun drawNotePreviews(bitmap: Bitmap, page: EditablePage) {
-        val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        for (note in page.notes) {
-            val area = page.placement(note)
-            val cx = area.centerX() * bitmap.width
-            val cy = area.centerY() * bitmap.height
-            val turn = page.rotation - note.angle
-            val w = if (turn % 180 != 0) area.height() * bitmap.height else area.width() * bitmap.width
-            val h = if (turn % 180 != 0) area.width() * bitmap.width else area.height() * bitmap.height
-            val image = notePreviewBitmap(note)
-            try {
-                canvas.save()
-                canvas.rotate(turn.toFloat(), cx, cy)
-                canvas.drawBitmap(image, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), paint)
-            } finally {
-                canvas.restore()
-                image.recycle()
-            }
-        }
-    }
-
-    private fun flattenPrintNotes(document: PDDocument, page: PDPage, notes: List<PdfNote>) {
-        if (notes.isEmpty()) return
-        PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
-            notes.forEach { note ->
-                content.drawImage(noteImage(document, note), note.imagePlace(note.left, note.bottom))
-            }
-        }
-        page.annotations = page.annotations.filterNot { it.isTextBox() }
-    }
-
-    private fun noteImage(document: PDDocument, note: PdfNote): PDImageXObject {
-        val bitmap = notePreviewBitmap(note)
-        return try { LosslessFactory.createFromImage(document, bitmap) } finally { bitmap.recycle() }
-    }
-
-    /** Turns the picture against the page rotation, so that it reads upright on the rotated page. */
-    private fun PdfNote.imagePlace(x: Float, y: Float): Matrix = when (angle) {
-        90 -> Matrix(0f, height, -width, 0f, x + width, y)
-        180 -> Matrix(-width, 0f, 0f, -height, x + width, y + height)
-        270 -> Matrix(0f, -height, width, 0f, x, y + height)
-        else -> Matrix(width, 0f, 0f, height, x, y)
-    }
-
-    private fun createNote(document: PDDocument, note: PdfNote): PDAnnotationRubberStamp {
-        val image = noteImage(document, note)
-
-        val appearance = PDAppearanceStream(document).apply {
-            resources = PDResources()
-            bBox = PDRectangle(note.width, note.height)
-        }
-        PDPageContentStream(document, appearance).use { stream ->
-            stream.drawImage(image, note.imagePlace(0f, 0f))
-        }
-        return PDAnnotationRubberStamp().apply {
-            annotationName = NOTE_PREFIX + note.id
-            contents = note.text
-            cosObject.setInt(noteAngle, note.angle)
-            rectangle = PDRectangle(note.left, note.bottom, note.width, note.height)
-            isPrinted = true
-            this.appearance = PDAppearanceDictionary().apply { setNormalAppearance(appearance) }
-        }
-    }
-
-    private fun PDPage.editable(index: Int): EditablePage {
+    private fun PDPage.editable(index: Int, rights: Set<PdfRight>): EditablePage {
         val box = cropBox
         if (!box.width.isFinite() || !box.height.isFinite() || box.width < 1 || box.height < 1) {
             throw FileProblem("This PDF has invalid page dimensions.")
         }
-        val notes = annotations.mapNotNull { annotation ->
-            val name = annotation.annotationName ?: return@mapNotNull null
-            if (!name.startsWith(NOTE_PREFIX)) return@mapNotNull null
-            val bounds = annotation.rectangle ?: return@mapNotNull null
-            PdfNote(name.removePrefix(NOTE_PREFIX), annotation.contents.orEmpty(),
-                bounds.lowerLeftX, bounds.lowerLeftY, bounds.width, bounds.height, rotation(annotation.cosObject.getInt(noteAngle, 0)))
-        }
-        val normalizedRotation = rotation(rotation)
+        val normalizedRotation = quarterTurn(rotation)
         return EditablePage(index, normalizedRotation, normalizedRotation, box.width, box.height,
-            box.lowerLeftX, box.lowerLeftY, notes)
+            box.lowerLeftX, box.lowerLeftY, notes(rights))
     }
 
     internal fun memoryUsage(): MemoryUsageSetting = MemoryUsageSetting.setupMixed(16L * 1024 * 1024).setTempDir(cache)
@@ -562,7 +464,7 @@ class PdfEngine(context: Context) {
         return renderer
     }
 
-    private fun renderPage(renderer: PdfRenderer, index: Int, maximum: Int, edits: EditablePage? = null): Bitmap =
+    private fun renderPage(renderer: PdfRenderer, index: Int, maximum: Int): Bitmap =
         renderer.openPage(index).use { page ->
             val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1))
             val bitmap = Bitmap.createBitmap(max(1, (page.width * scale).roundToInt()),
@@ -570,7 +472,6 @@ class PdfEngine(context: Context) {
             bitmap.eraseColor(Color.WHITE)
             try {
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                if (edits != null) drawNotePreviews(bitmap, edits)
                 bitmap
             } catch (error: Throwable) {
                 bitmap.recycle()
@@ -589,6 +490,4 @@ class PdfEngine(context: Context) {
     } catch (_: IOException) {
         throw FileProblem("Couldn’t read this image. Choose a supported image file.")
     }
-
-    private fun rotation(angle: Int): Int = ((angle % 360 + 360) % 360 / 90) * 90
 }

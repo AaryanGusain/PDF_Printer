@@ -95,7 +95,7 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
             for ((slot, pair) in slots.zip(batch)) {
                 coroutineContext.ensureActive()
                 val (page, layout) = pair
-                flattenPrintArtwork(document, page)
+                flattenAnnotations(document, page, printing = true)
                 val crop = page.cropBox
                 val form = PDFormXObject(document).apply {
                     bBox = crop

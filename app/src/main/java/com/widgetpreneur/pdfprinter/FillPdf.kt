@@ -32,6 +32,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
+import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
@@ -39,10 +40,11 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
-data class FillMark(val page: Int, val x: Float, val y: Float, val width: Float, val image: Bitmap, val label: String)
+/** [image] is what the screen shows. Typed [text] is saved as text in the same place, and everything else as the picture. */
+data class FillMark(val page: Int, val x: Float, val y: Float, val width: Float, val image: Bitmap, val label: String, val text: String? = null)
 
 /** Text, a date, a checkmark or a signature that still needs its place on the page. */
-internal data class PendingMark(val bitmap: Bitmap, val label: String, val width: Float)
+internal data class PendingMark(val bitmap: Bitmap, val label: String, val width: Float, val text: String? = null)
 internal enum class FillDialog { TEXT, FIELD, FIELDS, SIGNATURE }
 internal enum class SignatureMode(val label: String) { DRAW("Draw"), TYPE("Type"), IMAGE("Image") }
 
@@ -217,17 +219,37 @@ internal suspend fun PDDocument.appendFillMarks(marks: List<FillMark>) {
         val pageWidth = layout.width
         val pageHeight = layout.height
         val images = java.util.IdentityHashMap<Bitmap, com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject>()
+        val (typed, pictures) = pageMarks.partition { it.text != null }
+        val drawings = typed.map { FormText(it.text.orEmpty()).drawing() }
+        val forms = typed.zip(drawings.zip(textForms(drawings))).toMap(java.util.IdentityHashMap())
         fun PDPageContentStream.draw(marks: List<FillMark>) {
             saveGraphicsState()
             transform(layout.displayToPdf)
             for (mark in marks) {
                 val box = mark.bounds(pageWidth, pageHeight)
-                val ink = images.getOrPut(mark.image) { LosslessFactory.createFromImage(this@appendFillMarks, mark.image) }
-                drawImage(ink, box.left, pageHeight - box.bottom, box.width(), box.height())
+                val text = forms[mark]
+                if (text == null) {
+                    val ink = images.getOrPut(mark.image) { LosslessFactory.createFromImage(this@appendFillMarks, mark.image) }
+                    drawImage(ink, box.left, pageHeight - box.bottom, box.width(), box.height())
+                } else {
+                    val (drawing, form) = text
+                    saveGraphicsState()
+                    transform(Matrix(box.width() / drawing.width, 0f, 0f, box.height() / drawing.height, box.left, pageHeight - box.bottom))
+                    transform(Matrix.getTranslateInstance(0f, drawing.hang))
+                    drawForm(form)
+                    restoreGraphicsState()
+                }
             }
             restoreGraphicsState()
         }
-        if (printed) PDPageContentStream(this, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.draw(pageMarks) }
+        fun print(marks: List<FillMark>) = PDPageContentStream(this, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.draw(marks) }
+        if (printed) {
+            if (pictures.isNotEmpty()) print(pictures)
+            if (typed.isNotEmpty()) {
+                print(typed)
+                page.contentStreams.asSequence().last().cosObject.setBoolean(addedTextKey, true)
+            }
+        }
         // Some owners only allow additions on top of the page, such as stamps.
         else page.annotations = page.annotations + pageMarks.map { mark ->
             val box = mark.bounds(pageWidth, pageHeight)
@@ -262,19 +284,27 @@ private const val FORM_TEXT_PIXELS = 76f
 /** Part of the page width that shows typed text at 14 points on a Letter page, whatever its length. */
 internal fun formTextWidth(text: Bitmap): Float = (text.width / FORM_TEXT_PIXELS * 14f / PDRectangle.LETTER.width).coerceAtMost(.94f)
 
-internal fun formTextBitmap(value: String, signature: Boolean = false): Bitmap {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+/** One line of typed text, measured in the pixels of the picture that shows it on the screen. */
+private class FormText(private val value: String, signature: Boolean = false) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(23, 29, 54)
         textSize = FORM_TEXT_PIXELS
         typeface = if (signature) Typeface.create("cursive", Typeface.NORMAL) else Typeface.create("sans-serif", Typeface.NORMAL)
     }
-    val space = 9f
-    val font = paint.fontMetrics
+    private val space = 9f
+    private val font = paint.fontMetrics
     val width = ceil(paint.measureText(value) + space * 2).toInt().coerceAtLeast(1)
     val height = ceil(font.descent - font.ascent + space * 2).toInt().coerceAtLeast(1)
-    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-        Canvas(it).drawText(value, space, space - font.ascent, paint)
+
+    fun draw(canvas: Canvas) = canvas.drawText(value, space, space - font.ascent, paint)
+
+    fun drawing(): TextDrawing = (14f / FORM_TEXT_PIXELS).let { points ->
+        TextDrawing(width * points, height * points) { canvas -> canvas.scale(points, points); draw(canvas) }
     }
+}
+
+internal fun formTextBitmap(value: String, signature: Boolean = false): Bitmap = FormText(value, signature).let { text ->
+    Bitmap.createBitmap(text.width, text.height, Bitmap.Config.ARGB_8888).also { text.draw(Canvas(it)) }
 }
 
 internal fun saveReusableSignature(file: File, bitmap: Bitmap) {

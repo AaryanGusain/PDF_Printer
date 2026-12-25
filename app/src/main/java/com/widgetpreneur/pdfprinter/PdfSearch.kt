@@ -30,10 +30,11 @@ data class PdfWord(
     val text: String, val bounds: PageRegion, val look: WordLook? = null, val turn: Int = 0, val painted: Boolean = true,
 )
 
-/** [width] and [height] are in points, as the page is shown. */
+/** [width] and [height] are in points, as the page is shown. The last [added] lines of a scan are text that was added to it in this app. */
 data class PdfTextPage(
-    val index: Int, val lines: List<List<PdfWord>>, val width: Float, val height: Float, val fromScan: Boolean = false,
+    val index: Int, val lines: List<List<PdfWord>>, val width: Float, val height: Float, val fromScan: Boolean = false, val added: Int = 0,
 ) {
+    val needsRecognition get() = lines.size == added
     private val words = lines.flatten()
     private val starts = IntArray(words.size)
     private val text = buildString {
@@ -86,15 +87,22 @@ internal suspend fun PdfEngine.indexPdf(
             throw FileProblem("This PDF doesn’t allow searching its text.")
         }
         val job = coroutineContext
+        // Text boxes that lie on top of a page are text of that page too.
+        pdf.pages.forEach { page -> if (page.annotations.any { it.isTextBox() }) flattenAnnotations(pdf, page, printing = false) { it.isTextBox() } }
         val reader = SearchTextReader(pdf.numberOfPages, looks) { job.ensureActive() }
         pdf.writeTextTo(reader)
-        reader.pages.mapIndexed { i, lines -> PdfPageLayout(pdf.getPage(i)).let { PdfTextPage(i, lines, it.width, it.height) } }.toMutableList() to (PdfRight.CHANGE in pdf.rights)
+        reader.pages.mapIndexed { i, lines ->
+            val page = pdf.getPage(i)
+            // A scan with a typed date on it is still a scan that has to be read.
+            val scan = lines.isNotEmpty() && page.hasAddedText && page.run { removeAddedText(); pdf.printedWords(i).isEmpty() }
+            PdfPageLayout(page).let { PdfTextPage(i, lines, it.width, it.height, added = if (scan) lines.size else 0) }
+        }.toMutableList() to (PdfRight.CHANGE in pdf.rights)
     }
-    if (recognizeScans && native.any { it.lines.isEmpty() }) {
+    if (recognizeScans && native.any { it.needsRecognition }) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
             for (page in native.indices) {
                 coroutineContext.ensureActive()
-                if (native[page].lines.isNotEmpty()) continue
+                if (!native[page].needsRecognition) continue
                 progress(page + 1, native.size)
                 val image = ocrThumbnail(file, page)
                 try {
@@ -110,7 +118,7 @@ internal suspend fun PdfEngine.indexPdf(
                             )
                         }.takeIf { it.isNotEmpty() }
                     }.sortedWith(compareBy({ it.first().bounds.top }, { it.first().bounds.left }))
-                    native[page] = native[page].copy(lines = lines, fromScan = lines.isNotEmpty())
+                    native[page] = native[page].let { it.copy(lines = lines + it.lines, fromScan = lines.isNotEmpty()) }
                 } finally { image.recycle() }
             }
         }
@@ -262,7 +270,7 @@ internal suspend fun PdfEngine.makeSearchable(
         PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
             content.saveGraphicsState()
             content.transform(layout.displayToPdf)
-            for (line in textPage.lines) {
+            for (line in textPage.lines.dropLast(textPage.added)) {
                 coroutineContext.ensureActive()
                 for (word in line) {
                     val bounds = word.bounds

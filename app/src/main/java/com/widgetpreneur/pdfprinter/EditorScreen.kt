@@ -28,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.withSave
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -53,20 +56,25 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
     val preview = loadPreview(document.file, page.source) { model.engine.editorThumbnail(document.file, initial) }
     val largeText = LocalDensity.current.fontScale >= 1.45f
 
+    fun change(note: PdfNote) {
+        session.style = note.style
+        session.dialog = Draft(note, note.text)
+    }
+
     fun place(x: Float, y: Float) {
         val pending = session.placement ?: return
         val note = pending.existing
-        session.putNote(if (note == null) page.noteAt(pending.text, x, y) else page.noteAt(pending.text, x, y, note.id))
+        session.putNote(if (note == null) page.noteAt(pending.text, x, y, style = session.style) else page.noteAt(pending.text, x, y, note.id, session.style))
         session.placement = null
     }
 
     PageWorkspace(spacing = 0.dp, page = { room ->
         Box(room.padding(12.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
-            if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y ->
+            if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y, reachX, reachY ->
                 if (session.canAnnotate) {
                     if (placement != null) place(x, y)
-                    else page.notes.lastOrNull { page.placement(it).contains(x, y) }?.let { session.dialog = Draft(it, it.text) }
+                    else page.noteNear(x, y, reachX, reachY)?.let(::change)
                 }
             } else PreviewStatus(preview)
         }
@@ -108,7 +116,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                                 onClick = { session.update(page.copy(rotation = (page.rotation + 90) % 360)); menuOpen = false })
                             page.notes.forEach { note ->
                                 DropdownMenuItem(enabled = session.canAnnotate, text = { Text(note.text.take(45)) },
-                                    onClick = { menuOpen = false; session.dialog = Draft(note, note.text) })
+                                    onClick = { menuOpen = false; change(note) })
                             }
                         }
                     }
@@ -122,13 +130,10 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
     if (pagesOpen) PageOrganizer(session) { pagesOpen = false }
     session.dialog?.let { typing ->
         val existing = typing.subject
-        TextNoteDialog(typing, onDismiss = { session.dialog = null },
+        TextNoteDialog(session, typing, onDismiss = { session.dialog = null },
             save = { text ->
                 if (existing == null) session.placement = Placement(text, null)
-                else {
-                    val bounds = page.placement(existing)
-                    session.putNote(page.noteAt(text, bounds.centerX(), bounds.centerY(), existing.id))
-                }
+                else session.putNote(page.rewritten(existing, text, session.style))
                 session.dialog = null
             },
             onMove = { text -> session.placement = Placement(text, existing); session.dialog = null },
@@ -141,24 +146,31 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
 }
 
 @Composable
-private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, onTap: (Float, Float) -> Unit) {
+private fun EditCanvas(page: EditablePage, bitmap: Bitmap, description: String, onTap: (x: Float, y: Float, reachX: Float, reachY: Float) -> Unit) {
     val updatedTap = rememberUpdatedState(onTap)
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    val overlays = remember(page.notes) { page.notes.associate { it.id to notePreviewBitmap(it).asImageBitmap() } }
     Canvas(Modifier.aspectRatio((page.displayedWidth / page.displayedHeight).coerceIn(.15f, 7f))
         .background(Color.White).semantics { contentDescription = description }
         .pointerInput(page.source) {
             detectTapGestures { tap ->
-                updatedTap.value((tap.x / size.width).coerceIn(0f, 1f), (tap.y / size.height).coerceIn(0f, 1f))
+                val reach = 24.dp.toPx()
+                updatedTap.value((tap.x / size.width).coerceIn(0f, 1f), (tap.y / size.height).coerceIn(0f, 1f), reach / size.width, reach / size.height)
             }
         }) {
         val delta = (page.rotation - page.originalRotation).toFloat()
         drawTurned(image, delta, Offset(size.width / 2, size.height / 2), size.width, size.height)
         page.notes.forEach { note ->
             val region = page.placement(note)
-            val layer = overlays[note.id] ?: return@forEach
-            val center = Offset(region.centerX() * size.width, region.centerY() * size.height)
-            drawTurned(layer, (page.rotation - note.angle).toFloat(), center, region.width() * size.width, region.height() * size.height)
+            val scale = size.width / page.displayedWidth
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.withSave {
+                    translate(region.centerX() * size.width, region.centerY() * size.height)
+                    rotate((page.rotation - note.angle).toFloat())
+                    scale(scale, scale)
+                    translate(-note.uprightWidth / 2, -note.uprightHeight / 2)
+                    note.draw(this)
+                }
+            }
         }
     }
 }
@@ -204,22 +216,21 @@ private fun PageOrganizer(session: EditorState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun TextNoteDialog(typing: Draft<PdfNote?>, onDismiss: () -> Unit, save: (String) -> Unit,
+private fun TextNoteDialog(session: EditorState, typing: Draft<PdfNote?>, onDismiss: () -> Unit, save: (String) -> Unit,
                            onMove: (String) -> Unit, onRemove: () -> Unit) {
     val existing = typing.subject
     val draft = typing.text
-    AlertDialog(onDismissRequest = onDismiss, properties = keepOpen, title = { Text(if (existing == null) "Add Text" else "Edit Text") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                OutlinedTextField(draft, { typing.text = it.take(320) }, label = { Text("Text") }, minLines = 3, maxLines = 6)
-                if (existing != null) {
-                    TextButton(enabled = draft.isNotBlank(), onClick = { onMove(draft.trim()) }) { Text("Move text box") }
-                    TextButton(onClick = onRemove) { Text("Remove text box", color = MaterialTheme.colorScheme.error) }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = draft.isNotBlank(), onClick = { save(draft.trim()) }) { Text(if (existing == null) "Place" else "Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+    val style = session.style
+    AppDialog(if (existing == null) "Add Text" else "Edit Text", onDismiss, closeOutside = false, confirmButton = {
+        TextButton(enabled = draft.isNotBlank(), onClick = { save(draft.trim()) }) { Text(if (existing == null) "Place" else "Save") }
+    }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }) {
+        OutlinedTextField(draft, { typing.text = it.take(320) }, Modifier.fillMaxWidth(), label = { Text("Text") }, minLines = 2, maxLines = 6)
+        SettingChoices("Size", (TextBoxStyle.SIZES + style.size).distinct().sorted(), style.size, { it.roundToInt().toString() }) { session.style = style.copy(size = it) }
+        SettingChoices("Color", TextInk.entries, style.ink, TextInk::label) { session.style = style.copy(ink = it) }
+        SettingChoices("Background", TextFill.entries, style.fill, TextFill::label) { session.style = style.copy(fill = it) }
+        if (existing != null) {
+            TextButton(enabled = draft.isNotBlank(), onClick = { onMove(draft.trim()) }) { Text("Move text box") }
+            TextButton(onClick = onRemove) { Text("Remove text box", color = MaterialTheme.colorScheme.error) }
+        }
+    }
 }

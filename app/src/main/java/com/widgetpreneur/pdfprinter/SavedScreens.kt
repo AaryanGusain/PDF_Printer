@@ -256,7 +256,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
     }
 
     private fun mark(mark: FillMark) = json("page" to mark.page, "x" to mark.x, "y" to mark.y, "width" to mark.width,
-        "picture" to picture(mark.image), "label" to mark.label)
+        "picture" to picture(mark.image), "label" to mark.label, "text" to mark.text)
 
     private fun signature(draft: SignatureDraft) = json("mode" to draft.mode.name, "typed" to draft.typed, "reuse" to draft.reuse,
         "picture" to picture(draft.selected),
@@ -271,11 +271,13 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
             }.toJson(),
             "values" to JSONObject(form.values), "entries" to JSONObject(form.entries), "typed" to form.typed, "dialog" to form.dialog?.name,
             "editing" to form.editing, "signature" to signature(form.signature), "marks" to form.marks.map(::mark).toJson(),
-            "pending" to form.pending?.let { json("picture" to picture(it.bitmap), "label" to it.label, "width" to it.width) })
+            "pending" to form.pending?.let { json("picture" to picture(it.bitmap), "label" to it.label, "width" to it.width, "text" to it.text) })
     }
 
     private fun note(note: PdfNote) = json("id" to note.id, "text" to note.text, "left" to note.left, "bottom" to note.bottom,
-        "width" to note.width, "height" to note.height, "angle" to note.angle)
+        "width" to note.width, "height" to note.height, "angle" to note.angle, "style" to style(note.style))
+
+    private fun style(style: TextBoxStyle) = json("size" to style.size, "ink" to style.ink.name, "fill" to style.fill.name)
 
     private fun page(page: EditablePage) = json("source" to page.source, "rotation" to page.rotation, "originalRotation" to page.originalRotation,
         "width" to page.width, "height" to page.height, "cropX" to page.cropX, "cropY" to page.cropY, "notes" to page.notes.map(::note).toJson())
@@ -283,7 +285,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
     private fun edit(route: Route.Edit): JSONObject = route.session.let { editor ->
         screen("edit", "document" to document(route.document), "canAnnotate" to editor.canAnnotate, "canOrganize" to editor.canOrganize,
             "initial" to editor.initial.map(::page).toJson(), "pages" to editor.pages.map(::page).toJson(),
-            "saved" to editor.lastSaved.map(::page).toJson(), "selected" to editor.selectedSource,
+            "saved" to editor.lastSaved.map(::page).toJson(), "selected" to editor.selectedSource, "style" to style(editor.style),
             "typing" to editor.dialog?.let { json("text" to it.text, "note" to it.subject?.let(::note)) },
             "placing" to editor.placement?.let { json("text" to it.text, "note" to it.existing?.let(::note)) })
     }
@@ -426,7 +428,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
     private fun picture(value: JSONObject): Bitmap? = if (value.has("picture")) pictures[value.getInt("picture")] else null
 
     private fun mark(value: JSONObject) = FillMark(value.getInt("page"), value.float("x"), value.float("y"), value.float("width"),
-        checkNotNull(picture(value)), value.getString("label"))
+        checkNotNull(picture(value)), value.getString("label"), value.text("text"))
 
     private fun signature(value: JSONObject) = SignatureDraft().apply {
         mode = SignatureMode.valueOf(value.getString("mode"))
@@ -453,12 +455,14 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             editing = value.text("editing")
             signature = signature(value.getJSONObject("signature"))
             marks = value.getJSONArray("marks").objects().map(::mark)
-            pending = value.optJSONObject("pending")?.let { PendingMark(checkNotNull(picture(it)), it.getString("label"), it.float("width")) }
+            pending = value.optJSONObject("pending")?.let { PendingMark(checkNotNull(picture(it)), it.getString("label"), it.float("width"), it.text("text")) }
         }
     }
 
     private fun note(value: JSONObject) = PdfNote(value.getString("id"), value.getString("text"), value.float("left"), value.float("bottom"),
-        value.float("width"), value.float("height"), value.getInt("angle"))
+        value.float("width"), value.float("height"), value.getInt("angle"), style(value.getJSONObject("style")))
+
+    private fun style(value: JSONObject) = TextBoxStyle(value.float("size"), TextInk.valueOf(value.getString("ink")), TextFill.valueOf(value.getString("fill")))
 
     private fun JSONObject.pages(name: String) = getJSONArray(name).objects().map {
         EditablePage(it.getInt("source"), it.getInt("rotation"), it.getInt("originalRotation"), it.float("width"), it.float("height"),
@@ -470,6 +474,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             pages = value.pages("pages")
             lastSaved = value.pages("saved")
             selectedSource = value.getInt("selected")
+            style = style(value.getJSONObject("style"))
             dialog = value.optJSONObject("typing")?.let { Draft(it.optJSONObject("note")?.let(::note), it.getString("text")) }
             placement = value.optJSONObject("placing")?.let { Placement(it.getString("text"), it.optJSONObject("note")?.let(::note)) }
         }

@@ -368,7 +368,7 @@ internal fun paintMarkup(bitmap: Bitmap, marks: List<PaintedMark>) {
  * Android’s page renderer leaves all of them out, so they have to become part of the page first.
  */
 internal fun PDAnnotation.isDrawn(printing: Boolean): Boolean =
-    !isHidden && (if (printing) isPrinted else !isNoView) && !isTextBox() && subtype != "Popup" &&
+    !isHidden && (if (printing) isPrinted else !isNoView) && subtype != "Popup" &&
         runCatching { normalAppearanceStream }.getOrNull() != null
 
 /** The appearance has its own origin, size and rotation. Its outer box is stretched onto the annotation’s rectangle. */
@@ -383,9 +383,9 @@ private fun PDAnnotation.placement(appearance: PDAppearanceStream): Matrix? {
     return Matrix(scaleX, 0f, 0f, scaleY, target.lowerLeftX - shape.left * scaleX, target.lowerLeftY - shape.top * scaleY)
 }
 
-/** Draws the page’s annotations into the page itself. The app’s own text boxes are drawn separately. */
-internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean) {
-    val visible = page.annotations.filter { it.isDrawn(printing) }
+/** Draws the page’s annotations into the page itself. */
+internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean, only: (PDAnnotation) -> Boolean = { true }) {
+    val visible = page.annotations.filter { it.isDrawn(printing) && only(it) }
     if (visible.isEmpty()) return
     PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
         visible.forEach { annotation ->

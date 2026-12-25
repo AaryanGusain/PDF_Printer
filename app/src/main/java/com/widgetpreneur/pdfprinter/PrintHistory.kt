@@ -98,6 +98,18 @@ internal class PrintHistoryStore(context: Context) {
     }
 }
 
+/**
+ * How long to wait before asking Android about the print jobs again, or null to stop until people come back.
+ * A job can wait for days for a printer that is switched off. [away] is how long the app has not been on screen.
+ */
+internal fun nextPrintCheck(active: Boolean, failedIsListed: Boolean, away: Long?): Long? = when {
+    away != null -> if (active && away < 120_000L) 5_000L else null
+    active -> 1_500L
+    // Android's notification can restart it.
+    failedIsListed -> 5_000L
+    else -> null
+}
+
 internal fun refreshPrintHistory(entries: List<PrintHistoryEntry>, states: Map<String, Int>, now: Long): List<PrintHistoryEntry> =
     entries.map { entry ->
         // A failed job can be restarted from Android's notification, so it stays open to news.

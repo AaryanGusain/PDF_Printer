@@ -5,6 +5,7 @@ import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.print.PrintJob
 import android.print.PrintManager
 import android.util.LruCache
@@ -412,7 +413,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     var printHistory by mutableStateOf(printStore.load())
         private set
     private var printPoll: Job? = null
-    private var onScreen = false
+    /** When the app was left, or null while it is on screen. */
+    private var leftAt: Long? = null
 
     init {
         restoreScreens()
@@ -1480,9 +1482,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                     runCatching { printer?.printJobs?.associate { it.id.toString() to it.info.state } }.getOrNull()
                 }
                 if (states != null) updatePrintHistory(refreshPrintHistory(printHistory, states, System.currentTimeMillis()))
-                if (printHistory.any { !it.finished }) delay(1500)
-                else if (onScreen && printHistory.any { it.failed && states?.containsKey(it.systemId) == true }) delay(5000)
-                else break
+                delay(nextPrintCheck(active = printHistory.any { !it.finished }, failedIsListed = printHistory.any { it.failed && states?.containsKey(it.systemId) == true },
+                    away = leftAt?.let { SystemClock.elapsedRealtime() - it }) ?: break)
             }
         }
     }
@@ -1491,13 +1492,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private var background: LongWork? = null
 
     fun leaveScreen() {
-        onScreen = false
+        leftAt = SystemClock.elapsedRealtime()
         val message = workMessage ?: return
         background = LongWork(message, { progress }, ::cancel).also { WorkService.begin(getApplication(), it) }
     }
 
     fun returnToScreen() {
-        onScreen = true
+        leftAt = null
         endBackgroundWork()
         WorkService.forgetResult(getApplication())
     }
@@ -1515,7 +1516,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         else WorkService.tell(getApplication(), "Couldn’t complete this action", failed)
     }
 
-    /** Active jobs are followed in the background. A failed one is only watched while the app is on screen. */
+    /** A printer often finishes while people are in another app already. [nextPrintCheck] says how long the app looks for that. */
     fun pausePrintPolling() {
         if (printHistory.all { it.finished }) printPoll?.cancel()
     }

@@ -218,7 +218,7 @@ private fun ColorChoices(colors: List<MarkupColor>, current: MarkupColor, kind: 
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(29.dp).border(if (color == current) 2.dp else 0.dp,
                     if (color == current) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
-                    .padding(4.dp).background(color.composeColor, CircleShape))
+                    .padding(4.dp).background(color.composeColor, CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             }
         }
     }

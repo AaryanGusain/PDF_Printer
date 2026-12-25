@@ -26,14 +26,15 @@ class ManyPhotosTest {
 
     @After fun clean() { work.deleteRecursively() }
 
-    @Test fun printingManyPhotosNeedsNoMoreMemoryThanPrintingAFew() = runBlocking {
+    @Test fun printingManyPhotosNeedsNoMoreMemoryThanPrintingFewer() = runBlocking {
         val photo = photo(work.resolve("photo.jpg"))
-        val few = peak { engine.composePrintPdf(List(4) { photo }, work.resolve("few.pdf"), PrintLayout(paper = PdfPaper.LETTER), (0..3).toList()) }
+        // With a handful of photos Android has not collected anything yet, and how much that leaves differs between its versions.
+        val few = peak { engine.composePrintPdf(List(FEWER) { photo }, work.resolve("few.pdf"), PrintLayout(paper = PdfPaper.LETTER), (0 until FEWER).toList()) }
         val many = peak { engine.composePrintPdf(List(COUNT) { photo }, work.resolve("many.pdf"), PrintLayout(paper = PdfPaper.LETTER), (0 until COUNT).toList()) }
-        Log.i("ManyPhotosTest", "4 photos: $few MB, $COUNT photos: $many MB, file ${work.resolve("many.pdf").length() / 1_000_000} MB")
+        Log.i("ManyPhotosTest", "$FEWER photos: $few MB, $COUNT photos: $many MB, file ${work.resolve("many.pdf").length() / 1_000_000} MB")
         assertEquals(COUNT, engine.check(work.resolve("many.pdf"), FileKind.PDF))
         // Two decoded photos of slack for buffers that have not been collected yet.
-        assertTrue("4 photos need $few MB, $COUNT photos need $many MB", many < few + 2 * 15)
+        assertTrue("$FEWER photos need $few MB, $COUNT photos need $many MB", many < few + 2 * 15)
     }
 
     @Test fun croppedAndTurnedPhotosLandTheRightWayUp() = runBlocking {
@@ -87,5 +88,5 @@ class ManyPhotosTest {
         return file
     }
 
-    private companion object { const val COUNT = 60 }
+    private companion object { const val FEWER = 30; const val COUNT = 120 }
 }

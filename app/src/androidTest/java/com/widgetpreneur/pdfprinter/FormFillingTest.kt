@@ -1,27 +1,38 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PointF
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
+import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,6 +117,157 @@ class FormFillingTest : WorkspaceTest() {
         }
     }
 
+    @Test fun aTypingMistakeCanBeCorrectedInTheSavedCopy() {
+        home {
+            val document = stored(application(), 2)
+            val session = open<Route.Fill> { fill(document) }.session
+            onUi { session.values += mapOf("f1_01[0]" to "Rily Parker", "r1[0]" to "1") }
+            visible("Save filled copy").performClick()
+            val copy = arrived<Route.Detail>().document
+            val again = open<Route.Fill> { fill(copy) }.session
+            assertEquals("Rily Parker", again.values["f1_01[0]"])
+            assertEquals("1", again.values["r1[0]"])
+            onUi { again.values += ("f1_01[0]" to "Riley Parker") }
+            visible("Save filled copy").performClick()
+            val corrected = arrived<Route.Detail>().document.file
+            assertTrue("Riley Parker" in read(corrected))
+            assertFalse("The mistake is still in the file", holds(corrected, "Rily"))
+        }
+    }
+
+    @Test fun everyKindOfAnswerCanBeReadBackAndChanged() = runBlocking {
+        val source = application()
+        val mistaken = mapOf("f1_01[0]" to "राम शर्मा", "f1_02[0]" to "שלום", "f1_03[0]" to "Łukasz", "c1_1[0]" to "yes", "r1[0]" to "2", "d2_01[0]" to "IN")
+        val meant = mapOf("f1_01[0]" to "山田太郎", "f1_02[0]" to "Main Street 5", "f1_03[0]" to "Şahin", "c1_1[0]" to "no", "r1[0]" to "1", "d2_01[0]" to "US")
+        fun answers(file: File) = engine.readFill(file).fields.associate { it.name to it.value }.filterKeys { it in meant }
+        val first = engine.saveFill(source, work.resolve("First.pdf"), mistaken, emptyList())
+        assertEquals(mistaken, answers(first))
+        assertTrue("People see the label and not the code", "India" in read(first))
+        val corrected = engine.saveFill(first, work.resolve("Corrected.pdf"), meant, emptyList())
+        assertEquals(meant, answers(corrected))
+        val direct = engine.saveFill(source, work.resolve("Direct.pdf"), meant, emptyList())
+        for (page in 0..1) assertTrue("Page ${page + 1} shows something of the first answers",
+            engine.thumbnail(corrected, page, 1600).sameAs(engine.thumbnail(direct, page, 1600)))
+        engine.load(corrected).use { pdf ->
+            val streams = pdf.document.objects.mapNotNull { it.`object` as? COSStream }
+            assertEquals("Only the picture of the new name", 1, streams.count { it.getDictionaryObject(COSName.SUBTYPE) == COSName.IMAGE && it.containsKey(COSName.SMASK) })
+        }
+        assertTrue("Each correction makes the file larger: ${first.length()}, ${corrected.length()}", corrected.length() < first.length() * 1.2)
+    }
+
+    /** This form has everything a second time for Adobe’s programs, and a signature that allows Adobe Reader to fill in the unchanged file. */
+    @Test fun aFilledTaxFormCanBeCorrectedInOtherProgramsToo() = runBlocking {
+        val source = asset("irs_fw9.pdf")
+        val before = engine.load(source).use { pdf -> assertNotNull(pdf.documentCatalog.cosObject.getItem("Perms")); assertTrue(pdf.documentCatalog.acroForm.hasXFA()); pdf.documentCatalog.acroForm.fieldTree.count() }
+        val name = "topmostSubform[0].Page1[0].f1_01[0]"
+        engine.load(engine.saveFill(source, work.resolve("Filled.pdf"), mapOf(name to "Rily Parker"), emptyList())).use { pdf ->
+            val form = pdf.documentCatalog.acroForm
+            assertEquals(before, form.fieldTree.count())
+            assertEquals("Rily Parker", form.getField(name).valueAsString)
+            assertFalse("The second copy still has the old answers", form.hasXFA())
+            assertNull("Adobe Reader would lock the form", pdf.documentCatalog.cosObject.getItem("Perms"))
+        }
+    }
+
+    @Test fun answersBelongToThePageForSearchExportPrintAndCopies() = runBlocking {
+        val filled = answered("Riley Parker", "Secret 4471")
+        assertEquals("Found", 1, engine.indexPdf(filled).find("Riley Parker").size)
+        val text = work.resolve("Export.txt").also { engine.exportEditable(filled, it, ExportFormat.TEXT) }.readText()
+        assertTrue("Exported: $text", "Riley Parker" in text && "Secret 4471" in text)
+        val first = engine.extractPages(filled, setOf(0), work.resolve("Extracted.pdf"))
+        assertTrue("Taken along with the page", "Riley Parker" in read(first))
+        assertFalse("Left out with the other page", holds(first, "4471"))
+        val merged = engine.mergePdfs(listOf(filled, answered("Sam Lee", "Second")), work.resolve("Merged.pdf"))
+        assertEquals(setOf("Riley Parker", "Secret 4471", "Sam Lee", "Second"), engine.readFill(merged).fields.map { it.value }.filter { " " in it || it == "Second" }.toSet())
+    }
+
+    @Test fun anAnswerThatIsAPictureIsExportedToo() = runBlocking {
+        val filled = engine.saveFill(application(), work.resolve("Filled.pdf"), mapOf("f1_01[0]" to "राम शर्मा"), emptyList())
+        val word = work.resolve("Export.docx").also { engine.exportEditable(filled, it, ExportFormat.WORD) }
+        java.util.zip.ZipFile(word).use { zip -> assertEquals(1, zip.entries().asSequence().count { "media/" in it.name }) }
+    }
+
+    @Test fun aScannedFormIsReadOnceWithItsAnswers() = runBlocking {
+        val scan = work.resolve("Scan.pdf")
+        PDDocument().use { pdf ->
+            val page = PDPage(PDRectangle.LETTER).also(pdf::addPage)
+            val photo = Bitmap.createBitmap(1224, 1584, Bitmap.Config.ARGB_8888)
+            Canvas(photo).apply {
+                drawColor(Color.WHITE)
+                drawText("HARBOUR REGISTRATION", 160f, 300f, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 72f })
+            }
+            PDPageContentStream(pdf, page).use { it.drawImage(LosslessFactory.createFromImage(pdf, photo), 0f, 0f, 612f, 792f) }
+            val form = PDAcroForm(pdf).also { pdf.documentCatalog.acroForm = it }
+            form.defaultResources = PDResources().apply { put(COSName.getPDFName("Helv"), PDType1Font.HELVETICA) }
+            form.defaultAppearance = "/Helv 18 Tf 0 g"
+            val field = PDTextField(form).apply { partialName = "Name" }.also(form.fields::add)
+            field.widgets.first().apply { rectangle = PDRectangle(80f, 500f, 300f, 30f); this.page = page; page.annotations.add(this) }
+            pdf.save(scan)
+        }
+        val filled = engine.saveFill(scan, work.resolve("Filled.pdf"), mapOf("Name" to "Approved"), emptyList())
+        val index = engine.indexPdf(filled)
+        assertEquals(1, index.scannedPages)
+        for (word in listOf("HARBOUR", "Approved")) assertEquals(word, 1, index.find(word).size)
+    }
+
+    @Test fun aRemovedPageTakesItsAnswersAlong() = runBlocking {
+        val filled = answered("Riley Parker", "Secret 4471")
+        assertTrue(holds(filled, "4471"))
+        val shorter = engine.saveEdit(filled, engine.readEdits(filled).pages.take(1), work.resolve("Shorter.pdf"))
+        assertFalse("The answer of the removed page is still in the file", holds(shorter, "4471"))
+        assertEquals("Riley Parker", engine.readFill(shorter).fields.first { it.name == "f1_01[0]" }.value)
+        val redacted = engine.saveRedactedCopy(filled, work.resolve("Redacted.pdf"), mapOf(0 to listOf(PageRegion(.1f, .05f, .9f, .2f))))
+        assertFalse(holds(redacted, "Riley") || holds(redacted, "4471"))
+    }
+
+    @Test fun whatPeopleTypeIsPrinted() = runBlocking {
+        val filled = engine.saveFill(application(), work.resolve("Filled.pdf"), mapOf("f1_01[0]" to "Riley Parker"), emptyList())
+        val printed = work.resolve("Printed.pdf")
+        printed.outputStream().use { engine.writePrintPages(filled, listOf(0), it) }
+        assertTrue("Riley Parker" in read(printed))
+    }
+
+    @Test fun lockedAnswersStayAsTheyAre() {
+        home {
+            val document = stored(application(), 2)
+            val session = open<Route.Fill> { fill(document) }.session
+            onUi { session.values += mapOf("f1_01[0]" to "Riley Parker") }
+            fun lock() = compose.onNode(isToggleable() and hasText("Lock the answers", substring = true))
+            visible("Lock the answers", substring = true)
+            lock().assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+            lock().assertIsOn()
+            removeFromMemory()
+            visible("Lock the answers", substring = true)
+            lock().assertIsOn()
+            visible("Save filled copy").performClick()
+            val copy = arrived<Route.Detail>().document
+            assertTrue("Riley Parker" in read(copy.file))
+            assertEquals("Fields that can still be changed", emptyList<FillField>(), engine.readFill(copy.file).fields)
+        }
+    }
+
+    /** A form that was filled in with another program. */
+    private fun answered(name: String, note: String): File = work.resolve("$name.pdf").also { output ->
+        engine.load(application()).use { pdf ->
+            val form = pdf.documentCatalog.acroForm
+            form.getField("f1_01[0]").setValue(name)
+            form.getField("f2_01[0]").setValue(note)
+            pdf.save(output)
+        }
+    }
+
+    /** Whether [text] is anywhere in the file, also where no page shows it. */
+    private fun holds(file: File, text: String): Boolean = engine.load(file).use { pdf ->
+        fun found(value: COSBase?): Boolean = when (value) {
+            is COSString -> text in value.string
+            is COSStream -> value.createInputStream().use { text in String(it.readBytes(), Charsets.ISO_8859_1) } || value.entrySet().any { found(it.value) }
+            is COSDictionary -> value.entrySet().any { found(it.value) }
+            is COSArray -> value.any { found(it) }
+            else -> false // Every object is looked at by itself.
+        }
+        pdf.document.objects.any { found(it.`object`) }
+    }
+
     private fun pagePicture() = described("Form page 1").captureToImage().asAndroidBitmap()
     private fun tapPage(place: PageRegion) {
         described("Form page 1").performTouchInput { click(percentOffset(place.center.x, place.center.y)) }
@@ -161,6 +323,7 @@ class FormFillingTest : WorkspaceTest() {
             add(PDCheckBox(form), "c1_1[0]", page, PDRectangle(50f, 560f, 12f, 12f))
             add(PDRadioButton(form), "r1[0]", page, PDRectangle(160f, 518f, 12f, 12f), PDRectangle(250f, 518f, 12f, 12f))
             add(PDTextField(form), "f2_01[0]", last, PDRectangle(50f, 400f, 300f, 20f))
+            add(PDComboBox(form).apply { setOptions(listOf("US", "IN"), listOf("United States", "India")) }, "d2_01[0]", last, PDRectangle(50f, 300f, 300f, 20f))
             pdf.save(output)
         }
     }

@@ -272,7 +272,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         "strokes" to draft.strokes.map { line -> line.map { json("x" to it.x, "y" to it.y) }.toJson() }.toJson())
 
     private fun fill(route: Route.Fill): JSONObject = route.session.let { form ->
-        screen("fill", "document" to document(route.document), "canPlace" to form.canPlaceMarks, "page" to form.page,
+        screen("fill", "document" to document(route.document), "canPlace" to form.canPlaceMarks, "lock" to form.lock, "page" to form.page,
             "fields" to form.fields.map { field ->
                 json("name" to field.name, "label" to field.label, "value" to field.value, "check" to field.check, "length" to field.maxLength,
                     "multiline" to field.multiline, "options" to field.options.map { listOf(it.first, it.second).toJson() }.toJson(),
@@ -465,6 +465,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         }
         return FillSession(fields, value.getBoolean("canPlace")).apply {
             page = value.getInt("page")
+            lock = value.optBoolean("lock")
             values = value.getJSONObject("values").toMap()
             entries = value.getJSONObject("entries").toMap()
             typed = value.getString("typed")

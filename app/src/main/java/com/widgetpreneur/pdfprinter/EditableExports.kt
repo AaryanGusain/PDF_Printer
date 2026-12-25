@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.zip.ZipOutputStream
@@ -27,6 +28,8 @@ internal suspend fun PdfEngine.exportEditable(source: File, output: File, format
     if (!index.hasText) throw FileProblem("No readable text was found. Try a clearer document.")
     when (format) {
         ExportFormat.WORD, ExportFormat.POWERPOINT -> load(source).use { pdf ->
+            // An answer in a form can be a picture.
+            pdf.pages.forEach { page -> flattenAnnotations(pdf, page, printing = false) { it is PDAnnotationWidget } }
             ZipOutputStream(output.outputStream().buffered()).use { zip ->
                 val word = format == ExportFormat.WORD
                 if (word) zip.wordTypes() else zip.slideTypes(index.pages.size)

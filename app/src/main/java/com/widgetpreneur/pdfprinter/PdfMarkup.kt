@@ -383,10 +383,10 @@ private fun PDAnnotation.placement(appearance: PDAppearanceStream): Matrix? {
     return Matrix(scaleX, 0f, 0f, scaleY, target.lowerLeftX - shape.left * scaleX, target.lowerLeftY - shape.top * scaleY)
 }
 
-/** Draws the page’s annotations into the page itself. */
-internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean, only: (PDAnnotation) -> Boolean = { true }) {
+/** Draws the page’s annotations into the page itself. False when there are none. */
+internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean, only: (PDAnnotation) -> Boolean = { true }): Boolean {
     val visible = page.annotations.filter { it.isDrawn(printing) && only(it) }
-    if (visible.isEmpty()) return
+    if (visible.isEmpty()) return false
     PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
         visible.forEach { annotation ->
             val appearance = annotation.normalAppearanceStream
@@ -400,4 +400,5 @@ internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean
     }
     val rendered = visible.map { it.cosObject }.toSet()
     page.annotations = page.annotations.filterNot { it.cosObject in rendered }
+    return true
 }

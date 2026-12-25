@@ -21,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -183,7 +184,7 @@ abstract class WorkspaceTest {
         library.add(listOf(file)).single().let { OpenDocument(it.file, FileKind.PDF, pages, it.id) }
     }
 
-    internal fun read(file: File): String = engine.load(file).use { PDFTextStripper().getText(it) }
+    internal fun read(file: File): String = engine.load(file).use { it.visibleText() }
 
     protected fun asset(name: String): File = work.resolve(name).also { file ->
         InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input -> file.outputStream().use(input::copyTo) }
@@ -208,6 +209,12 @@ internal fun Application.withoutMemory(recreate: () -> Unit) {
     }
     registerActivityLifecycleCallbacks(forget)
     try { recreate() } finally { unregisterActivityLifecycleCallbacks(forget) }
+}
+
+/** The words that people see on the pages, also those in the fields of a form. The fields of the open [PDDocument] are gone afterwards. */
+internal fun PDDocument.visibleText(): String {
+    documentCatalog.acroForm?.flatten()
+    return PDFTextStripper().getText(this)
 }
 
 /** How much of a part of a picture is ink, from 0 to 1. The place is a part of the whole picture. */

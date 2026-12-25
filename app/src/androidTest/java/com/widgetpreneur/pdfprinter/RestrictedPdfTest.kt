@@ -107,6 +107,27 @@ class RestrictedPdfTest : WorkspaceTest() {
         }
     }
 
+    @Test fun answersAreNotLockedWhereThePagesMustStayAsTheyAre() {
+        val document = stored(form(), 2)
+        home {
+            onUi { model.reloadSavedState() }
+            compose.waitUntil(patience) { model.items.any { it.id == document.id } }
+            open<Route.Detail> { open(items.first { it.id == document.id }) }
+            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            val session = arrived<Route.Fill>().session
+            visible("Lock the answers", substring = true)
+            val lock = compose.onNode(isToggleable() and hasText("Lock the answers", substring = true))
+            lock.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not allowed by this PDF")).performClick()
+            visible("The owner of this PDF doesn’t allow changing its content", substring = true).assertIsDisplayed()
+            visible("OK").performClick()
+            lock.assertIsOff()
+            onUi { session.values += ("Name" to "Riley Parker") }
+            visible("Save filled copy").performClick()
+            val copy = arrived<Route.Detail>().document.file
+            assertEquals("Riley Parker", engine.readFill(copy).fields.single().value)
+        }
+    }
+
     @Test fun aToolAsksForThePasswordAndGoesOnFromThere() {
         val file = form("Locked", password = "reader-secret")
         home {
@@ -118,7 +139,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             val copy = arrived<Route.Detail>().document
             described("PDF page 1").assertIsDisplayed()
             assertTrue("The copy still needs the password", runCatching { PdfEngine(app).pdfAccess(copy.file) }.exceptionOrNull() is PdfPasswordRequired)
-            assertTrue("Riley Parker" in engine.load(copy.file, "reader-secret").use { com.tom_roush.pdfbox.text.PDFTextStripper().getText(it) })
+            assertTrue("Riley Parker" in engine.load(copy.file, "reader-secret").use { it.visibleText() })
         }
     }
 
@@ -142,7 +163,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             for ((copy, words) in listOf(filled to "Riley Parker", extracted to "Page two notes")) {
                 assertFalse("$kind: readable in the file itself", String(copy.readBytes(), Charsets.ISO_8859_1).contains("(Riley Parker)"))
                 engine.load(copy, password).use { pdf ->
-                    val text = com.tom_roush.pdfbox.text.PDFTextStripper().getText(pdf)
+                    val text = pdf.visibleText()
                     assertTrue("$kind: $text", words.replace(" ", "") in text.filterNot(Char::isWhitespace)) // The second page is turned.
                     val rights = pdf.currentAccessPermission
                     assertTrue(kind, rights.canFillInForm() && !rights.canModify() && !rights.canModifyAnnotations() && !rights.isOwnerPermission)

@@ -15,6 +15,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType3Font
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.ensureActive
@@ -87,13 +88,13 @@ internal suspend fun PdfEngine.indexPdf(
             throw FileProblem("This PDF doesn’t allow searching its text.")
         }
         val job = coroutineContext
-        // Text boxes that lie on top of a page are text of that page too.
-        pdf.pages.forEach { page -> if (page.annotations.any { it.isTextBox() }) flattenAnnotations(pdf, page, printing = false) { it.isTextBox() } }
+        // Text boxes and the answers in a form lie on top of a page, and are text of that page too.
+        pdf.pages.forEach { page -> if (flattenAnnotations(pdf, page, printing = false) { it.isTextBox() || it is PDAnnotationWidget }) page.markLastPartAsAdded() }
         val reader = SearchTextReader(pdf.numberOfPages, looks) { job.ensureActive() }
         pdf.writeTextTo(reader)
         reader.pages.mapIndexed { i, lines ->
             val page = pdf.getPage(i)
-            // A scan with a typed date on it is still a scan that has to be read.
+            // A scan with a typed date or an answer on it is still a scan that has to be read.
             val scan = lines.isNotEmpty() && page.hasAddedText && page.run { removeAddedText(); pdf.printedWords(i).isEmpty() }
             PdfPageLayout(page).let { PdfTextPage(i, lines, it.width, it.height, added = if (scan) lines.size else 0) }
         }.toMutableList() to (PdfRight.CHANGE in pdf.rights)

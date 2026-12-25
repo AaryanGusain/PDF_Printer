@@ -18,7 +18,7 @@ The debug APK is in app/build/outputs/apk/debug. The release AAB is in app/build
 
 The app stores documents and runs conversions and PDF edits on-device. Google Play services may download the camera scanner on first use. Photo import is available from the scan screen. Android print services handle printer discovery, selection, and print jobs.
 
-Fill & Sign saves a separate PDF with updated form fields and placed text, dates, checkmarks, or signatures. Editable exports rebuild document content in DOCX, XLSX, PPTX, TXT, and CSV. Latin-script text recognition runs on-device for scanned pages. Review the reconstructed content and layout before using an export.
+Fill & Sign saves a separate PDF with updated form fields and placed text, dates, checkmarks, or signatures. The fields can be corrected in the copy, here and in other programs. With “Lock the answers” they become part of the pages and nobody can change them any more. Editable exports rebuild document content in DOCX, XLSX, PPTX, TXT, and CSV. Latin-script text recognition runs on-device for scanned pages. Review the reconstructed content and layout before using an export.
 
 In the PDF viewer, tap the page number to jump to any page, or open the thumbnail grid to browse visually. PDFs saved in My Files reopen where you left off. Markup saves highlights, drawings, and comments as PDF annotations in a separate copy. Find searches selectable text, recognizes Latin-script text on image-only pages, and opens a match in the viewer. Save searchable PDF creates a copy with an invisible text layer.
 

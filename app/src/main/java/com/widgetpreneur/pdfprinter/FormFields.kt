@@ -2,9 +2,11 @@ package com.widgetpreneur.pdfprinter
 
 import android.graphics.PointF
 import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
@@ -12,6 +14,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
 
@@ -89,6 +92,23 @@ internal fun PDDocument.fillableFields(): List<FillField> {
         field.label.ifBlank { "Page ${field.page + 1}, box $number" }
     }
     return numbered(named).mapIndexed { i, label -> found[i].copy(label = label) }
+}
+
+/** Without its page nobody sees an answer any more, but it would still be in the file. */
+internal fun PDDocument.forgetFieldsOf(removed: List<PDPage>) {
+    val form = documentCatalog.cosObject.getCOSDictionary(COSName.ACRO_FORM) ?: return
+    val gone = Collections.newSetFromMap(IdentityHashMap<COSBase, Boolean>())
+    for (page in removed) (page.cosObject.getDictionaryObject(COSName.ANNOTS) as? COSArray)?.let { all -> for (i in 0 until all.size()) all.getObject(i)?.let(gone::add) }
+    /** Whether anything is left of a field, or of a group of fields. */
+    fun clear(fields: COSArray): Boolean {
+        for (i in fields.size() - 1 downTo 0) {
+            val field = fields.getObject(i)
+            val parts = (field as? COSDictionary)?.getDictionaryObject(COSName.KIDS) as? COSArray
+            if (field in gone || parts != null && parts.size() > 0 && !clear(parts)) fields.remove(i)
+        }
+        return fields.size() > 0
+    }
+    (form.getDictionaryObject(COSName.FIELDS) as? COSArray)?.let(::clear)
 }
 
 /** Radio buttons, and check boxes that share a name but each stand for something else. */

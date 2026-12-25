@@ -1083,14 +1083,19 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
+    fun lockAnswers(document: OpenDocument, session: FillSession, lock: Boolean) {
+        if (allowed(document, PdfUse.CONTENT)) session.lock = lock
+    }
+
     fun saveFill(document: OpenDocument, session: FillSession) {
         val fields = session.changes
         val marks = session.marks
+        val lock = session.lock
         perform("Saving filled copy…", {
             val scratch = library.scratch()
             try {
                 val output = File(scratch, "Filled.pdf")
-                keepCopy(document, engine.saveFill(document.file, output, fields, marks), FileChange.FILLED)
+                keepCopy(document, engine.saveFill(document.file, output, fields, marks, lock), FileChange.FILLED)
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             openCopy(saved, document, page = session.page)

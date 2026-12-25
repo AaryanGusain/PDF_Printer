@@ -20,6 +20,8 @@ import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
@@ -209,13 +211,16 @@ class PdfEngine(context: Context) {
         }
     }
 
+    /** From Android 15 on the system draws the answers in a form. Their text is known and need not be read from the picture. */
+    private fun PDAnnotation.isLaterThanTheScan() = appMarkup() || this is PDAnnotationWidget
+
     private fun previewKey(file: File) = file.path + ":" + file.length() + ":" + file.lastModified()
 
     private fun previewInfo(file: File): PreviewInfo {
         val key = previewKey(file)
         return previewInfoCache.get(key) ?: load(file).use { document ->
             val pages = document.pages.toList()
-            PreviewInfo(pages.size, pages.any { page -> page.annotations.any { it.appMarkup() } },
+            PreviewInfo(pages.size, pages.any { page -> page.annotations.any { it.isLaterThanTheScan() } },
                 pages.any { page -> page.annotations.any { it.isDrawn(printing = false) } }, pages.any { it.hasNotes }, pages.any { it.hasAddedText },
                 document.isEncrypted).also { previewInfoCache.put(key, it) }
         }
@@ -243,7 +248,7 @@ class PdfEngine(context: Context) {
                         document.pages.forEach { page ->
                             if (view == PageView.SCAN) {
                                 page.removeAddedText()
-                                page.annotations = page.annotations.filterNot { it.appMarkup() }
+                                page.annotations = page.annotations.filterNot { it.isLaterThanTheScan() }
                             } else {
                                 if (view == PageView.EDIT) page.removeNotes(document.rights)
                                 flattenAnnotations(document, page, printing = false)
@@ -372,6 +377,7 @@ class PdfEngine(context: Context) {
             }
             source.forEach(document::removePage)
             keep.forEach(document::addPage)
+            document.forgetFieldsOf(source - keep.toSet())
         }
         coroutineContext.ensureActive()
         saveCopy(document, original, output)

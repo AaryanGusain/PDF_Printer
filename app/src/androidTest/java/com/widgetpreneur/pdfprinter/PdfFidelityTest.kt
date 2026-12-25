@@ -22,7 +22,6 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -328,7 +327,7 @@ class PdfFidelityTest {
         try { Canvas(bitmap).draw(); file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bitmap.recycle() }
     }
 
-    private fun read(pdf: File): String = engine.load(pdf).use { PDFTextStripper().getText(it) }
+    private fun read(pdf: File): String = engine.load(pdf).use { it.visibleText() }
 
     private fun pixel(file: File, where: PagePoint): Int {
         val bitmap = engine.thumbnail(file, 0, 800)

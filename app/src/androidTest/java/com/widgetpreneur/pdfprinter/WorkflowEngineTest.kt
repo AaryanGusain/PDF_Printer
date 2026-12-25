@@ -17,7 +17,6 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -89,7 +88,7 @@ class WorkflowEngineTest {
             val output = engine.saveFill(source, scratch.resolve("Filled.pdf"), mapOf("Name" to "Riley Parker"),
                 listOf(FillMark(1, .22f, .72f, .31f, ink, "Signature")))
             engine.load(output).use { pdf ->
-                assertTrue(PDFTextStripper().getText(pdf).contains("Riley Parker"))
+                assertTrue(pdf.visibleText().contains("Riley Parker"))
                 assertEquals(90, pdf.getPage(1).rotation)
             }
             val printed = scratch.resolve("Print.pdf")

@@ -155,7 +155,11 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                 }
             }
         }
-        PrimaryAction("Save filled copy", enabled = session.dirty && pending == null) { model.saveFill(document, session) }
+        if (pending == null && session.fields.isNotEmpty()) {
+            CheckRow("Lock the answers", session.lock, Modifier.refused(document.security?.refusal(PdfUse.CONTENT) != null),
+                if (session.lock) "Nobody can change them in the copy." else "They can be corrected in the copy.") { model.lockAnswers(document, session, it) }
+        }
+        PrimaryAction("Save filled copy", enabled = (session.dirty || session.lock) && pending == null) { model.saveFill(document, session) }
     })
     val close = { session.dialog = null }
     when (session.dialog) {
@@ -277,11 +281,14 @@ private fun FieldEntry(field: FillField, session: FillSession, focused: Boolean 
 
 /** A check box whose words can be tapped too. */
 @Composable
-internal fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+internal fun CheckRow(label: String, checked: Boolean, modifier: Modifier = Modifier, detail: String? = null, onChange: (Boolean) -> Unit) {
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Checkbox(checked, onCheckedChange = null)
-        Text(label)
+        Column {
+            Text(label)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
     }
 }
 

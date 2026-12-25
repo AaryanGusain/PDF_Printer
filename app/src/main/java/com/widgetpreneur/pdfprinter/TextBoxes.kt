@@ -202,6 +202,9 @@ internal fun PDPage.removeNotes(rights: Set<PdfRight>) {
     if (annotations.any { it.isTextBox() }) annotations = annotations.filterNot { it.isTextBox() }
 }
 
+/** Tells what was just added at the end of the page from the text that was there before. */
+internal fun PDPage.markLastPartAsAdded() = parts().last().setBoolean(addedTextKey, true)
+
 /** Leaves only what was on the page before text was added in this app. */
 internal fun PDPage.removeAddedText() {
     removeNotes(setOf(PdfRight.CHANGE))

@@ -311,7 +311,7 @@ class RestoredWorkTest {
 
     private fun appFiles() = app.dataDir.walkTopDown().filter { it.isFile && !it.startsWith(work) }.toSet()
 
-    private fun text(file: File) = engine.load(file, "").use { com.tom_roush.pdfbox.text.PDFTextStripper().getText(it) }
+    private fun text(file: File) = engine.load(file, "").use { it.visibleText() }
 
     private fun onUi(action: () -> Unit) { scenario.onActivity { action() }; compose.waitForIdle() }
 

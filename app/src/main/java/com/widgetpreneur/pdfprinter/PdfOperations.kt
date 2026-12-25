@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
@@ -37,6 +38,8 @@ internal suspend fun PdfEngine.extractPages(file: File, selected: Set<Int>, outp
         if (selected.isEmpty()) throw FileProblem("Select at least one page.")
         if (selected.any { it !in 0 until source.numberOfPages }) throw FileProblem("One of the selected pages no longer exists.")
 
+        // The form itself stays behind, so its answers become part of their pages.
+        for (index in selected) flattenAnnotations(source, source.getPage(index), printing = false) { it is PDAnnotationWidget }
         PDDocument(memoryUsage()).use { destination ->
             val copier = PDFCloneUtility(destination)
             selected.sorted().forEach { index ->
@@ -55,7 +58,7 @@ internal suspend fun PdfEngine.extractPages(file: File, selected: Set<Int>, outp
                 }
                 val page = PDPage(copier.cloneForNewDocument(pageDictionary) as COSDictionary)
                 destination.addPage(page)
-                page.annotations = original.annotations.map { annotation ->
+                page.annotations = original.annotations.filterNot { it is PDAnnotationWidget }.map { annotation ->
                     val dictionary = COSDictionary(annotation.cosObject).apply {
                         // A source annotation can refer back to its old page or a removed page.
                         for (key in listOf(COSName.P, COSName.PARENT, COSName.getPDFName("Popup"), COSName.getPDFName("IRT"))) {

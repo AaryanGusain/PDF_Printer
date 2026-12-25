@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -30,6 +31,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTerminalField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
 import com.tom_roush.pdfbox.util.Matrix
@@ -68,6 +70,8 @@ class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
     var values by mutableStateOf(fields.associate { it.name to it.value })
     var marks by mutableStateOf<List<FillMark>>(emptyList())
     var page by mutableStateOf(0)
+    /** Whether the copy gets the answers as part of its pages, where nobody can change them any more. */
+    var lock by mutableStateOf(false)
     val changes get() = fields.filter { values[it.name] != it.value }.associate { it.name to values.getValue(it.name) }
     val dirty get() = marks.isNotEmpty() || changes.isNotEmpty()
 
@@ -102,16 +106,17 @@ internal fun PdfEngine.readFill(file: File): FillSession = load(file).use { pdf 
 }
 
 internal suspend fun PdfEngine.saveFill(
-    source: File, output: File, fields: Map<String, String>, marks: List<FillMark>,
+    source: File, output: File, fields: Map<String, String>, marks: List<FillMark>, lock: Boolean = false,
 ): File = load(source).use { pdf ->
     pdf.fillIn(fields)
+    if (lock) pdf.lockAnswers()
     pdf.appendFillMarks(marks)
     coroutineContext.ensureActive()
     saveCopy(pdf, source, output)
     output
 }
 
-/** Prints the values into the pages. */
+/** Writes the values into the form and draws them. The fields stay, so that a mistake can be corrected later. */
 internal suspend fun PDDocument.fillIn(fields: Map<String, String>) {
     if (fields.isEmpty()) return
     val form = documentCatalog.acroForm
@@ -120,35 +125,65 @@ internal suspend fun PDDocument.fillIn(fields: Map<String, String>) {
     val helvetica = COSName.getPDFName("Helv")
     if (form.defaultResources.getFont(helvetica) == null) form.defaultResources.put(helvetica, PDType1Font.HELVETICA)
     if (form.defaultAppearance.isNullOrBlank()) form.defaultAppearance = "/Helv 0 Tf 0 g"
-    // Values are drawn as they are set. The fields are flattened below, so nothing draws them again later.
+    // PDFBox draws a value as it is set, unless the form asks the program that shows it to do that.
+    val drawnByViewer = form.needAppearances
     form.setNeedAppearances(false)
     val unicode by lazy {
-        PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
-            .use { form.defaultResources.add(PDType0Font.load(this, it, false)) }
+        // A copy that is corrected again already has it.
+        if (form.defaultResources.getFont(unicodeFont) == null) {
+            PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
+                .use { form.defaultResources.put(unicodeFont, PDType0Font.load(this, it, false)) }
+        }
+        unicodeFont
     }
-    val filled = fields.map { (name, value) ->
+    for ((name, value) in fields) {
         coroutineContext.ensureActive()
         val field = form.getField(name)
         if (field == null || field.isReadOnly) throw FileProblem("A form field is no longer available.")
         when (field) {
             is PDCheckBox -> when (value) { "yes" -> field.check(); "no" -> field.unCheck(); else -> field.value = value }
             is PDTextField -> field.show(this, value, { unicode }) { field.value = it }
-            // PDFBox draws whatever a dropdown is set to, so it gets the label. The code is not needed once the field is flattened.
-            is PDComboBox -> field.show(this, field.choices().firstOrNull { it.first == value }?.second ?: value, { unicode }) { field.setValue(it) }
+            is PDComboBox -> {
+                // PDFBox draws whatever a dropdown is set to. People see the label, and the form keeps the code.
+                field.show(this, field.choices().firstOrNull { it.first == value }?.second ?: value, { unicode }) { field.setValue(it) }
+                field.cosObject.setString(COSName.V, value)
+            }
             is PDChoice -> field.show(this, value, { unicode }) { field.setValue(it) }
             is PDRadioButton -> field.value = value
             else -> throw FileProblem("This PDF contains an unsupported field.")
         }
-        field
+        // Some forms leave out that a field is meant for paper. What people type is.
+        for (widget in field.widgets) widget.isPrinted = true
     }
-    form.flatten(filled, false)
+    form.setNeedAppearances(drawnByViewer)
+    // Some forms hold everything a second time for Adobe’s programs, which would show the old answers.
+    form.cosObject.removeItem(COSName.XFA)
+    // The permission to fill in a form with Adobe Reader is a signature of the unchanged file. Reader locks the form when it no longer fits.
+    documentCatalog.cosObject.getCOSDictionary(permissions)?.let { signed ->
+        for (key in listOf("UR", "UR3")) signed.removeItem(COSName.getPDFName(key))
+        if (signed.size() == 0) documentCatalog.cosObject.removeItem(permissions)
+    }
 }
+
+/** Makes the answers part of the pages. Only a place for a digital signature and buttons are left of the form. */
+private fun PDDocument.lockAnswers() {
+    if (PdfRight.CHANGE !in rights) throw FileProblem("This PDF doesn’t allow locking the answers.")
+    val form = documentCatalog.acroForm ?: return
+    form.flatten(form.fieldTree.filter { it is PDVariableText || it is PDCheckBox || it is PDRadioButton }, false)
+    if (form.fieldTree.none { it is PDTerminalField }) documentCatalog.acroForm = null
+}
+
+private val permissions = COSName.getPDFName("Perms")
+private val unicodeFont = COSName.getPDFName("PrinterSans")
+private val answerPicture = COSName.getPDFName("PrinterAnswer")
 
 /**
  * Draws [text] in the field’s own font. Form fonts often cover English only, so other alphabets use an embedded font,
  * and scripts that need shaping, right-to-left text and emoji are drawn by Android.
  */
 private fun PDVariableText.show(pdf: PDDocument, text: String, unicode: () -> COSName, write: (String) -> Unit) {
+    // The picture of an earlier answer would stay in the file.
+    for (widget in widgets) widget.normalAppearanceStream?.resources?.cosObject?.getCOSDictionary(COSName.XOBJECT)?.removeItem(answerPicture)
     val rightToLeft = text.any { Character.getDirectionality(it) in setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT,
         Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) }
     if (!rightToLeft && runCatching { write(text) }.isSuccess) return
@@ -156,26 +191,34 @@ private fun PDVariableText.show(pdf: PDDocument, text: String, unicode: () -> CO
     val points = font.find(defaultAppearance.orEmpty())?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
     fun String.withUnicodeFont() = if (font in this) replace(font) { "/" + unicode().name + " " + it.groupValues[1] + " Tf" }
         else "/" + unicode().name + " 0 Tf 0 g"
+    val parts = (listOf(cosObject) + widgets.map { it.cosObject }).distinct()
+    val looks = parts.map { it.getString(COSName.DA) }
     defaultAppearance = defaultAppearance.orEmpty().withUnicodeFont()
     for (widget in widgets.map { it.cosObject }) widget.getString(COSName.DA)?.let { widget.setString(COSName.DA, it.withUnicodeFont()) }
     if (!rightToLeft && runCatching { write(text) }.isSuccess) return
 
     write("") // Keeps the field’s border and background.
+    cosObject.setString(COSName.V, text)
+    // The next answer may fit the field’s own font again.
+    for ((part, look) in parts.zip(looks)) if (look == null) part.removeItem(COSName.DA) else part.setString(COSName.DA, look)
     val multiline = (this as? PDTextField)?.isMultiline == true
     val shown = if (multiline) text else text.lines().joinToString(" ") { it.trim() }.trim()
     for (widget in widgets) {
         val appearance = widget.normalAppearanceStream ?: throw FileProblem("Couldn’t fill in “" + partialName + "”.")
         val box = appearance.bBox
         val bitmap = fieldTextBitmap(shown, box.width, box.height, points, multiline, q)
-        val name = try {
-            if (appearance.resources == null) appearance.resources = PDResources()
-            appearance.resources.add(LosslessFactory.createFromImage(pdf, bitmap))
-        } finally { bitmap.recycle() }
+        val picture = try { LosslessFactory.createFromImage(pdf, bitmap) } finally { bitmap.recycle() }
+        // Several fields may share their resources.
+        val resources = COSDictionary(appearance.resources?.cosObject ?: COSDictionary())
+        resources.setItem(COSName.XOBJECT, COSDictionary(resources.getCOSDictionary(COSName.XOBJECT) ?: COSDictionary()).apply { setItem(answerPicture, picture) })
+        appearance.resources = PDResources(resources)
         val stream = appearance.cosObject
-        val background = stream.createInputStream().use { it.readBytes() }
+        val drawing = stream.createInputStream().use { it.readBytes() }.toString(Charsets.ISO_8859_1)
+        // Whoever changes the answer later replaces the part between BMC and EMC.
+        val end = drawing.lastIndexOf("EMC").takeIf { it >= 0 } ?: drawing.length
         stream.createOutputStream(COSName.FLATE_DECODE).use {
-            it.write(background)
-            it.write("\nq ${box.width} 0 0 ${box.height} ${box.lowerLeftX} ${box.lowerLeftY} cm /${name.name} Do Q\n".toByteArray())
+            it.write((drawing.substring(0, end) + "\nq ${box.width} 0 0 ${box.height} ${box.lowerLeftX} ${box.lowerLeftY} cm /${answerPicture.name} Do Q\n" +
+                drawing.substring(end)).toByteArray(Charsets.ISO_8859_1))
         }
     }
 }
@@ -247,7 +290,7 @@ internal suspend fun PDDocument.appendFillMarks(marks: List<FillMark>) {
             if (pictures.isNotEmpty()) print(pictures)
             if (typed.isNotEmpty()) {
                 print(typed)
-                page.contentStreams.asSequence().last().cosObject.setBoolean(addedTextKey, true)
+                page.markLastPartAsAdded()
             }
         }
         // Some owners only allow additions on top of the page, such as stamps.

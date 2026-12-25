@@ -34,9 +34,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.withSave
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private class TextToChange(val at: PagePoint?)
 internal data class Placement(val text: String, val existing: PdfNote?)
 
 @Composable
@@ -48,6 +54,22 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
     val initial = session.initial.first { it.source == page.source }
     val preview = loadPreview(document.file, page.source) { model.engine.editorThumbnail(document.file, initial) }
     val largeText = LocalDensity.current.fontScale >= 1.45f
+
+    val mayChangeText = document.security?.refusal(PdfUse.CONTENT) == null
+    // Only helps to hit a line. Where the page can’t be read, "Change Text" opens the screen that says why.
+    val lines by produceState(emptyList<PdfContentItem>(), document.file, page.source, mayChangeText) {
+        value = emptyList()
+        if (mayChangeText) value = withContext(Dispatchers.IO) {
+            try { model.engine.contentItems(document.file, page.source).filterIsInstance<PdfContentItem.Text>() }
+            catch (canceled: CancellationException) { throw canceled }
+            catch (_: Exception) { emptyList() }
+        }
+    }
+    /** Waits for an answer: the text that was tapped can only be changed in a copy that has the other changes. */
+    var savingFirst by remember { mutableStateOf<TextToChange?>(null) }
+    fun changeText(at: PagePoint?) {
+        if (session.dirty && mayChangeText) savingFirst = TextToChange(at) else model.editContent(document, page.source, at)
+    }
 
     fun change(note: PdfNote) {
         session.style = note.style
@@ -65,9 +87,12 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
         Box(room.padding(12.dp), contentAlignment = Alignment.Center) {
             val bitmap = preview.image
             if (bitmap != null) EditCanvas(page, bitmap, "Page " + (session.currentIndex + 1) + " preview") { x, y, reachX, reachY ->
-                if (session.canAnnotate) {
-                    if (placement != null) place(x, y)
-                    else page.noteNear(x, y, reachX, reachY)?.let(::change)
+                val note = if (session.canAnnotate && placement == null) page.noteNear(x, y, reachX, reachY) else null
+                when {
+                    placement != null -> place(x, y)
+                    note != null -> change(note)
+                    // The lines were found on the page as it is in the file, before it was turned here.
+                    lines.at(PagePoint(x, y).turned((360 + page.originalRotation - page.rotation) % 360)) != null -> changeText(PagePoint(x, y))
                 }
             } else PreviewStatus(preview)
         }
@@ -90,7 +115,14 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page")
                     }
                 }
+                if (lines.isNotEmpty()) Text("Tap a line on the page to change its words.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val actions = @Composable {
+                    OutlinedButton(onClick = { changeText(null) }) {
+                        Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Change Text")
+                    }
                     OutlinedButton(enabled = session.canAnnotate, onClick = { session.dialog = Draft(null) }) {
                         Icon(Icons.Rounded.TextFields, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(4.dp))
@@ -115,11 +147,18 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                     }
                 }
                 if (largeText) Column(horizontalAlignment = Alignment.CenterHorizontally) { actions() }
-                else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { actions() }
+                else FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) { actions() }
                 PrimaryAction("Save a Copy", icon = Icons.Rounded.Save, enabled = session.dirty) { model.saveEdit(document, session) }
             }
         }
     })
+    savingFirst?.let { wanted ->
+        AppDialog("Save your changes first?", { savingFirst = null },
+            confirmButton = { TextButton(onClick = { savingFirst = null; model.saveEditAndChangeText(document, session, wanted.at) }) { Text("Save and continue") } },
+            dismissButton = { TextButton(onClick = { savingFirst = null }) { Text("Cancel") } }) {
+            Text("What you did here is saved as a copy. Then you can change the printed text in that copy.")
+        }
+    }
     if (pagesOpen) PageOrganizer(document.file, session, model.engine) { pagesOpen = false }
     session.dialog?.let { typing ->
         val existing = typing.subject

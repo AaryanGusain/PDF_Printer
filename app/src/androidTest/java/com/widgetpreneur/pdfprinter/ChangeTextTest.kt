@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -155,6 +156,48 @@ class ChangeTextTest : WorkspaceTest() {
         val price = letters(source, "Price").left()
         val changed = change(source, lines(source).last(), "First name Price")
         assertEquals("The second column stays", price, letters(changed, "Price").left(), .1f)
+    }
+
+    private fun SemanticsNodeInteraction.tapAt(place: PagePoint) = performTouchInput { click(Offset(width * place.x, height * place.y)) }
+
+    @Test fun aTapOnALineInEditPdfOpensItForChanging() {
+        val source = pdf("$tag Offer", pages = 2) { line(100f, 600f, "Price 100", size = 20f) }
+        val document = stored(source, 2)
+        home {
+            val session = open<Route.Edit> { edit(document) }.session
+            onUi { session.select(1) }
+            visible("Tap a line on the page to change its words.").assertIsDisplayed()
+            described("Page 2 preview").tapAt(lines(source, 1).single().bounds.center)
+            visible("Edit existing text").assertIsDisplayed()
+            compose.onNode(hasSetTextAction()).performTextReplacement("Price 250")
+            visible("Apply").performClick()
+            visible("Save edited copy").performClick()
+            compose.waitUntil(60_000) { model.route is Route.Detail }
+            val saved = arrived<Route.Detail>().document.file
+            assertEquals(listOf("Price 100", "Price 250"), read(saved).trim().lines().map(String::trim).filter(String::isNotEmpty))
+        }
+    }
+
+    @Test fun changeTextKeepsWhatWasAlreadyDoneInEditPdf() {
+        val document = stored(pdf("$tag Offer") { line(100f, 600f, "Price 100", size = 20f) }, 1)
+        home {
+            open<Route.Edit> { edit(document) }
+            visible("Add Text").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Approved")
+            visible("Place").performClick()
+            visible("Place in center").performClick()
+            visible("Change Text").performClick()
+            // The printed text is changed in a copy that has the new text box already.
+            visible("Save and continue").performClick()
+            val content = arrived<Route.ContentEdit>()
+            onUi { content.session.edit(lines(content.document.file).single()) }
+            compose.onNode(hasSetTextAction()).performTextReplacement("Price 250")
+            visible("Apply").performClick()
+            visible("Save edited copy").performClick()
+            compose.waitUntil(60_000) { model.route is Route.Detail }
+            val text = read(arrived<Route.Detail>().document.file)
+            assertTrue(text, "Price 250" in text && "Approved" in text && "Price 100" !in text)
+        }
     }
 
     @Test fun textThatIsPressedTogetherIsPointedOut() {

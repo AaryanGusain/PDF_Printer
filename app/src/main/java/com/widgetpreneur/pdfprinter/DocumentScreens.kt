@@ -1,6 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
@@ -166,14 +169,19 @@ fun ScanScreen(starting: Boolean, diagnostic: String?, scan: () -> Unit, photos:
 }
 
 @Composable
-fun ExportResults(files: List<LibraryFile>, open: (LibraryFile) -> Unit, share: (List<File>) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        val quantity = if (files.size == 1) "1 JPEG" else files.size.toString() + " JPEGs"
-        Text("$quantity saved to My Files.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(files, key = { it.id }) { file -> FileRow(file, onOpen = { open(file) }) }
+fun ExportResults(files: List<LibraryFile>, folder: String?, open: (LibraryFile) -> Unit, share: (List<File>) -> Unit, toGallery: (List<LibraryFile>) -> Unit) {
+    // Everything scrolls with the pictures, so that the buttons stay on top of a long list and leave it room sideways.
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        item("saved") {
+            val quantity = if (files.size == 1) "1 JPEG" else files.size.toString() + " JPEGs"
+            Text("$quantity saved to My Files" + if (folder == null) "." else ", in the folder “$folder”.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        PrimaryAction("Share images", icon = Icons.Rounded.Share) { share(files.map { it.file }) }
+        item("share") { PrimaryAction("Share images", icon = Icons.Rounded.Share) { share(files.map { it.file }) } }
+        // Before Android 10 an app needs access to all pictures of the phone for this.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) item("gallery") {
+            ActionRow("Save to gallery", "See them next to your photos", Icons.Rounded.PhotoLibrary, tone = ActionTone.MINT) { toGallery(files) }
+        }
+        items(files, key = { it.id }) { file -> FileRow(file, onOpen = { open(file) }) }
     }
 }
 

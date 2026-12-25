@@ -300,7 +300,7 @@ private fun Workspace(
                         share = { share(listOf(route.item.file)) }, save = { saveToFiles(route.item.file) },
                         open = { openExternal(route.item.file) }, allowConversion = !filesOnly, made = route.made,
                         convert = { title, fit, paper -> model.officeToPdf(route.item, title, fit, paper) })
-                    is Route.Exported -> ExportResults(route.files, model::open, share)
+                    is Route.Exported -> ExportResults(route.files, model.folderOf(route.files)?.name, model::open, share, model::saveToGallery)
                     Route.Scan -> ScanScreen(model.scannerStarting, model.scannerMessage, scan, photos, browse)
                     Route.Printer -> PrinterConnectionScreen(model.printHistory.size, printSettings, model::previewPrinter,
                         history = { model.push(Route.PrintHistory) }, devices = { model.push(Route.NetworkDevices) })
@@ -318,7 +318,7 @@ private fun Workspace(
                     }
                     is Route.CreateTextPdf -> CreateTextPdfScreen(route.draft) { model.createTextPdf(route.draft) }
                     is Route.WebPrint -> WebPrintScreen(route.session, model)
-                    Route.ConversionHistory -> ConversionHistoryScreen(model.conversions, model::open)
+                    Route.ConversionHistory -> ConversionHistoryScreen(model.conversions, { model.folderOf(it)?.name }, model::open) { model.push(Route.Exported(it)) }
                 }
             }
         }

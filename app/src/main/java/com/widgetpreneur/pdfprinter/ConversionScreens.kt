@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
@@ -292,12 +293,14 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
 }
 
 @Composable
-fun ConversionHistoryScreen(items: List<LibraryFile>, open: (LibraryFile) -> Unit) {
+fun ConversionHistoryScreen(items: List<List<LibraryFile>>, folderName: (List<LibraryFile>) -> String?, open: (LibraryFile) -> Unit, openAll: (List<LibraryFile>) -> Unit) {
     Column(Modifier.fillMaxSize().padding(17.dp)) {
         if (items.isEmpty()) EmptyCard("No conversions yet", "Your saved conversions appear here.")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(items, key = { _, item -> item.id }) { _, item ->
-                FileRow(item, onOpen = { open(item) })
+            items(items, key = { it.first().id }) { files ->
+                val folder = if (files.size > 1) folderName(files) else null
+                if (folder == null) FileRow(files.first(), onOpen = { open(files.first()) })
+                else ActionRow(folder, "${files.size} pictures", Icons.Rounded.Folder, tone = ActionTone.VIOLET) { openAll(files) }
             }
         }
     }

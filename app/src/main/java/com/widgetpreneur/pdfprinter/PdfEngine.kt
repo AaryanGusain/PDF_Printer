@@ -352,7 +352,8 @@ class PdfEngine(context: Context) {
         } finally { opaque.recycle() }
     }
 
-    suspend fun pdfToImages(file: File, folder: File): List<File> {
+    /** [progress] hears which page is next, and of how many. */
+    suspend fun pdfToImages(file: File, folder: File, progress: (Int, Int) -> Unit = { _, _ -> }): List<File> {
         load(file).use { document ->
             if (!PdfUse.CONVERT.allowedBy(document.rights)) throw FileProblem("This PDF doesn’t allow exporting its pages.")
         }
@@ -363,6 +364,7 @@ class PdfEngine(context: Context) {
             val prefix = cleanName(file.nameWithoutExtension, 150)
             List(pages) { index ->
                 coroutineContext.ensureActive()
+                progress(index + 1, pages)
                 val image = if (renderer == null) showPage(file, index, 2200, PageView.READ, forOutput = true) else renderPage(renderer, index, 2200)
                 val suffix = (index + 1).toString().padStart(width, '0')
                 val output = File(folder, "$prefix - page $suffix.jpg")

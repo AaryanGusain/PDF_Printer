@@ -174,6 +174,10 @@ class DocumentLibrary(private val context: Context) {
     suspend fun add(sources: List<File>, batchId: String = UUID.randomUUID().toString(), destinationFolder: String? = null): List<LibraryFile> =
         lock.withLock { store(sources, batchId, LibraryPlacement(folderId = destinationFolder)) }
 
+    /** Keeps files that belong together in a folder of their own. */
+    suspend fun addFolder(name: String, sources: List<File>): List<LibraryFile> =
+        lock.withLock { store(sources, UUID.randomUUID().toString(), LibraryPlacement(), newFolder = name) }
+
     /**
      * Keeps a changed copy next to its original. Its name says only what was done last, because a name that grows with
      * each tool is soon cut off. My Files shows the rest.
@@ -186,7 +190,7 @@ class DocumentLibrary(private val context: Context) {
             cleanName(base, 160) + " " + change.word).single()
     }
 
-    private suspend fun store(sources: List<File>, batchId: String, placement: LibraryPlacement, title: String? = null): List<LibraryFile> {
+    private suspend fun store(sources: List<File>, batchId: String, placement: LibraryPlacement, title: String? = null, newFolder: String? = null): List<LibraryFile> {
         if (sources.isEmpty()) throw FileProblem("Choose at least one file.")
         root.makeDirectory()
         val stage = File(root, ".$batchId")
@@ -217,11 +221,22 @@ class DocumentLibrary(private val context: Context) {
                 LibraryFile(id, File(File(target, id), name), type)
             }
             coroutineContext.ensureActive()
-            if (placement != LibraryPlacement()) {
-                if (placement.folderId != null && state.folders.none { it.id == placement.folderId }) throw FileProblem("This folder is no longer available.")
-                catalog.write(state.copy(placements = state.placements + added.associate { it.id to placement }))
+            val folder = newFolder?.let { wished ->
+                val base = cleanName(wished, 80).ifEmpty { "Pictures" }
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { name -> state.folders.none { it.name.equals(name, ignoreCase = true) } }
+                LibraryFolder(UUID.randomUUID().toString(), name)
             }
-            if (!stage.renameTo(target)) throw FileProblem("Couldn’t save the files. Check available storage.")
+            val place = if (folder == null) placement else placement.copy(folderId = folder.id)
+            val folders = state.folders + listOfNotNull(folder)
+            if (place != LibraryPlacement()) {
+                if (place.folderId != null && folders.none { it.id == place.folderId }) throw FileProblem("This folder is no longer available.")
+                catalog.write(state.copy(folders = folders, placements = state.placements + added.associate { it.id to place }))
+            }
+            if (!stage.renameTo(target)) {
+                if (folder != null) catalog.write(state) // Nobody needs an empty folder.
+                throw FileProblem("Couldn’t save the files. Check available storage.")
+            }
             return added
         } finally {
             if (stage.exists()) stage.deleteRecursively()

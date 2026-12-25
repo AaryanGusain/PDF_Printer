@@ -199,12 +199,13 @@ class WorkspaceFlowTest {
                 visible("$title Edited").assertIsDisplayed()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
                 visible("Export to Images").performClick()
-                visible("2 JPEGs saved to My Files.").assertIsDisplayed()
+                visible("2 JPEGs saved to My Files, in the folder “$title Edited”.").assertIsDisplayed()
                 visible("Share images").assertIsDisplayed()
             }
         } finally {
             runBlocking {
                 savedIds += library.files().filter { it.title.startsWith(title) }.map { it.id }
+                library.snapshot().folders.filter { it.name.startsWith(title) }.forEach { library.deleteFolder(it.id) }
             }
             fixture.deleteRecursively()
         }

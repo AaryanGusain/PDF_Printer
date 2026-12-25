@@ -2,8 +2,9 @@ package com.widgetpreneur.pdfprinter
 
 import android.app.Application
 import android.net.Uri
-import android.os.Bundle
 import android.net.nsd.NsdManager
+import android.os.Build
+import android.os.Bundle
 import android.print.PrintJob
 import android.print.PrintManager
 import android.util.LruCache
@@ -15,16 +16,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 
 enum class SessionPhase { ONBOARDING, CHECKING_SUBSCRIPTION, OFFER, WORKSPACE, FILES_ONLY }
 enum class Tab(val title: String) { HOME("Home"), FILES("My Files"), TOOLS("Tools") }
@@ -369,7 +370,17 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     var opened by mutableStateOf(storedIds("recents"))
         private set
     private var conversionIds by mutableStateOf(storedIds("conversions"))
-    val conversions: List<LibraryFile> get() = items.associateBy { it.id }.let { indexed -> conversionIds.mapNotNull(indexed::get) }
+    /** The results of earlier conversions, the newest first. Pages that became pictures are one result. */
+    val conversions: List<List<LibraryFile>>
+        get() {
+            val files = items.associateBy { it.id }
+            val folders = libraryState.folders.mapTo(hashSetOf()) { it.id }
+            return conversionIds.mapNotNull { id -> files[id]?.let(::listOf) ?: if (id in folders) filesIn(id).ifEmpty { null } else null }
+        }
+
+    /** Pictures of the pages of one file, in the order of those pages. */
+    private fun filesIn(folder: String) = items.filter { it.kind == FileKind.IMAGE && libraryState.placement(it.id).folderId == folder }.sortedBy { it.file.name }
+    fun folderOf(files: List<LibraryFile>) = files.firstOrNull()?.let { libraryState.placement(it.id).folderId }?.let { id -> libraryState.folders.firstOrNull { it.id == id } }
     val recent: List<LibraryFile>
         get() {
             val indexed = items.associateBy { it.id }
@@ -1293,6 +1304,15 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }) { count -> confirmSaved((if (count == 1) "1 file" else "$count files") + " saved to “$name”") }
     }
 
+    /** Copies pictures into the gallery of the phone, into an album called like their folder. */
+    fun saveToGallery(pictures: List<LibraryFile>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val album = folderOf(pictures)?.name ?: "PDF Printer"
+        perform("Saving to your gallery…", {
+            getApplication<Application>().contentResolver.saveToGallery(pictures.map { it.file }, album) { done, all -> progress = Progress("Picture", done, all) }
+        }) { confirmSaved((if (pictures.size == 1) "1 picture" else "${pictures.size} pictures") + " saved to your gallery, in “$album”") }
+    }
+
     private fun notSaved(failure: Exception, words: String) = FileProblem(if (failure.isFullStorage())
         "There isn’t enough free space in the place you chose. Free some space there or choose another place." else words, failure)
 
@@ -1588,7 +1608,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         data class Locked(val item: LibraryFile, val mode: SourceMode) : Outcome
         data class Refused(val document: OpenDocument, val reason: String) : Outcome
         data class Open(val document: OpenDocument, val editor: EditSource?) : Outcome
-        data class Exports(val files: List<LibraryFile>) : Outcome
+        data class Exports(val files: List<LibraryFile>, val folder: String? = null) : Outcome
         data class Ordered(
             val files: List<ImageInput>, val mode: SourceMode, val staged: File? = null, val shareId: String? = null
         ) : Outcome
@@ -1693,7 +1713,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private suspend fun exportImages(file: File): Outcome.Exports {
         val scratch = library.scratch()
         return try {
-            Outcome.Exports(library.add(engine.pdfToImages(file, scratch)))
+            val pictures = engine.pdfToImages(file, scratch) { page, all -> progress = Progress("Page", page, all) }
+            if (pictures.size == 1) Outcome.Exports(library.add(pictures))
+            else library.addFolder(file.nameWithoutExtension, pictures).let { Outcome.Exports(it, library.snapshot().placement(it.first().id).folderId) }
         } finally { scratch.deleteRecursively() }
     }
 
@@ -1727,7 +1749,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 else push(detail(outcome.document))
             }
             is Outcome.Exports -> {
-                rememberConversion(outcome.files.map { it.id })
+                rememberConversion(outcome.folder?.let(::listOf) ?: outcome.files.map { it.id })
                 push(Route.Exported(outcome.files))
             }
             is Outcome.Ordered -> push(Route.ImageOrder(ImagePdfDraft(outcome.files, outcome.mode, outcome.shareId, outcome.staged, paper = paper)))

@@ -132,10 +132,13 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             }
         }
 
+        if (filter == FileFilter.TRASH && shown.isNotEmpty()) item("kept") {
+            Text("Files are deleted for good after 30 days.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
         if (shown.isEmpty() && folders.isEmpty()) item("empty") {
             when {
                 prompt.isNotEmpty() -> EmptyCard("No matching files", "Try a different name.")
-                filter == FileFilter.TRASH -> EmptyCard("Recently Deleted is empty", "Deleted files appear here until you restore or permanently delete them.")
+                filter == FileFilter.TRASH -> EmptyCard("Recently Deleted is empty", "Deleted files stay here for 30 days, unless you restore them or delete them for good.")
                 filter == FileFilter.FAVORITES -> EmptyCard("No favorites yet", "Favorite a file from its actions menu.")
                 folder != null -> EmptyCard("This folder is empty", "Import files here or move files from My Files.")
                 filesOnly -> EmptyCard("No saved files", "Nothing was saved on this phone yet.")

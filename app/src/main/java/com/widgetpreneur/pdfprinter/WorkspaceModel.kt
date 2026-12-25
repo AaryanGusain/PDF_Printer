@@ -444,6 +444,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 printStore.cleanOrphans(storedPrintIds)
                 val reserved = screens.reservedFiles()
                 library.clearOldTransfers(reserved)
+                try { library.deleteExpired(trashCountsFrom()) } catch (failure: FileProblem) { reportFailure("Emptying Recently Deleted", failure) }
                 library.snapshot() to inbox.ready(reserved)
             }
             libraryState = stored
@@ -1859,6 +1860,10 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         conversionIds = (ids + conversionIds).distinct().take(60)
         prefs.edit().putString("conversions", conversionIds.joinToString(",")).apply()
     }
+
+    /** The first start of a version that empties Recently Deleted by itself. */
+    private fun trashCountsFrom(): Long = prefs.getLong("trash_counts_from", 0L).takeIf { it > 0 }
+        ?: System.currentTimeMillis().also { prefs.edit().putLong("trash_counts_from", it).apply() }
 
     private var notifyChoice by mutableStateOf(prefs.getBoolean("asked_to_notify", false))
     /** Android shows its question once or twice at most. After that a button for it would do nothing. */

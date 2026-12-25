@@ -55,6 +55,8 @@ fun cleanName(text: String, bytes: Int = 190): String {
     return result.toString().trimEnd('.', ' ')
 }
 
+private const val KEPT_AFTER_DELETING = 30 * 24 * 60 * 60 * 1000L
+
 fun datedName(prefix: String): String =
     "$prefix " + SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
 
@@ -146,6 +148,13 @@ class DocumentLibrary(private val context: Context) {
             val remaining = list().mapTo(hashSetOf()) { it.id }
             catalog.write(state.copy(placements = state.placements.filterKeys { it in remaining }))
         }
+    }
+
+    /** Deletes what has been in Recently Deleted for 30 days. Files from before the app said so have 30 days from [since] on. */
+    suspend fun deleteExpired(since: Long, now: Long = System.currentTimeMillis()) {
+        val state = snapshot()
+        val expired = state.recentlyDeleted.filter { maxOf(state.placement(it.id).trashedAt ?: now, since) < now - KEPT_AFTER_DELETING }
+        if (expired.isNotEmpty()) emptyTrash(expired.mapTo(hashSetOf()) { it.id })
     }
 
     private suspend fun updateFiles(ids: Set<String>, fromTrash: Boolean,

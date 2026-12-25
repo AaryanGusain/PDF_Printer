@@ -200,17 +200,41 @@ class PdfEngine(context: Context) {
             val native = try { previewRenderer(file, info, showMarkup) } catch (_: Exception) { null }
             if (native != null) return native.use { renderPage(it, index, maximum, edits) }
         }
+        return load(file).use { pdf -> drawPage(pdf, index, maximum, edits, showMarkup) }
+    }
+
+    /** Draws a page of an open document, without a file for Android to read it from. */
+    private fun drawPage(pdf: PDDocument, index: Int, maximum: Int, edits: EditablePage?, showMarkup: Boolean = true): Bitmap {
+        val source = pdf.getPage(index)
+        val page = PdfPageLayout(source)
+        val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1f))
+        // PDFBox draws every highlight opaque, which hides the words under it. Those are painted here instead.
+        val highlights = if (showMarkup) source.markupToPaint(index, page) else emptyList()
+        source.annotations = if (showMarkup) source.annotations.filterNot { it.isTextBox() || it.appMarkup() || it.isHighlight() } else emptyList()
+        return com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale).also { bitmap ->
+            paintMarkup(bitmap, highlights)
+            if (edits != null) drawNotePreviews(bitmap, edits)
+        }
+    }
+
+    /** A page of a form the way the saved copy will show it. */
+    internal suspend fun filledPage(file: File, index: Int, fields: Map<String, String>, maximum: Int = 1600): Bitmap {
+        if (fields.isEmpty()) return thumbnail(file, index, maximum)
         return load(file).use { pdf ->
-            val source = pdf.getPage(index)
-            val page = PdfPageLayout(source)
-            val scale = min(3f, maximum.toFloat() / max(page.width, page.height).coerceAtLeast(1f))
-            // PDFBox draws every highlight opaque, which hides the words under it. Those are painted here instead.
-            val highlights = if (showMarkup) source.markupToPaint(index, page) else emptyList()
-            source.annotations = if (showMarkup) source.annotations.filterNot { it.isTextBox() || it.appMarkup() || it.isHighlight() } else emptyList()
-            com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(index, scale).also { bitmap ->
-                paintMarkup(bitmap, highlights)
-                if (edits != null) drawNotePreviews(bitmap, edits)
-            }
+            pdf.fillIn(fields)
+            val page = pdf.getPage(index)
+            val edits = page.editable(index)
+            // The contents of a protected file only leave its protection on the screen, never in a temporary file.
+            if (pdf.isEncrypted) return@use drawPage(pdf, index, maximum, edits)
+            flattenAnnotations(pdf, page, printing = false)
+            for (other in pdf.numberOfPages - 1 downTo 0) if (other != index) pdf.removePage(other)
+            coroutineContext.ensureActive()
+            val folder = library.scratch()
+            try {
+                val copy = File(folder, "filled-page.pdf")
+                pdf.save(copy)
+                openRenderer(copy).use { renderPage(it, 0, maximum, edits) }
+            } finally { folder.deleteRecursively() }
         }
     }
 

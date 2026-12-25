@@ -265,10 +265,11 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         screen("fill", "document" to document(route.document), "canPlace" to form.canPlaceMarks, "page" to form.page,
             "fields" to form.fields.map { field ->
                 json("name" to field.name, "label" to field.label, "value" to field.value, "check" to field.check, "length" to field.maxLength,
-                    "options" to field.options.map { listOf(it.first, it.second).toJson() }.toJson())
+                    "multiline" to field.multiline, "options" to field.options.map { listOf(it.first, it.second).toJson() }.toJson(),
+                    "boxes" to field.boxes.map { json("page" to it.page, "place" to region(it.place), "option" to it.option) }.toJson())
             }.toJson(),
             "values" to JSONObject(form.values), "entries" to JSONObject(form.entries), "typed" to form.typed, "dialog" to form.dialog?.name,
-            "signature" to signature(form.signature), "marks" to form.marks.map(::mark).toJson(),
+            "editing" to form.editing, "signature" to signature(form.signature), "marks" to form.marks.map(::mark).toJson(),
             "pending" to form.pending?.let { json("picture" to picture(it.bitmap), "label" to it.label, "width" to it.width) })
     }
 
@@ -437,7 +438,10 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
     private fun fill(value: JSONObject): FillSession {
         val fields = value.getJSONArray("fields").objects().map { field ->
             FillField(field.getString("name"), field.getString("label"), field.getString("value"), field.getBoolean("check"),
-                field.getJSONArray("options").arrays().map { it.getString(0) to it.getString(1) }, field.getInt("length"))
+                field.getJSONArray("options").arrays().map { it.getString(0) to it.getString(1) }, field.getInt("length"),
+                field.getBoolean("multiline"), field.getJSONArray("boxes").objects().map {
+                    FieldBox(it.getInt("page"), region(it.getJSONObject("place")), it.text("option"))
+                })
         }
         return FillSession(fields, value.getBoolean("canPlace")).apply {
             page = value.getInt("page")
@@ -445,6 +449,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             entries = value.getJSONObject("entries").toMap()
             typed = value.getString("typed")
             dialog = value.text("dialog")?.let(FillDialog::valueOf)
+            editing = value.text("editing")
             signature = signature(value.getJSONObject("signature"))
             marks = value.getJSONArray("marks").objects().map(::mark)
             pending = value.optJSONObject("pending")?.let { PendingMark(checkNotNull(picture(it)), it.getString("label"), it.float("width")) }

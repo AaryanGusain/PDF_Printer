@@ -943,8 +943,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun saveFill(document: OpenDocument, session: FillSession) {
-        val fields = session.fields.filter { session.values[it.name] != it.value }
-            .associate { it.name to session.values.getValue(it.name) }
+        val fields = session.changes
         val marks = session.marks
         perform("Saving filled copy…", {
             val scratch = library.scratch()

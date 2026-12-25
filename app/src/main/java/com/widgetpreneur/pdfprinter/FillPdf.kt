@@ -35,17 +35,11 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
 import kotlin.math.min
 
-data class FillField(
-    val name: String, val label: String, val value: String,
-    val check: Boolean = false, val options: List<Pair<String, String>> = emptyList(),
-    val maxLength: Int = 0,
-)
-
 data class FillMark(val page: Int, val x: Float, val y: Float, val width: Float, val image: Bitmap, val label: String)
 
 /** Text, a date, a checkmark or a signature that still needs its place on the page. */
 internal data class PendingMark(val bitmap: Bitmap, val label: String, val width: Float)
-internal enum class FillDialog { TEXT, FIELDS, SIGNATURE }
+internal enum class FillDialog { TEXT, FIELD, FIELDS, SIGNATURE }
 internal enum class SignatureMode(val label: String) { DRAW("Draw"), TYPE("Type"), IMAGE("Image") }
 
 /** A signature in progress. The screen that asked for it keeps it, because people turn the phone sideways to sign. */
@@ -62,76 +56,87 @@ class FillSession(val fields: List<FillField>, val canPlaceMarks: Boolean) {
     internal var dialog by mutableStateOf<FillDialog?>(null)
     internal var typed by mutableStateOf("")
     internal var entries by mutableStateOf<Map<String, String>>(emptyMap())
+    /** The field whose box was tapped, while its dialog is open. */
+    internal var editing by mutableStateOf<String?>(null)
     internal var signature by mutableStateOf(SignatureDraft())
     var values by mutableStateOf(fields.associate { it.name to it.value })
     var marks by mutableStateOf<List<FillMark>>(emptyList())
     var page by mutableStateOf(0)
-    val dirty get() = marks.isNotEmpty() || fields.any { values[it.name] != it.value }
+    val changes get() = fields.filter { values[it.name] != it.value }.associate { it.name to values.getValue(it.name) }
+    val dirty get() = marks.isNotEmpty() || changes.isNotEmpty()
+
+    /** What the saved copy will show on a page that the original doesn’t. */
+    internal fun changesOn(page: Int): Map<String, String> {
+        val here = fields.filter { field -> field.boxes.any { it.page == page } }.map { it.name }.toSet()
+        return changes.filterKeys { it in here }
+    }
+
+    internal fun edit(field: FillField? = null) {
+        entries = values
+        editing = field?.name
+        dialog = if (field == null) FillDialog.FIELDS else FillDialog.FIELD
+    }
+
+    /** A tap ticks a check box or picks an option, and a second tap takes it back. Everything else needs the keyboard or a list. */
+    internal fun tap(field: FillField, box: FieldBox) {
+        val value = values[field.name]
+        when {
+            field.check -> values = values + (field.name to if (value == "yes") "no" else "yes")
+            box.option != null -> values = values + (field.name to if (value == box.option) NO_OPTION else box.option)
+            else -> edit(field)
+        }
+    }
 }
+
+internal const val NO_OPTION = "Off"
 
 internal fun PdfEngine.readFill(file: File): FillSession = load(file).use { pdf ->
     val permission = pdf.currentAccessPermission
-    val form = pdf.documentCatalog.acroForm
-    val fields = if (!permission.canFillInForm() || form == null) emptyList() else form.fieldTree.mapNotNull { field ->
-        if (field.isReadOnly) return@mapNotNull null
-        val name = field.fullyQualifiedName ?: return@mapNotNull null
-        val label = field.alternateFieldName?.takeIf(String::isNotBlank) ?: field.partialName ?: name
-        val value = field.valueAsString.orEmpty()
-        when (field) {
-            is PDTextField -> FillField(name, label, value, maxLength = field.maxLen.coerceAtLeast(0))
-            is PDCheckBox -> FillField(name, label, if (field.isChecked) "yes" else "no", check = true)
-            is PDChoice -> if (field.isMultiSelect) null else FillField(name, label, field.value.firstOrNull().orEmpty(),
-                options = field.choices())
-            is PDRadioButton -> FillField(name, label, value,
-                options = field.onValues.sorted().map { it to it })
-            else -> null
-        }
-    }
-    FillSession(fields, permission.canModify())
+    FillSession(if (permission.canFillInForm()) pdf.fillableFields() else emptyList(), permission.canModify())
 }
-
-/** The stored code of each option with the label people see. */
-private fun PDChoice.choices() = optionsExportValues.ifEmpty { options }.zip(optionsDisplayValues.ifEmpty { options })
 
 internal suspend fun PdfEngine.saveFill(
     source: File, output: File, fields: Map<String, String>, marks: List<FillMark>,
 ): File = load(source).use { pdf ->
-    val permissions = pdf.currentAccessPermission
-    if (fields.isNotEmpty()) {
-        val form = pdf.documentCatalog.acroForm
-        if (!permissions.canFillInForm() || form == null) throw FileProblem("This PDF doesn’t allow form changes.")
-        if (form.defaultResources == null) form.defaultResources = PDResources()
-        val helvetica = COSName.getPDFName("Helv")
-        if (form.defaultResources.getFont(helvetica) == null) form.defaultResources.put(helvetica, PDType1Font.HELVETICA)
-        if (form.defaultAppearance.isNullOrBlank()) form.defaultAppearance = "/Helv 0 Tf 0 g"
-        // Values are drawn as they are set. The fields are flattened below, so nothing draws them again later.
-        form.setNeedAppearances(false)
-        val unicode by lazy {
-            PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
-                .use { form.defaultResources.add(PDType0Font.load(pdf, it, false)) }
-        }
-        val filled = fields.map { (name, value) ->
-            coroutineContext.ensureActive()
-            val field = form.getField(name)
-            if (field == null || field.isReadOnly) throw FileProblem("A form field is no longer available.")
-            when (field) {
-                is PDCheckBox -> if (value == "yes") field.check() else field.unCheck()
-                is PDTextField -> field.show(pdf, value, { unicode }) { field.value = it }
-                // PDFBox draws whatever a dropdown is set to, so it gets the label. The code is not needed once the field is flattened.
-                is PDComboBox -> field.show(pdf, field.choices().firstOrNull { it.first == value }?.second ?: value, { unicode }) { field.setValue(it) }
-                is PDChoice -> field.show(pdf, value, { unicode }) { field.setValue(it) }
-                is PDRadioButton -> field.value = value
-                else -> throw FileProblem("This PDF contains an unsupported field.")
-            }
-            field
-        }
-        form.flatten(filled, false)
-    }
+    pdf.fillIn(fields)
     pdf.appendFillMarks(marks)
     coroutineContext.ensureActive()
     pdf.save(output)
     check(output, FileKind.PDF)
     output
+}
+
+/** Prints the values into the pages. */
+internal suspend fun PDDocument.fillIn(fields: Map<String, String>) {
+    if (fields.isEmpty()) return
+    val form = documentCatalog.acroForm
+    if (!currentAccessPermission.canFillInForm() || form == null) throw FileProblem("This PDF doesn’t allow form changes.")
+    if (form.defaultResources == null) form.defaultResources = PDResources()
+    val helvetica = COSName.getPDFName("Helv")
+    if (form.defaultResources.getFont(helvetica) == null) form.defaultResources.put(helvetica, PDType1Font.HELVETICA)
+    if (form.defaultAppearance.isNullOrBlank()) form.defaultAppearance = "/Helv 0 Tf 0 g"
+    // Values are drawn as they are set. The fields are flattened below, so nothing draws them again later.
+    form.setNeedAppearances(false)
+    val unicode by lazy {
+        PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
+            .use { form.defaultResources.add(PDType0Font.load(this, it, false)) }
+    }
+    val filled = fields.map { (name, value) ->
+        coroutineContext.ensureActive()
+        val field = form.getField(name)
+        if (field == null || field.isReadOnly) throw FileProblem("A form field is no longer available.")
+        when (field) {
+            is PDCheckBox -> when (value) { "yes" -> field.check(); "no" -> field.unCheck(); else -> field.value = value }
+            is PDTextField -> field.show(this, value, { unicode }) { field.value = it }
+            // PDFBox draws whatever a dropdown is set to, so it gets the label. The code is not needed once the field is flattened.
+            is PDComboBox -> field.show(this, field.choices().firstOrNull { it.first == value }?.second ?: value, { unicode }) { field.setValue(it) }
+            is PDChoice -> field.show(this, value, { unicode }) { field.setValue(it) }
+            is PDRadioButton -> field.value = value
+            else -> throw FileProblem("This PDF contains an unsupported field.")
+        }
+        field
+    }
+    form.flatten(filled, false)
 }
 
 /**

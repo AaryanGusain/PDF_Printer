@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +32,61 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
+/** How far a page is enlarged, and which part of it is in view. */
+internal class PageZoom(scale: Float = 1f) {
+    var scale by mutableFloatStateOf(scale)
+        private set
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+
+    fun set(scale: Float, offset: Offset = Offset.Zero) { this.scale = scale.coerceIn(1f, 4f); this.offset = offset }
+
+    val actions get() = listOf(
+        CustomAccessibilityAction("Zoom in") { set(scale * 1.5f); true },
+        CustomAccessibilityAction("Zoom out") { set(scale / 1.5f); true },
+        CustomAccessibilityAction("Reset zoom") { set(1f); true },
+    )
+
+    companion object {
+        val Saver = Saver<PageZoom, Float>({ it.scale }, { PageZoom(it) })
+    }
+}
+
+/** Enlarges the page inside with two fingers and moves it with one. Goes around the page, which gets [zoomed]. */
+internal fun Modifier.zoomGestures(zoom: PageZoom, page: Bitmap): Modifier = clipToBounds().pointerInput(zoom, page.width, page.height) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var moved = Offset.Zero
+        var moves = false
+        do {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) break
+            val moving = event.changes.count { it.pressed && it.previousPressed }
+            if (moving >= 2 || (moving == 1 && zoom.scale > 1f)) {
+                val pan = event.calculatePan()
+                moved += pan
+                // A finger is never perfectly still. Within the usual slop it is still a tap.
+                if (!moves) moves = moving >= 2 || moved.getDistance() > viewConfiguration.touchSlop
+                if (!moves) continue
+                val previousScale = zoom.scale
+                val nextScale = (previousScale * event.calculateZoom()).coerceIn(1f, 4f)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val pivot = event.calculateCentroid(useCurrent = false) - center
+                val nextOffset = zoom.offset + pan + (pivot - zoom.offset) * (1f - nextScale / previousScale)
+                zoom.set(nextScale, nextOffset.clampToPage(size, page, nextScale))
+                event.changes.filter { it.positionChanged() }.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+internal fun Modifier.zoomed(zoom: PageZoom): Modifier = graphicsLayer {
+    scaleX = zoom.scale
+    scaleY = zoom.scale
+    translationX = zoom.offset.x
+    translationY = zoom.offset.y
+}
+
 @Composable
 internal fun ZoomablePreview(
     preview: Bitmap,
@@ -38,46 +94,16 @@ internal fun ZoomablePreview(
     modifier: Modifier,
     renderDetail: () -> Bitmap,
 ) {
-    var scale by rememberSaveable { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    val detail = if (scale > 1.2f) loadPreview(preview, render = renderDetail).image else null
+    val zoom = rememberSaveable(saver = PageZoom.Saver) { PageZoom() }
+    val detail = if (zoom.scale > 1.2f) loadPreview(preview, render = renderDetail).image else null
 
-    Box(modifier.clipToBounds().pointerInput(preview) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            do {
-                val event = awaitPointerEvent()
-                if (event.changes.any { it.isConsumed }) break
-                val moving = event.changes.count { it.pressed && it.previousPressed }
-                if (moving >= 2 || (moving == 1 && scale > 1f)) {
-                    val previousScale = scale
-                    val nextScale = (previousScale * event.calculateZoom()).coerceIn(1f, 4f)
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val pivot = event.calculateCentroid(useCurrent = false) - center
-                    val pan = event.calculatePan()
-                    val nextOffset = offset + pan + (pivot - offset) * (1f - nextScale / previousScale)
-                    offset = nextOffset.clampToPage(size, preview, nextScale)
-                    scale = nextScale
-                    event.changes.filter { it.positionChanged() }.forEach { it.consume() }
-                }
-            } while (event.changes.any { it.pressed })
-        }
-    }) {
+    Box(modifier.zoomGestures(zoom, preview)) {
         Image((detail ?: preview).asImageBitmap(), description, Modifier.fillMaxSize()
             .semantics {
-                stateDescription = "${(scale * 100).roundToInt()}% zoom"
-                customActions = listOf(
-                    CustomAccessibilityAction("Zoom in") { scale = (scale * 1.5f).coerceAtMost(4f); offset = Offset.Zero; true },
-                    CustomAccessibilityAction("Zoom out") { scale = (scale / 1.5f).coerceAtLeast(1f); offset = Offset.Zero; true },
-                    CustomAccessibilityAction("Reset zoom") { scale = 1f; offset = Offset.Zero; true },
-                )
+                stateDescription = "${(zoom.scale * 100).roundToInt()}% zoom"
+                customActions = zoom.actions
             }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            }, contentScale = ContentScale.Fit)
+            .zoomed(zoom), contentScale = ContentScale.Fit)
     }
 }
 

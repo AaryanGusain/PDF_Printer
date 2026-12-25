@@ -1,0 +1,114 @@
+package com.widgetpreneur.pdfprinter
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import java.io.File
+import java.util.UUID
+
+/** Opens the real app with its tools unlocked and leaves the phone the way it was. */
+abstract class WorkspaceTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    protected val app: Application = ApplicationProvider.getApplicationContext()
+    internal val library = DocumentLibrary(app)
+    internal val engine = PdfEngine(app)
+    internal val work = library.scratch()
+    protected val tag = "Test " + UUID.randomUUID().toString().take(8)
+    private val access = app.getSharedPreferences("access", 0)
+    private val workspace = app.getSharedPreferences("workspace", 0)
+    private var previousAccess: Boolean? = null
+    private var previousState = mapOf<String, String?>()
+    protected var previousIds = setOf<String>()
+    private lateinit var launched: ActivityScenario<MainActivity>
+
+    @Before fun unlock() = runBlocking {
+        previousAccess = access.all["preview_unlocked"] as? Boolean
+        previousState = listOf("recents", "conversions", "pdf_reading_positions").associateWith { workspace.getString(it, null) }
+        previousIds = library.files().map { it.id }.toSet()
+        access.edit().putBoolean("preview_unlocked", true).commit()
+        Unit
+    }
+
+    @After fun restore() = runBlocking {
+        access.edit().apply { previousAccess?.let { putBoolean("preview_unlocked", it) } ?: remove("preview_unlocked") }.commit()
+        workspace.edit().apply { previousState.forEach { (key, value) -> putString(key, value) } }.commit()
+        newFiles().forEach { library.delete(it.id) }
+        work.deleteRecursively()
+        Unit
+    }
+
+    internal val model: WorkspaceModel get() {
+        lateinit var found: WorkspaceModel
+        launched.onActivity { found = ViewModelProvider(it as ComponentActivity)[WorkspaceModel::class.java] }
+        return found
+    }
+
+    protected fun home(steps: () -> Unit) = ActivityScenario.launch(MainActivity::class.java).use {
+        launched = it
+        visible("Scan document").assertExists()
+        steps()
+    }
+
+    protected fun onUi(action: () -> Unit) { launched.onActivity { action() }; compose.waitForIdle() }
+
+    /** Opens a screen in the way its button does and waits for it. */
+    internal inline fun <reified T : Route> open(crossinline start: WorkspaceModel.() -> Unit): T {
+        val model = model
+        onUi { model.start() }
+        return arrived()
+    }
+
+    internal inline fun <reified T : Route> arrived(): T {
+        val model = model
+        compose.waitUntil(60_000) { model.route is T || model.error != null }
+        model.error?.let { throw AssertionError("The app says: $it") }
+        compose.waitForIdle()
+        return model.route as T
+    }
+
+    protected fun visible(text: String, substring: Boolean = false): SemanticsNodeInteraction {
+        compose.waitUntil(60_000) { compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onAllNodesWithText(text, substring).onFirst()
+    }
+
+    protected fun described(description: String): SemanticsNodeInteraction {
+        compose.waitUntil(60_000) { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onAllNodesWithContentDescription(description).onFirst()
+    }
+
+    internal fun newFiles() = runBlocking { library.files().filter { it.id !in previousIds } }
+
+    internal fun stored(file: File, pages: Int): OpenDocument = runBlocking {
+        library.add(listOf(file)).single().let { OpenDocument(it.file, FileKind.PDF, pages, it.id) }
+    }
+
+    internal fun read(file: File): String = engine.load(file).use { PDFTextStripper().getText(it) }
+
+    protected fun asset(name: String): File = work.resolve(name).also { file ->
+        InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input -> file.outputStream().use(input::copyTo) }
+    }
+}
+
+/** How much of a part of a picture is ink, from 0 to 1. The place is a part of the whole picture. */
+internal fun Bitmap.ink(place: PageRegion, dark: Int = 110): Float {
+    var count = 0
+    var all = 0
+    for (x in (place.left * width).toInt() until (place.right * width).toInt()) for (y in (place.top * height).toInt() until (place.bottom * height).toInt()) {
+        val color = getPixel(x, y)
+        all++
+        if (Color.red(color) < dark && Color.green(color) < dark && Color.blue(color) < dark) count++
+    }
+    return count / all.coerceAtLeast(1).toFloat()
+}

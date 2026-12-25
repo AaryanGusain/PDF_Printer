@@ -12,7 +12,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,9 +30,12 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -37,11 +44,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +67,11 @@ private fun textMark(value: String, label: String) = formTextBitmap(value).let {
 fun FillSignScreen(document: OpenDocument, session: FillSession, model: WorkspaceModel) {
     val pending = session.pending
     val currentPage = session.page
-    val preview = loadPreview(document.file, currentPage) { model.engine.thumbnail(document.file, currentPage) }
+    val preview = formPage(document, currentPage, session.changesOn(currentPage), model)
+    val zoom = rememberSaveable(currentPage, saver = PageZoom.Saver) { PageZoom() }
+    val boxes = remember(session.fields, currentPage) {
+        session.fields.flatMap { field -> field.boxes.filter { it.page == currentPage }.map { field to it } }
+    }
 
     fun place(x: Float, y: Float) {
         val ink = session.pending ?: return
@@ -68,7 +84,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             Column(Modifier.weight(1f)) {
                 Text("Page ${currentPage + 1} of ${document.pages}", fontWeight = FontWeight.Bold)
                 Text(pending?.let { "Tap the page to place ${it.label.lowercase()}." }
-                    ?: "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
+                    ?: if (boxes.isNotEmpty()) "Tap a shaded box to fill it in. Pinch to zoom." else "Choose a tool to fill this document.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { session.page-- }, enabled = currentPage > 0) {
@@ -79,18 +95,19 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             }
         }
     }, page = { room ->
+        val image = preview.image
         BoxWithConstraints(room
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(8.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(8.dp)
+            .then(if (image == null) Modifier else Modifier.zoomGestures(zoom, image)),
             contentAlignment = Alignment.Center) {
-            val image = preview.image
             if (image == null) PreviewStatus(preview)
             else {
                 val ratio = image.width.toFloat() / image.height
                 val w = minOf(maxWidth, maxHeight * ratio)
                 val h = w / ratio
-                Box(Modifier.size(w, h).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                Box(Modifier.zoomed(zoom).size(w, h).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     .semantics {
-                        if (pending != null) customActions = listOf(CustomAccessibilityAction("Place in center") {
+                        customActions = if (pending == null) zoom.actions else listOf(CustomAccessibilityAction("Place in center") {
                             place(.5f, .5f)
                             true
                         })
@@ -106,6 +123,10 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
                             Modifier.offset(bounds.left.dp, bounds.top.dp).size(bounds.width().dp, bounds.height().dp),
                             contentScale = ContentScale.FillBounds)
                     }
+                    boxes.forEach { (field, box) ->
+                        val place = Modifier.offset(w * box.place.left, h * box.place.top).size(w * box.place.width, h * box.place.height)
+                        FormBox(field, box, session, place, enabled = pending == null)
+                    }
                 }
             }
         }
@@ -120,8 +141,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             if (session.fields.isNotEmpty()) {
                 ActionRow("Form fields", "${session.fields.count { session.values[it.name] != it.value }} updated",
                     Icons.Rounded.ListAlt, tone = ActionTone.MINT) {
-                    session.entries = session.values
-                    session.dialog = FillDialog.FIELDS
+                    session.edit()
                 }
             }
             if (session.canPlaceMarks) {
@@ -158,13 +178,47 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             session.pending = textMark(value, "Text")
             close()
         }
-        FillDialog.FIELDS -> FillFieldsDialog(session, close)
+        FillDialog.FIELD, FillDialog.FIELDS -> FillFieldsDialog(session, close)
         FillDialog.SIGNATURE -> SignatureDialog(session.signature, close) { image ->
             session.pending = PendingMark(image, "Signature", .27f)
             close()
         }
         null -> Unit
     }
+}
+
+/** The page with everything filled in so far. While a new picture is drawn the last one stays, so that the page never blinks. */
+@Composable
+private fun formPage(document: OpenDocument, page: Int, values: Map<String, String>, model: WorkspaceModel): PreviewBitmap {
+    var shown by remember(document.file, page) { mutableStateOf(PreviewBitmap()) }
+    LaunchedEffect(document.file, page, values) {
+        try {
+            shown = PreviewBitmap(withContext(Dispatchers.IO) { model.engine.filledPage(document.file, page, values) })
+        } catch (canceled: CancellationException) {
+            throw canceled
+        } catch (failure: Exception) {
+            if (shown.image == null) shown = PreviewBitmap(missing = true)
+            else model.error = (failure as? FileProblem)?.message ?: "Couldn’t show this entry on the page."
+        }
+    }
+    return shown
+}
+
+// The page is white in dark mode too.
+private val fillable = Color(0xFF4B3BD6)
+
+@Composable
+private fun FormBox(field: FillField, box: FieldBox, session: FillSession, place: Modifier, enabled: Boolean) {
+    val value = session.values[field.name].orEmpty()
+    val option = field.options.firstOrNull { it.first == box.option }?.second
+    val action = when {
+        field.check -> Modifier.toggleable(value == "yes", enabled, Role.Checkbox) { session.tap(field, box) }
+        option != null -> Modifier.selectable(value == box.option, enabled, Role.RadioButton) { session.tap(field, box) }
+        else -> Modifier.clickable(enabled, onClickLabel = "Fill in", role = Role.Button) { session.tap(field, box) }
+            .semantics { stateDescription = (field.options.firstOrNull { it.first == value }?.second ?: value).ifBlank { "Empty" } }
+    }
+    Box(place.background(fillable.copy(alpha = .1f)).border(.5.dp, fillable.copy(alpha = .35f)).then(if (enabled) action else Modifier)
+        .semantics { contentDescription = listOfNotNull(field.label, option).joinToString(", ") })
 }
 
 /** Typed or drawn work is only given up with Cancel, not by a touch beside the dialog. */
@@ -189,41 +243,64 @@ private fun FillTextDialog(session: FillSession, onDismiss: () -> Unit, place: (
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
+/** One field when its box was tapped, otherwise all of them. */
 @Composable
 private fun FillFieldsDialog(session: FillSession, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, properties = keepOpen, title = { Text("Form fields") },
+    val single = session.fields.takeIf { session.dialog == FillDialog.FIELD }?.firstOrNull { it.name == session.editing }
+    val pages = remember(session.fields) { session.fields.groupBy { it.page } }
+    AlertDialog(onDismissRequest = onDismiss, properties = keepOpen, title = { Text(if (single == null) "Form fields" else "Fill in") },
         text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                session.fields.forEach { field ->
-                    val value = session.entries[field.name].orEmpty()
-                    fun update(newValue: String) { session.entries = session.entries + (field.name to newValue) }
-                    when {
-                        field.check -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(value == "yes", { update(if (it) "yes" else "no") })
-                            Text(field.label)
-                        }
-                        field.options.isNotEmpty() -> {
-                            var expanded by remember(field.name) { mutableStateOf(false) }
-                            Text(field.label, fontWeight = FontWeight.SemiBold)
-                            Box {
-                                OutlinedButton(onClick = { expanded = true }) {
-                                    Text(field.options.firstOrNull { it.first == value }?.second ?: "Choose an option")
-                                }
-                                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                                    field.options.forEach { (key, label) ->
-                                        DropdownMenuItem(text = { Text(label) }, onClick = { update(key); expanded = false })
-                                    }
-                                }
-                            }
-                        }
-                        else -> OutlinedTextField(value, { update(it.take(field.maxLength.takeIf { n -> n > 0 } ?: 4000)) },
-                            label = { Text(field.label) }, modifier = Modifier.fillMaxWidth())
+            if (single != null) Column(Modifier.verticalScroll(rememberScrollState())) { FieldEntry(single, session, focused = true) }
+            else LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                pages.forEach { (page, fields) ->
+                    if (pages.size > 1) item { Text("Page ${page + 1}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+                    items(fields, key = { it.name }) { FieldEntry(it, session) }
+                }
+            }
+        }, confirmButton = {
+            TextButton(onClick = { session.values = session.entries; onDismiss() }) { Text(if (single == null) "Apply fields" else "Apply") }
+        }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun FieldEntry(field: FillField, session: FillSession, focused: Boolean = false) {
+    val value = session.entries[field.name].orEmpty()
+    fun update(newValue: String) { session.entries = session.entries + (field.name to newValue) }
+    when {
+        field.check -> CheckRow(field.label, value == "yes") { update(if (it) "yes" else "no") }
+        field.options.isNotEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            var expanded by remember { mutableStateOf(false) }
+            Text(field.label, fontWeight = FontWeight.SemiBold)
+            Box {
+                OutlinedButton(onClick = { expanded = true }) {
+                    Text(field.options.firstOrNull { it.first == value }?.second ?: "Choose an option")
+                }
+                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    field.options.forEach { (key, label) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { update(key); expanded = false })
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { session.values = session.entries; onDismiss() }) { Text("Apply fields") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        }
+        // Labels taken from the page can be long, and one inside the text box would be cut off.
+        else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val focus = remember { FocusRequester() }
+            Text(field.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
+            OutlinedTextField(value, { update(it.take(field.maxLength.takeIf { n -> n > 0 } ?: 4000)) },
+                Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = field.label }, singleLine = !field.multiline)
+            if (focused) LaunchedEffect(Unit) { focus.requestFocus() }
+        }
+    }
+}
+
+/** A check box whose words can be tapped too. */
+@Composable
+internal fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label)
+    }
 }
 
 @Composable
@@ -302,10 +379,7 @@ internal fun SignatureDialog(draft: SignatureDraft, onDismiss: () -> Unit, onUse
                     }
                 }
                 if (reusable != null) TextButton(onClick = { onUse(reusable) }) { Text("Use saved signature") }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(draft.reuse, { draft.reuse = it })
-                    Text("Save for reuse on this device")
-                }
+                CheckRow("Save for reuse on this device", draft.reuse) { draft.reuse = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }, confirmButton = {

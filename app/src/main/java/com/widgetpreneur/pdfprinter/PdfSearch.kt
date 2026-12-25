@@ -102,6 +102,15 @@ internal suspend fun PdfEngine.indexPdf(
     return PdfTextIndex(native, allowed)
 }
 
+/** The words printed on one page, line by line. */
+internal fun com.tom_roush.pdfbox.pdmodel.PDDocument.printedWords(page: Int): List<List<PdfWord>> {
+    val reader = SearchTextReader(numberOfPages) {}
+    reader.startPage = page + 1
+    reader.endPage = page + 1
+    writeTextTo(reader)
+    return reader.pages[page]
+}
+
 private fun com.tom_roush.pdfbox.pdmodel.PDDocument.writeTextTo(reader: PDFTextStripper) {
     reader.writeText(this, object : java.io.Writer() {
         override fun write(buffer: CharArray, offset: Int, length: Int) = Unit

@@ -8,6 +8,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** Sheets that are wider than the paper. */
 @RunWith(AndroidJUnit4::class)
@@ -48,6 +50,35 @@ class WideSheetTest : WorkspaceTest() {
         for (month in 1..40) assertTrue("Month$month", pages.any { "Month${month}X" in it })
         for (shop in 1..70) assertEquals("Shop $shop is on one page of each strip", pages.count { "Shop1X" in it }, pages.count { "Shop${shop}X" in it })
         assertTrue("Few strips: ${pages.count { "Shop1X" in it }}", pages.count { "Shop1X" in it } <= 3)
+    }
+
+    /** An Excel file whose author chose “Fit all columns on one page” and two rows to repeat at the top. */
+    private fun preparedSheet(): File = work.resolve("$tag Prepared.xlsx").also { file ->
+        fun rels(type: String, target: String) = "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/$type\" Target=\"$target\"/></Relationships>"
+        fun row(number: Int, cells: List<String>) = "<row r=\"$number\">" + cells.mapIndexed { i, text ->
+            "<c r=\"${if (i < 26) "" else ('A' + i / 26 - 1).toString()}${'A' + i % 26}$number\" t=\"inlineStr\"><is><t>$text</t></is></c>"
+        }.joinToString("") + "</row>"
+        val rows = listOf(row(1, listOf("Turnover")), row(2, listOf("Shop") + (1..40).map { "Month${it}X" })) +
+            (3..150).map { number -> row(number, listOf("Shop${number}X") + (1..40).map { "${1000 + number * it}.25" }) }
+        ZipOutputStream(file.outputStream()).use { zip ->
+            for ((name, text) in mapOf(
+                "_rels/.rels" to rels("officeDocument", "xl/workbook.xml"),
+                "xl/workbook.xml" to """<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Year" sheetId="1" r:id="rId1"/></sheets>
+                    <definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Year!${'$'}1:${'$'}2</definedName></definedNames></workbook>""",
+                "xl/_rels/workbook.xml.rels" to rels("worksheet", "worksheets/sheet1.xml"),
+                "xl/worksheets/sheet1.xml" to "<worksheet><sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetData>${rows.joinToString("")}</sheetData><pageSetup orientation=\"landscape\" fitToHeight=\"0\"/></worksheet>",
+            )) { zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry() }
+        }
+    }
+
+    @Test fun whatTheAuthorOfASheetChoseForPrintingIsFollowed() {
+        val pages = convert(preparedSheet())
+        assertTrue("More than one page, to see what is repeated", pages.size > 1)
+        for ((landscape, text) in pages) {
+            assertTrue(landscape)
+            assertTrue("All columns and both title rows on every page: $text", "Turnover" in text && "Shop\\b".toRegex() in text && "Month1X" in text && "Month40X" in text)
+        }
+        for (shop in 3..150) assertEquals("Shop $shop", 1, pages.count { "Shop${shop}X" in it.second })
     }
 
     @Test fun theUserCanAskForAllColumnsOnOnePage() {

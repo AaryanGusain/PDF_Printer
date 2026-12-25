@@ -1589,6 +1589,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 error = problem.message
             } catch (_: Exception) {
                 error = "Couldn’t complete this action. Check the file and available storage."
+            } catch (_: OutOfMemoryError) {
+                // What the failed work held is free again, so the app and everything that is open can carry on.
+                error = "Your phone doesn’t have enough free memory for this. Try again with fewer or smaller files."
             } finally {
                 workMessage = null
                 job = null

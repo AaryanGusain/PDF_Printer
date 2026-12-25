@@ -510,6 +510,19 @@ class LostWorkTest {
         }
     }
 
+    @Test fun runningOutOfMemoryIsReportedAndKeepsTheOpenWork() {
+        val heavy = object : AbstractList<File>() {
+            override val size get() = 2
+            override fun get(index: Int): File = throw OutOfMemoryError("Too large for this test")
+        }
+        home { model ->
+            onUi { model().push(Route.CreateTextPdf(TextPdfDraft(initialName = tag))); model().merge(PdfMergeDraft(initial = heavy)) }
+            compose.waitUntil(20_000) { model().error != null }
+            assertTrue(model().error.orEmpty(), "memory" in model().error.orEmpty())
+            assertTrue(model().route is Route.CreateTextPdf)
+        }
+    }
+
     @Test fun aRestartedPrintJobLeavesFailed() {
         val failed = PrintHistoryEntry("local", "system", "Test", 1, 100L, PrintJobInfo.STATE_FAILED)
         assertEquals("Printing", refreshPrintHistory(listOf(failed), mapOf("system" to PrintJobInfo.STATE_STARTED), 60_000L).single().statusLabel)

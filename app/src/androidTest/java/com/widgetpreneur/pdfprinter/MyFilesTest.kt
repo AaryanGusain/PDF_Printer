@@ -68,4 +68,20 @@ class MyFilesTest : WorkspaceTest() {
         }
     }
 
+    @Test fun aNewFolderIsShownAlsoAfterASearch() = home {
+        files(2)
+        openFiles()
+        compose.onNode(hasSetTextAction()).performTextInput("$tag 11")
+        visible("New folder").performClick()
+        compose.onAllNodesWithText("Folder name").onLast().performTextInput("$tag folder")
+        visible("Create").performClick()
+        try {
+            visible("0 files").assertIsDisplayed()
+            visible("$tag 10")
+            compose.onNode(hasSetTextAction()).performTextInput("$tag 11")
+            compose.waitUntil(patience) { compose.onAllNodesWithText("$tag 10").fetchSemanticsNodes().isEmpty() }
+            described("Clear search").performClick()
+            visible("$tag 10").assertIsDisplayed()
+        } finally { runBlocking { library.snapshot().folders.filter { it.name.startsWith(tag) }.forEach { library.deleteFolder(it.id) } } }
+    }
 }

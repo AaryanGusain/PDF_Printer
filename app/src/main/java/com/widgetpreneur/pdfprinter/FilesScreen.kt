@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
@@ -69,6 +70,9 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             item("search") {
                 OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Search files") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = if (query.isEmpty()) null else { {
+                        IconButton(onClick = { query = ""; selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear search") }
+                    } },
                     shape = RoundedCornerShape(16.dp))
             }
             item("filters") {
@@ -199,6 +203,8 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
         NameDialog("New folder", "Folder name", "", if (ids.isEmpty()) "Create" else "Create and move",
             close = { newFolder = false; moving = emptySet() }) {
             model.createFolder(it, ids)
+            // A search would hide the new folder.
+            query = ""
             reset()
         }
     } else if (moving.isNotEmpty()) {

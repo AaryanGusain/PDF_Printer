@@ -160,6 +160,12 @@ class ChangeTextTest : WorkspaceTest() {
 
     private fun SemanticsNodeInteraction.tapAt(place: PagePoint) = performTouchInput { click(Offset(width * place.x, height * place.y)) }
 
+    /** The button waits until the page is drawn with the change. */
+    private fun saveCopy() {
+        compose.waitUntil(patience) { compose.onAllNodes(hasText("Save edited copy") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        visible("Save edited copy").performClick()
+    }
+
     @Test fun aTapOnALineInEditPdfOpensItForChanging() {
         val source = pdf("$tag Offer", pages = 2) { line(100f, 600f, "Price 100", size = 20f) }
         val document = stored(source, 2)
@@ -171,7 +177,7 @@ class ChangeTextTest : WorkspaceTest() {
             visible("Edit existing text").assertIsDisplayed()
             compose.onNode(hasSetTextAction()).performTextReplacement("Price 250")
             visible("Apply").performClick()
-            visible("Save edited copy").performClick()
+            saveCopy()
             compose.waitUntil(60_000) { model.route is Route.Detail }
             val saved = arrived<Route.Detail>().document.file
             assertEquals(listOf("Price 100", "Price 250"), read(saved).trim().lines().map(String::trim).filter(String::isNotEmpty))
@@ -193,9 +199,7 @@ class ChangeTextTest : WorkspaceTest() {
             onUi { content.session.edit(lines(content.document.file).single()) }
             compose.onNode(hasSetTextAction()).performTextReplacement("Price 250")
             visible("Apply").performClick()
-            // The button waits until the page is drawn with the change.
-            compose.waitUntil(30_000) { compose.onAllNodes(hasText("Save edited copy") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            visible("Save edited copy").performClick()
+            saveCopy()
             compose.waitUntil(60_000) { model.route is Route.Detail }
             val text = read(arrived<Route.Detail>().document.file)
             assertTrue(text, "Price 250" in text && "Approved" in text && "Price 100" !in text)

@@ -38,7 +38,12 @@ class EditorPageTest : WorkspaceTest() {
                 "Redact PDF" to { menu("Redact PDF") },
             )
             for ((title, start) in editors) {
-                steps(title) { start(); visible(title).assertIsDisplayed(); compose.waitForIdle() }
+                steps(title) {
+                    start()
+                    // The editor opens in the background, and the PDF has buttons with the same names.
+                    compose.waitUntil(patience) { model.route !is Route.Detail }
+                    visible(title).assertIsDisplayed()
+                }
                 onUi { model.pop() }
                 visible("Page 5 of 6").assertIsDisplayed()
             }

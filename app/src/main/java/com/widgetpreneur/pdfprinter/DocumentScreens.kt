@@ -1,7 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
 import android.graphics.Bitmap
-import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,10 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -197,28 +193,16 @@ fun loadPreview(vararg keys: Any?, dispatcher: CoroutineDispatcher = Dispatchers
 @Composable
 fun DocumentScreen(
     document: OpenDocument, model: WorkspaceModel, share: (List<File>) -> Unit,
-    reader: PdfReaderState, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList(), filesOnly: Boolean = false,
-    deleteScan: (() -> Unit)? = null,
+    reader: PdfReaderState, officeNotes: List<String> = emptyList(), filesOnly: Boolean = false, saved: @Composable () -> Unit = {},
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.4f
     var showNotes by remember(document.file) { mutableStateOf(false) }
     val page = rememberPdfPage(reader) { model.rememberPdfPage(document, it) }
     Column(Modifier.fillMaxSize()) {
+        saved()
         if (officeNotes.isNotEmpty()) {
             TextButton(onClick = { showNotes = true }, modifier = Modifier.padding(horizontal = 13.dp)) {
                 Text("Review conversion notes")
-            }
-        }
-        reduction?.let {
-            val context = LocalContext.current
-            val before = Formatter.formatFileSize(context, it.before)
-            val after = Formatter.formatFileSize(context, it.after)
-            val saved = Formatter.formatFileSize(context, it.before - it.after)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 6.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("Saved a smaller copy", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                Text("$before → $after · $saved saved", color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.bodyMedium)
             }
         }
         key(document.file) {
@@ -279,12 +263,6 @@ fun DocumentScreen(
             if (documentLabel != null) {
                 Text(documentLabel, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-            }
-            if (deleteScan != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    Text("Saved to My Files", style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = deleteScan) { Text("Delete scan") }
-                }
             }
             if (document.id == null) {
                 PrimaryAction("Save PDF", icon = Icons.Rounded.Save) { model.saveScan(document) }

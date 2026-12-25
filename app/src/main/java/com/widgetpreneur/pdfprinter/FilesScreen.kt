@@ -181,13 +181,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
     }
 
     naming?.let { request ->
-        var name by remember(request) { mutableStateOf(request.initial) }
-        AlertDialog(onDismissRequest = { naming = null }, title = { Text(request.title) },
-            text = { OutlinedTextField(name, { name = it.take(200) }, label = { Text(request.label) }, singleLine = true) },
-            confirmButton = { TextButton(enabled = cleanName(name).isNotBlank(), onClick = {
-                request.save(name); naming = null
-            }) { Text(request.button) } },
-            dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } })
+        NameDialog(request.title, request.label, request.initial, request.button, close = { naming = null }, save = request.save)
     }
     removingFolder?.let { entry ->
         AlertDialog(onDismissRequest = { removingFolder = null }, title = { Text("Remove folder?") },

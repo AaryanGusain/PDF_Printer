@@ -83,6 +83,17 @@ data class OpenDocument(val file: File, val kind: FileKind, val pages: Int, val 
 }
 data class ImageInput(val file: File, val title: String)
 
+/** A file that was just made, with what people want to know about the one it was made from. */
+enum class SavedFile(val detail: String? = null) {
+    /** From the camera or a scanner, so it can still turn out to be unwanted. */
+    SCAN,
+    NEW,
+    COPY("The original is unchanged."),
+    MERGED("The original files are unchanged."),
+    PROTECTED("The original is still without a password."),
+    NEW_PASSWORD("The original still has its old password."),
+}
+
 sealed interface Route {
     data class Sources(val mode: SourceMode, val destinationFolder: String? = null) : Route
     data class SavedSource(val mode: SourceMode) : Route
@@ -94,8 +105,8 @@ sealed interface Route {
         val reduction: PdfSizeReduction? = null,
         val officeNotes: List<String> = emptyList(),
         val reader: PdfReaderState = PdfReaderState(),
-        /** Just made with the camera or a scanner, so it can still turn out to be unwanted. */
-        val scan: Boolean = false,
+        /** Set while the screen says that this file was just saved. */
+        val saved: SavedFile? = null,
     ) : Route
     data class Edit(val document: OpenDocument, val session: EditorState) : Route
     data class UnlockPdf(val item: LibraryFile, val mode: SourceMode = SourceMode.OPEN, val owner: Boolean = false) : Route {
@@ -114,6 +125,7 @@ sealed interface Route {
         val item: LibraryFile,
         val recognizedPages: Int? = null,
         val sourceMode: SourceMode = SourceMode.OPEN,
+        val saved: SavedFile? = null,
     ) : Route
     data class Exported(val files: List<LibraryFile>) : Route
     data object Scan : Route
@@ -128,7 +140,7 @@ sealed interface Route {
 }
 
 internal fun Route.availableInMyFiles(): Boolean = when (this) {
-    is Route.Detail -> document.id != null || scan
+    is Route.Detail -> document.id != null || saved == SavedFile.SCAN
     is Route.UnlockPdf -> mode == SourceMode.OPEN && !owner
     is Route.Find -> document.id != null
     is Route.EditableResult -> sourceMode == SourceMode.OPEN
@@ -321,7 +333,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
     var saveConfirmation by mutableStateOf(0L)
-    var saveConfirmationMessage = "Copy saved to Files"
+    var saveConfirmationMessage = ""
         private set
     val busy: String?
         get() = workMessage ?: "Preparing shared files…".takeIf {
@@ -635,7 +647,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         rememberOpened(scan.id)
         if (scan.id == null) error = "Couldn’t save this scan to My Files. Free some storage on your phone, then select Save PDF."
         if (!hasPremiumAccess) showingSavedFiles = true
-        routes.add(detail(scan).copy(scan = true))
+        routes.add(detail(scan).copy(saved = SavedFile.SCAN))
     }
 
     fun deleteScan(scan: Route.Detail) {
@@ -699,12 +711,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val count = engine.check(result, FileKind.PDF)
                 val stored = if (shareId == null) library.add(listOf(result)).single()
                 else library.add(listOf(result), shareId).single()
-                Outcome.Open(OpenDocument(stored.file, FileKind.PDF, count, stored.id), editor = null)
+                OpenDocument(stored.file, FileKind.PDF, count, stored.id)
             } finally { scratch.deleteRecursively() }
-        }) { output ->
+        }) { document ->
             pop()
-            rememberConversion(listOfNotNull(output.document.id))
-            complete(output)
+            rememberConversion(listOfNotNull(document.id))
+            openSaved(document, SavedFile.NEW)
         }
     }
 
@@ -715,7 +727,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }) { saved ->
             val current = route as? Route.Detail
             if (current?.document == document) {
-                routes[routes.lastIndex] = current.copy(document = saved)
+                routes[routes.lastIndex] = current.copy(document = saved, saved = current.saved ?: SavedFile.NEW)
                 rememberPdfPage(saved, current.reader.page)
             }
             rememberOpened(saved.id)
@@ -745,9 +757,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { document ->
             draft.markSaved()
-            rememberOpened(document.id)
-            if (draft.print || labels) push(Route.PreparePrint(PrintSetup(listOf(document.file), document.pages, document.title)))
-            else push(detail(document))
+            if (draft.print || labels) {
+                rememberOpened(document.id)
+                push(Route.PreparePrint(PrintSetup(listOf(document.file), document.pages, document.title)))
+                confirmSaved("Saved to My Files as “${document.file.name}”")
+            } else openSaved(document, SavedFile.NEW)
         }
     }
 
@@ -821,12 +835,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val suffix = if (document.security == null) " Protected.pdf" else " New Password.pdf"
                 val target = File(folder, cleanName(document.title, 148) + suffix)
                 engine.saveProtectedCopy(document.file, target, password)
-                library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single()
+                openWith(library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single(), password)
             } finally { folder.deleteRecursively() }
         }) { saved ->
             pop()
-            rememberOpened(saved.id)
-            push(Route.UnlockPdf(saved))
+            openSaved(saved, if (document.security == null) SavedFile.PROTECTED else SavedFile.NEW_PASSWORD)
         }
     }
 
@@ -838,16 +851,21 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 val target = File(folder, cleanName(document.title, 148) + " Redacted.pdf")
                 engine.saveRedactedCopy(document.file, target, marks)
                 val password = engine.passwordFor(document.file)
-                val encrypted = document.security?.protected == true && !password.isNullOrEmpty()
                 val saved = library.add(listOf(target), destinationFolder = document.id?.let { libraryState.placement(it).folderId }).single()
-                saved to encrypted
+                if (document.security?.protected == true && !password.isNullOrEmpty()) openWith(saved, password)
+                else OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)
             } finally { folder.deleteRecursively() }
-        }) { (saved, encrypted) ->
-            routes.removeAt(routes.lastIndex)
-            rememberOpened(saved.id)
-            if (encrypted) push(Route.UnlockPdf(saved))
-            else push(detail(OpenDocument(saved.file, FileKind.PDF, document.pages, saved.id)))
+        }) { saved ->
+            pop()
+            openSaved(saved, SavedFile.COPY)
         }
+    }
+
+    /** Opens a copy with the password it was just given, so that nobody has to type it again at once. */
+    private fun openWith(saved: LibraryFile, password: String): OpenDocument {
+        val access = engine.pdfAccess(saved.file, password)
+        engine.rememberPassword(saved.file, password)
+        return OpenDocument(saved.file, FileKind.PDF, access.pages, saved.id, access)
     }
 
     /** Says which of the file’s rules stops a tool. */
@@ -912,8 +930,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { document ->
             pop()
-            rememberOpened(document.id)
-            push(detail(document))
+            openSaved(document, SavedFile.COPY)
         }
     }
 
@@ -944,8 +961,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
-            rememberOpened(saved.id)
-            push(detail(saved))
+            openSaved(saved, SavedFile.COPY)
         }
     }
 
@@ -969,8 +985,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 keepCopy(document, engine.makeSearchable(document.file, output, index))
             } finally { scratch.deleteRecursively() }
         }) { saved ->
-            rememberOpened(saved.id)
-            push(detail(saved))
+            openSaved(saved, SavedFile.COPY)
         }
     }
 
@@ -985,8 +1000,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             pop()
-            rememberOpened(saved.id)
-            push(detail(saved))
+            openSaved(saved, SavedFile.COPY)
         }
     }
 
@@ -996,7 +1010,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             try {
                 val output = File(scratch, cleanName(document.title, 160) + "." + format.extension)
                 val recognized = engine.exportEditable(document.file, output, format)
-                Route.EditableResult(library.add(listOf(output)).single(), recognized)
+                Route.EditableResult(library.add(listOf(output)).single(), recognized, saved = SavedFile.COPY)
             } finally { scratch.deleteRecursively() }
         }) { result ->
             rememberConversion(listOf(result.item.id))
@@ -1023,8 +1037,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { saved ->
             session.lastSaved = pages
-            rememberOpened(saved.id)
-            push(detail(saved))
+            openSaved(saved, SavedFile.COPY)
         }
     }
 
@@ -1047,8 +1060,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { document ->
             pop()
-            rememberOpened(document.id)
-            push(detail(document))
+            openSaved(document, SavedFile.MERGED)
         }
     }
 
@@ -1066,8 +1078,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) { result ->
             pop()
-            rememberOpened(result.id)
-            push(detail(result))
+            openSaved(result, SavedFile.COPY)
         }
     }
 
@@ -1081,6 +1092,31 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun rename(item: LibraryFile, name: String) = perform("Renaming file…", { library.rename(item.id, name) }) {}
+
+    /** Gives the file on the screen another name and keeps it open. */
+    fun renameOpen(id: String, file: File, name: String) {
+        val password = engine.passwordFor(file)
+        perform("Renaming file…", { library.rename(id, name) }) {
+            val renamed = items.firstOrNull { it.id == id } ?: return@perform
+            if (password != null) {
+                engine.forgetPassword(file)
+                engine.rememberPassword(renamed.file, password)
+            }
+            routes.forEachIndexed { index, route ->
+                if (route is Route.Detail && route.document.id == id) routes[index] = route.copy(document = route.document.copy(file = renamed.file))
+                if (route is Route.EditableResult && route.item.id == id) routes[index] = route.copy(item = renamed)
+            }
+        }
+    }
+
+    fun hideSaved() {
+        when (val shown = route) {
+            is Route.Detail -> routes[routes.lastIndex] = shown.copy(saved = null, reduction = null)
+            is Route.EditableResult -> routes[routes.lastIndex] = shown.copy(saved = null)
+            else -> Unit
+        }
+    }
+
     fun openLibraryImporter() = push(Route.Sources(SourceMode.OPEN, currentFolder))
 
     fun createFolder(name: String, move: Set<String> = emptySet()) =
@@ -1110,8 +1146,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 throw FileProblem("Couldn’t save this copy. Choose a writable location and try again.")
             }
         }) {
-            saveConfirmationMessage = "Copy saved to Files"
-            saveConfirmation++
+            confirmSaved("Copy saved to Files")
         }
     }
 
@@ -1213,8 +1248,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } finally { scratch.deleteRecursively() }
         }) {
             packet.markSaved()
-            saveConfirmationMessage = "Print PDF saved to My Files"
-            saveConfirmation++
+            confirmSaved("Print PDF saved to My Files")
         }
     }
 
@@ -1573,8 +1607,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             }
             is Outcome.OfficePdf -> {
                 outcome.document.id?.let { rememberConversion(listOf(it)) }
-                rememberOpened(outcome.document.id)
-                push(detail(outcome.document, officeNotes = outcome.notes))
+                openSaved(outcome.document, SavedFile.COPY, officeNotes = outcome.notes)
             }
             is Outcome.FillDocument -> openFill(outcome.document, outcome.session)
             is Outcome.SharedMerge -> push(Route.Merge(PdfMergeDraft(outcome.batch.id, outcome.batch.files).apply {
@@ -1584,12 +1617,23 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 .draft.add(outcome.files, outcome.staged)
             is Outcome.ChoosePages -> push(Route.Extract(outcome.document))
             is Outcome.Compressed -> {
-                rememberOpened(outcome.document.id)
-                push(detail(outcome.document, outcome.reduction))
+                openSaved(outcome.document, SavedFile.COPY, outcome.reduction)
             }
             Outcome.NoSizeReduction -> notice = "The original is already as small as this tool can make it."
             is Outcome.SetupPrint -> push(Route.PreparePrint(outcome.setup))
         }
+    }
+
+    /** The end of every tool that makes a PDF: opens it and says where it is. */
+    private fun openSaved(document: OpenDocument, saved: SavedFile, reduction: PdfSizeReduction? = null, officeNotes: List<String> = emptyList()) {
+        rememberOpened(document.id)
+        push(detail(document, reduction, officeNotes).copy(saved = saved))
+    }
+
+    /** For a file that stays in the background, because the next step is already open. */
+    private fun confirmSaved(message: String) {
+        saveConfirmationMessage = message
+        saveConfirmation++
     }
 
     private fun rememberOpened(id: String?) {

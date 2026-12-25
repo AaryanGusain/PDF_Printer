@@ -254,7 +254,10 @@ class RestoredWorkTest {
             compose.waitUntil(20_000) { model.route is Route.RedactPdf }
             assertEquals(mapOf(1 to listOf(box)), (model.route as Route.RedactPdf).session.marks)
             onUi { model.redactPdf((model.route as Route.RedactPdf).document, (model.route as Route.RedactPdf).session) }
-            compose.waitUntil(20_000) { model.route is Route.UnlockPdf }
+            compose.waitUntil(20_000) { model.route is Route.Detail }
+            val redacted = (model.route as Route.Detail).document.file
+            assertThrows("The redacted copy has the password too", PdfPasswordRequired::class.java) { engine.load(redacted, "") }
+            assertEquals(2, engine.pdfAccess(redacted, secret).pages)
         }
     }
 

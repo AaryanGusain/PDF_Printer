@@ -561,6 +561,11 @@ class WorkspaceFlowTest {
                 compose.onNode(hasSetTextAction() and hasText("New password")).performTextReplacement(password)
                 compose.onNode(hasSetTextAction() and hasText("Confirm password")).performTextReplacement(password)
                 visible("Save protected copy").performScrollTo().performClick()
+                visible("Saved to My Files as “$title Protected.pdf”").assertIsDisplayed()
+                visible("Password protected").assertIsDisplayed()
+                // Closed and opened again, it asks for the password.
+                repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
+                visible("$title Protected").performClick()
                 visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement("wrong-value")
                 visible("Unlock PDF").performClick()
@@ -584,7 +589,10 @@ class WorkspaceFlowTest {
                 visible("1 area marked").assertIsDisplayed()
                 visible("Save redacted copy").performClick()
                 visible("Apply and save").performClick()
-                visible("$title Protected Redacted").assertIsDisplayed()
+                visible("Saved to My Files as “$title Protected Redacted.pdf”").assertIsDisplayed()
+                repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
+                visible("$title Protected Redacted").performClick()
+                visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement(password)
                 visible("Unlock PDF").performClick()
                 visible("Password protected").assertIsDisplayed()

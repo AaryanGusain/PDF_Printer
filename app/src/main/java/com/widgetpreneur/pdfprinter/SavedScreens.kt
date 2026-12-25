@@ -201,7 +201,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         is Route.Merge -> screen("merge", "share" to route.draft.shareId, "staged" to route.draft.staged.paths(),
             "first" to route.draft.initial.paths(), "files" to route.draft.files.paths())
         is Route.Extract -> screen("extract", "document" to document(route.document))
-        is Route.Detail -> screen("detail", "document" to document(route.document), "page" to route.reader.page, "scan" to route.scan,
+        is Route.Detail -> screen("detail", "document" to document(route.document), "page" to route.reader.page, "saved" to route.saved?.name,
             "before" to route.reduction?.before, "after" to route.reduction?.after, "notes" to route.officeNotes.toJson())
         is Route.Edit -> edit(route)
         is Route.UnlockPdf -> screen("unlock", "item" to item(route.item), "mode" to route.mode.name, "owner" to route.owner,
@@ -216,7 +216,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
             "selected" to route.session.selected)
         is Route.EditableFormats -> screen("formats", "document" to document(route.document))
         is Route.EditableResult -> screen("editable", "item" to item(route.item), "recognized" to route.recognizedPages,
-            "mode" to route.sourceMode.name)
+            "mode" to route.sourceMode.name, "saved" to route.saved?.name)
         is Route.Exported -> screen("exported", "files" to route.files.map(::item).toJson())
         is Route.PreparePrint -> print(route.setup)
         is Route.CreateTextPdf -> route.draft.let {
@@ -368,7 +368,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         "detail" -> document(value)?.let { document ->
             val reduction = if (value.has("before")) PdfSizeReduction(value.getLong("before"), value.getLong("after")) else null
             Route.Detail(document, reduction, value.getJSONArray("notes").strings(),
-                PdfReaderState(value.getInt("page").coerceIn(0, (document.pages - 1).coerceAtLeast(0))), value.getBoolean("scan"))
+                PdfReaderState(value.getInt("page").coerceIn(0, (document.pages - 1).coerceAtLeast(0))), value.text("saved")?.let(SavedFile::valueOf))
         }
         "edit" -> document(value)?.let { Route.Edit(it, editor(value)) }
         "unlock" -> item(value.getJSONObject("item"))?.let { item ->
@@ -391,7 +391,8 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         }
         "formats" -> document(value)?.let { Route.EditableFormats(it) }
         "editable" -> item(value.getJSONObject("item"))?.let {
-            Route.EditableResult(it, if (value.has("recognized")) value.getInt("recognized") else null, SourceMode.valueOf(value.getString("mode")))
+            Route.EditableResult(it, if (value.has("recognized")) value.getInt("recognized") else null, SourceMode.valueOf(value.getString("mode")),
+                value.text("saved")?.let(SavedFile::valueOf))
         }
         "exported" -> Route.Exported(value.getJSONArray("files").objects().mapNotNull(::item))
         "print" -> print(value)

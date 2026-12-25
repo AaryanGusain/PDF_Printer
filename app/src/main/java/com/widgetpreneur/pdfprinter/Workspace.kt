@@ -260,8 +260,14 @@ private fun Workspace(
                         merge = { model.merge(route.draft) }
                     )
                     is Route.Extract -> ExtractPagesScreen(route.document, model.engine) { model.extract(route.document, it) }
-                    is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.reduction, route.officeNotes, filesOnly,
-                        deleteScan = if (route.scan && route.document.id != null) ({ model.deleteScan(route) }) else null)
+                    is Route.Detail -> DocumentScreen(route.document, model, share, route.reader, route.officeNotes, filesOnly) {
+                        route.saved?.let { saved ->
+                            route.document.id?.let { id ->
+                                SavedCard(saved, route.document.file, id, model, Modifier.padding(horizontal = 13.dp, vertical = 6.dp), route.reduction,
+                                    deleteScan = if (saved == SavedFile.SCAN) ({ model.deleteScan(route) }) else null)
+                            }
+                        }
+                    }
                     is Route.UnlockPdf -> UnlockPdfScreen(route) { model.unlockPdf(route, it) }
                     is Route.ProtectPdf -> ProtectPdfScreen(route.document) { model.protectPdf(route.document, it) }
                     is Route.RedactPdf -> RedactPdfScreen(route.document, route.session, model.engine) { model.redactPdf(route.document, route.session) }
@@ -272,6 +278,7 @@ private fun Workspace(
                     is Route.Find -> FindPdfScreen(route.document, route.session, model)
                     is Route.EditableFormats -> EditableFormatScreen(route.document) { model.exportEditable(route.document, it) }
                     is Route.EditableResult -> EditableResultScreen(route.item, route.recognizedPages, route.sourceMode,
+                        saved = { route.saved?.let { SavedCard(it, route.item.file, route.item.id, model) } },
                         share = { share(listOf(route.item.file)) }, save = { saveToFiles(route.item.file) },
                         open = { openExternal(route.item.file) }, allowConversion = !filesOnly,
                         convert = { title, fit -> model.officeToPdf(route.item, title, fit) })

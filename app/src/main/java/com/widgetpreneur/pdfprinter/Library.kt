@@ -269,11 +269,12 @@ class DocumentLibrary(private val context: Context) {
     suspend fun update(item: LibraryFile, newer: File): LibraryFile? = lock.withLock {
         val current = list().firstOrNull { it.id == item.id && it.file == item.file } ?: return@withLock null
         if (catalog.read().placements[item.id]?.trashedAt != null) return@withLock null
-        val stage = File(root, ".${UUID.randomUUID()}")
+        val folder = scratch()
         try {
+            val stage = File(folder, current.file.name)
             copyFile(newer, stage)
             if (!stage.renameTo(current.file)) throw FileProblem("Couldn’t save this file.")
-        } finally { stage.delete() }
+        } finally { folder.deleteRecursively() }
         list().first { it.id == item.id }
     }
 

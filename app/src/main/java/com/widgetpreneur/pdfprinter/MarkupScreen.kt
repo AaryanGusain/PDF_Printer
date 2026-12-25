@@ -21,9 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.automirrored.rounded.Comment
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.Save
@@ -70,7 +71,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private enum class MarkupTool(val label: String, val icon: ImageVector, val instruction: String) {
-    HIGHLIGHT("Highlight", Icons.Rounded.Highlight, "Drag over text or an area."),
+    HIGHLIGHT("Highlight", Icons.Rounded.BorderColor, "Drag over text or an area."),
     DRAW("Draw", Icons.Rounded.Draw, "Drag your finger to draw."),
     COMMENT("Comment", Icons.AutoMirrored.Rounded.Comment, "Tap the page to add or edit a comment."),
 }

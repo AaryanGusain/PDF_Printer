@@ -21,13 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -55,11 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -293,13 +299,14 @@ fun DocumentScreen(
                     style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             }
         }
-        val actions = @Composable { modifier: Modifier ->
-            if (!filesOnly) {
-                PreviewAction("Print", Icons.Rounded.Print, modifier.refused(document.security?.printRefusal != null)) { model.print(document) }
-            }
-            PreviewAction("Share", Icons.Rounded.Share, modifier) { share(listOf(document.file)) }
+        fun refused(use: PdfUse) = document.security?.refusal(use) != null
+        val actions = buildList {
+            if (!filesOnly) add(PageAction("Print", Icons.Rounded.Print, document.security?.printRefusal != null) { model.print(document) })
+            add(PageAction("Share", Icons.Rounded.Share) { share(listOf(document.file)) })
             if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
-                PreviewAction("Edit", Icons.Rounded.Edit, modifier.refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
+                add(PageAction("Edit", Icons.Rounded.Edit, refused(PdfUse.EDIT)) { model.edit(document) })
+                add(PageAction("Mark up", Icons.Rounded.BorderColor, refused(PdfUse.MARKUP)) { model.markup(document) })
+                add(PageAction(SourceMode.FILL.title, Icons.Rounded.Draw, refused(PdfUse.FILL)) { model.fill(document) })
             }
         }
         val bar = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
@@ -310,7 +317,7 @@ fun DocumentScreen(
                 if (hasPageControls) PdfPageControls(document, reader, page, model.engine)
                 label()
                 if (document.id == null) Button({ model.saveScan(document) }) { Text("Save PDF") }
-                actions(Modifier)
+                for (action in actions) PreviewAction(action, Modifier)
             }
         } else Column(bar.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (hasPageControls) PdfPageControls(document, reader, page, model.engine, Modifier.fillMaxWidth())
@@ -318,8 +325,9 @@ fun DocumentScreen(
             if (document.id == null) {
                 PrimaryAction("Save PDF", icon = Icons.Rounded.Save) { model.saveScan(document) }
             }
-            if (largeText) actions(Modifier.fillMaxWidth())
-            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions(Modifier.weight(1f)) }
+            if (actions.size > 3) StackedActions(actions)
+            else if (largeText) for (action in actions) PreviewAction(action, Modifier.fillMaxWidth())
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (action in actions) PreviewAction(action, Modifier.weight(1f)) }
         }
     }
     if (showNotes) {
@@ -328,14 +336,37 @@ fun DocumentScreen(
     }
 }
 
+private class PageAction(val name: String, val icon: ImageVector, val refused: Boolean = false, val start: () -> Unit)
+
 @Composable
-private fun PreviewAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-                          modifier: Modifier, action: () -> Unit) {
-    OutlinedButton(onClick = action, modifier = modifier,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
-        Icon(icon, null, Modifier.size(17.dp))
+private fun PreviewAction(action: PageAction, modifier: Modifier) {
+    OutlinedButton(onClick = action.start, modifier = modifier.refused(action.refused), contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Icon(action.icon, null, Modifier.size(17.dp))
         Spacer(Modifier.size(5.dp))
-        Text(text)
+        Text(action.name)
+    }
+}
+
+/** Many tools side by side, each with its picture above its name. They share two rows where the names don’t fit into one. */
+@Composable
+private fun StackedActions(actions: List<PageAction>) {
+    BoxWithConstraints {
+        val words = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+        val gap = 6.dp
+        val widest = with(LocalDensity.current) { actions.maxOf { words.measure(it.name, style, softWrap = false, maxLines = 1).size.width }.toDp() } + 6.dp
+        val inRow = if ((maxWidth - gap * (actions.size - 1)) / actions.size >= widest) actions.size else (actions.size + 1) / 2
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (row in actions.chunked(inRow)) Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (action in row) OutlinedButton(onClick = action.start, modifier = Modifier.weight(1f).heightIn(min = 52.dp).refused(action.refused),
+                    shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(action.icon, null, Modifier.size(20.dp))
+                        Text(action.name, style = style, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
     }
 }
 

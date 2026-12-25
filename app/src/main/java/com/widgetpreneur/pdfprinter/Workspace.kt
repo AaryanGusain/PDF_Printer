@@ -34,12 +34,10 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HideSource
-import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
@@ -343,8 +341,8 @@ private fun Route.title(): String = when (this) {
     is Route.UnlockPdf -> if (owner) "Owner access" else "Unlock protected PDF"
     is Route.ProtectPdf -> "Protect PDF"
     is Route.RedactPdf -> "Redact PDF"
-    is Route.Fill -> "Fill & Sign"
-    is Route.Markup -> "Markup"
+    is Route.Fill -> SourceMode.FILL.title
+    is Route.Markup -> "Mark up"
     is Route.Find -> "Find in PDF"
     is Route.EditableFormats -> "Export editable file"
     is Route.EditableResult -> when (sourceMode) {
@@ -373,10 +371,6 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
     } else {
         IconButton(onClick = { model.find(document) }, look(PdfUse.FIND)) {
             Icon(Icons.Rounded.Search, "Find in PDF")
-        }
-        if (!filesOnly) {
-            IconButton(onClick = { model.markup(document) }, look(PdfUse.MARKUP)) { Icon(Icons.Rounded.Highlight, "Markup") }
-            IconButton(onClick = { model.fill(document) }, look(PdfUse.FILL)) { Icon(Icons.Rounded.Draw, "Fill & Sign") }
         }
     }
 

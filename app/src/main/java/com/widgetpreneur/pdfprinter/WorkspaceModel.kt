@@ -611,13 +611,10 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         deliverNextShare()
     }
 
+    /** Opens what was shared in front of the open screen, which stays as it is behind it. It only waits for something that is about to end. */
     private fun deliverNextShare() {
         if (!inboxRestored || phase != SessionPhase.WORKSPACE || job != null || pendingMode != null || awaitingExportDestination ||
-            intakeJobs.isNotEmpty() || error != null || routes.any {
-                it is Route.UnlockPdf || (it is Route.ImageOrder && it.draft.shareId != null) ||
-                    (it is Route.Merge && it.draft.shareId != null) || (it is Route.PreparePrint && it.setup.packet != null)
-            }
-        ) return
+            intakeJobs.isNotEmpty() || error != null) return
 
         sharedTextDraft?.let { draft ->
             sharedTextDraft = null

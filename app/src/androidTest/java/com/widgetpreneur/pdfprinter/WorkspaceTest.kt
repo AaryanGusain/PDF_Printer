@@ -140,6 +140,8 @@ abstract class WorkspaceTest {
         }
     }
 
+    protected fun onActivity(action: (Activity) -> Unit) { launched.onActivity { action(it) } }
+
     private fun keyboardOpen(): Boolean {
         var open = false
         launched.onActivity { open = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true }

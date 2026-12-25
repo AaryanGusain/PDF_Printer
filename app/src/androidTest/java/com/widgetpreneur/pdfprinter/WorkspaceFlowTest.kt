@@ -297,7 +297,7 @@ class WorkspaceFlowTest {
                 val search = compose.onNode(hasSetTextAction())
                 search.performTextReplacement("Unique navigation keyword")
                 search.performImeAction()
-                visible("1 of 1 matches").assertIsDisplayed()
+                visible("1 of 1 match").assertIsDisplayed()
                 visible("Open page").performSemanticsAction(SemanticsActions.OnClick)
                 visible(title).assertIsDisplayed()
                 readerPage(8)

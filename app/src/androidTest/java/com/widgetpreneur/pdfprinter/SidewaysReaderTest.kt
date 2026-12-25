@@ -115,7 +115,7 @@ class SidewaysReaderTest : WorkspaceTest() {
         turned {
             described("Find in PDF").performClick()
             type("harbour fee 3")
-            visible("1 of 1 matches")
+            visible("1 of 1 match")
             visible("Open page").performClick()
             arrived<Route.Detail>()
             visible("Page 3 of 4").assertIsDisplayed()

@@ -46,7 +46,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             open<Route.Fill> { useSaved(item, SourceMode.FILL) }
             onUi { model.pop() }
             open<Route.Detail> { importFiles(listOf(uri(file)), SourceMode.OPEN) }
-            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            compose.onNodeWithText("Fill & Sign").performClick()
             val session = arrived<Route.Fill>().session
             onUi { session.values = session.values + ("Name" to "Riley Parker") }
             visible("Save filled copy").performClick()
@@ -54,7 +54,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             assertTrue("Riley Parker" in read(copy))
             onUi { while (model.route != null) model.pop() }
             open<Route.Detail> { receiveSharedFiles(listOf(uri(file))) }
-            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            compose.onNodeWithText("Fill & Sign").performClick()
             arrived<Route.Fill>()
         }
     }
@@ -74,7 +74,7 @@ class RestrictedPdfTest : WorkspaceTest() {
                 onUi { model.pop() }
             }
             open<Route.Detail> { importFiles(listOf(uri(file)), SourceMode.OPEN) }
-            compose.onNodeWithContentDescription("Markup").performClick()
+            compose.onNodeWithText("Mark up").performClick()
             visible("The owner of this PDF doesn’t allow adding marks", substring = true).assertIsDisplayed()
         }
     }
@@ -88,7 +88,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             onUi { model.reloadSavedState() }
             compose.waitUntil(patience) { model.items.any { it.id == locked.id } }
             openPdf(locked)
-            val buttons = listOf("Find in PDF" to "searching", "Markup" to "adding marks", "Fill & Sign" to "filling", "Print" to "printing", "Edit" to "adding text")
+            val buttons = listOf("Find in PDF" to "searching", "Mark up" to "adding marks", "Fill & Sign" to "filling", "Print" to "printing", "Edit" to "adding text")
             fun button(name: String) = compose.onNode(hasClickAction() and (hasText(name) or hasContentDescription(name)))
             for ((name, reason) in buttons) {
                 button(name).assertIsDisplayed().assert(refused).performClick()
@@ -98,7 +98,7 @@ class RestrictedPdfTest : WorkspaceTest() {
                 assertTrue("$name leaves the PDF open", model.route is Route.Detail)
             }
             described("PDF actions").performClick()
-            for (entry in listOf("Edit existing content", "Export editable file", "Extract Pages", "Compress PDF", "Export to Images")) {
+            for (entry in listOf("Edit existing content", "PDF to Office", "Extract Pages", "Compress PDF", "PDF to Images")) {
                 compose.onNode(hasClickAction() and hasText(entry)).performScrollTo().assert(refused)
             }
             onUi { model.pop() }
@@ -113,7 +113,7 @@ class RestrictedPdfTest : WorkspaceTest() {
             onUi { model.reloadSavedState() }
             compose.waitUntil(patience) { model.items.any { it.id == document.id } }
             open<Route.Detail> { open(items.first { it.id == document.id }) }
-            compose.onNodeWithContentDescription("Fill & Sign").performClick()
+            compose.onNodeWithText("Fill & Sign").performClick()
             val session = arrived<Route.Fill>().session
             visible("Lock the answers", substring = true)
             val lock = compose.onNode(isToggleable() and hasText("Lock the answers", substring = true))

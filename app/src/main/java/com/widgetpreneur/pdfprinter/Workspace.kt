@@ -328,23 +328,26 @@ private fun Workspace(
     }
 }
 
+private fun passwordTool(document: OpenDocument) = if (document.security == null) "Protect with password" else "Change password"
+
+/** A tool has the same name here, in the menus and in the Tools tab. */
 private fun Route.title(): String = when (this) {
     is Route.Sources -> mode.title
     is Route.SavedSource -> "My Files"
-    is Route.ImageOrder -> "Create a PDF"
-    is Route.Merge -> "Merge PDFs"
-    is Route.Extract -> "Extract Pages"
-    is Route.Compress -> "Compress PDF"
+    is Route.ImageOrder -> draft.mode.title
+    is Route.Merge -> SourceMode.MERGE.title
+    is Route.Extract -> SourceMode.EXTRACT.title
+    is Route.Compress -> SourceMode.COMPRESS.title
     is Route.Detail -> if (document.id == null) "Review scan" else document.title
-    is Route.Edit -> "Edit PDF"
-    is Route.ContentEdit -> "Edit PDF content"
+    is Route.Edit -> SourceMode.EDIT.title
+    is Route.ContentEdit -> "Edit existing content"
     is Route.UnlockPdf -> if (owner) "Owner access" else "Unlock protected PDF"
-    is Route.ProtectPdf -> "Protect PDF"
+    is Route.ProtectPdf -> passwordTool(document)
     is Route.RedactPdf -> "Redact PDF"
     is Route.Fill -> SourceMode.FILL.title
     is Route.Markup -> "Mark up"
     is Route.Find -> "Find in PDF"
-    is Route.EditableFormats -> "Export editable file"
+    is Route.EditableFormats -> SourceMode.EXPORT_EDITABLE.title
     is Route.EditableResult -> when (sourceMode) {
         SourceMode.PRINT, SourceMode.OFFICE_TO_PDF -> "Convert to PDF"
         else -> "Editable document"
@@ -356,7 +359,7 @@ private fun Route.title(): String = when (this) {
     is Route.NetworkDevice -> device.name
     Route.PrintHistory -> "Print History"
     is Route.PreparePrint -> "Prepare print"
-    is Route.WebPrint -> "Print a web page"
+    is Route.WebPrint -> "Web page"
     is Route.CreateTextPdf -> if (draft.labels) "Print labels" else if (draft.print) "Print text or email" else "Create a PDF"
     Route.ConversionHistory -> "Conversion History"
 }
@@ -387,12 +390,12 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                 })
             if (!filesOnly && document.kind == FileKind.PDF) {
                 if (document.security?.canPrepareSecureCopy != false) {
-                    DropdownMenuItem(text = { Text(if (document.security == null) "Protect with password" else "Change password") },
+                    DropdownMenuItem(text = { Text(passwordTool(document)) },
                         leadingIcon = { IconBox(Icons.Rounded.Lock, 33.dp, ActionTone.VIOLET) }, onClick = {
                             expanded = false
                             model.push(Route.ProtectPdf(document))
                         })
-                    DropdownMenuItem(text = { Text("Redact permanently") },
+                    DropdownMenuItem(text = { Text("Redact PDF") },
                         leadingIcon = { IconBox(Icons.Rounded.HideSource, 33.dp, ActionTone.ROSE) }, onClick = {
                             expanded = false
                             model.redact(document)
@@ -410,22 +413,22 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                         expanded = false
                         model.editContent(document)
                     })
-                DropdownMenuItem(text = { Text("Export editable file") }, modifier = look(PdfUse.CONVERT),
+                DropdownMenuItem(text = { Text(SourceMode.EXPORT_EDITABLE.title) }, modifier = look(PdfUse.CONVERT),
                     leadingIcon = { IconBox(PdfTool.EXPORT_EDITABLE.icon, 33.dp, ActionTone.INDIGO) }, onClick = {
                         expanded = false
                         model.chooseFormat(document)
                     })
-                DropdownMenuItem(text = { Text("Extract Pages") }, modifier = look(PdfUse.EXTRACT),
+                DropdownMenuItem(text = { Text(SourceMode.EXTRACT.title) }, modifier = look(PdfUse.EXTRACT),
                     leadingIcon = { IconBox(PdfTool.EXTRACT.icon, 33.dp, PdfTool.EXTRACT.tone) }, onClick = {
                         expanded = false
                         model.selectPages(document)
                     })
-                DropdownMenuItem(text = { Text("Compress PDF") }, modifier = look(PdfUse.COMPRESS),
+                DropdownMenuItem(text = { Text(SourceMode.COMPRESS.title) }, modifier = look(PdfUse.COMPRESS),
                     leadingIcon = { IconBox(PdfTool.COMPRESS.icon, 33.dp, PdfTool.COMPRESS.tone) }, onClick = {
                         expanded = false
                         model.compress(document)
                     })
-                DropdownMenuItem(text = { Text("Export to Images") }, modifier = look(PdfUse.CONVERT),
+                DropdownMenuItem(text = { Text(SourceMode.PDF_TO_IMAGES.title) }, modifier = look(PdfUse.CONVERT),
                     leadingIcon = { IconBox(PdfTool.PDF_TO_IMAGES.icon, 33.dp, PdfTool.PDF_TO_IMAGES.tone) }, onClick = {
                         expanded = false
                         model.convert(document)
@@ -487,10 +490,7 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
             val scanDocument = { Analytics.tap("home", "scan"); scan() }
             val scanIcon = ImageVector.vectorResource(R.drawable.scan_camera)
             val editIcon = ImageVector.vectorResource(R.drawable.edit_document)
-            val shortcuts = listOf(
-                PdfTool.FILL to "Fill & sign",
-                PdfTool.EDIT to "Edit PDF",
-            )
+            val shortcuts = listOf(PdfTool.FILL, PdfTool.EDIT)
             if (largeText) {
                 ActionRow("Scan document", "Capture paper with your camera", scanIcon, tone = ActionTone.MINT, onClick = scanDocument)
                 ActionRow("Open file", "Choose a document", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT) {
@@ -507,13 +507,13 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
                 }
             }
             if (largeText) {
-                shortcuts.forEach { (tool, label) ->
-                    ActionRow(label, tool.summary, if (tool == PdfTool.EDIT) editIcon else tool.icon, tone = tool.tone) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
+                shortcuts.forEach { tool ->
+                    ActionRow(tool.mode.title, tool.summary, if (tool == PdfTool.EDIT) editIcon else tool.icon, tone = tool.tone) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    shortcuts.forEach { (tool, label) ->
-                        QuickAction(label, if (tool == PdfTool.EDIT) editIcon else tool.icon, tool.tone, Modifier.weight(1f)) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
+                    shortcuts.forEach { tool ->
+                        QuickAction(tool.mode.title, if (tool == PdfTool.EDIT) editIcon else tool.icon, tool.tone, Modifier.weight(1f)) { Analytics.tap("home", tool.name.lowercase()); model.chooseTool(tool.mode) }
                     }
                 }
             }

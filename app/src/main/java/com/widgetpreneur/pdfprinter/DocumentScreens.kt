@@ -88,7 +88,7 @@ fun SourceScreen(mode: SourceMode, saved: () -> Unit, browse: () -> Unit, photos
         if (mode.acceptsImages) ActionRow("Photos", "Choose from your photo library", Icons.Rounded.Image,
             tone = ActionTone.AQUA, onClick = photos)
         if (mode == SourceMode.PRINT) {
-            ActionRow("Print multiple photos", "Arrange photos on a sheet", Icons.Rounded.Image,
+            ActionRow(SourceMode.PRINT_PHOTOS.title, "Arrange photos on a sheet", Icons.Rounded.Image,
                 tone = ActionTone.APRICOT, onClick = printPhotos)
             ActionRow("Scan to Print", "Capture a paper document", Icons.Rounded.DocumentScanner,
                 tone = ActionTone.INDIGO, onClick = scan)

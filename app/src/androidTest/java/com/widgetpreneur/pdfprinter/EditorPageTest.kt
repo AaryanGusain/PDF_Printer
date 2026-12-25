@@ -31,11 +31,11 @@ class EditorPageTest : WorkspaceTest() {
             onUi { model.push(Route.Detail(source)) }
             goTo(5)
             val editors = listOf<Pair<String, () -> Unit>>(
-                "Markup" to { described("Markup").performClick() },
-                "Fill & Sign" to { described("Fill & Sign").performClick() },
+                "Mark up" to { visible("Mark up").performClick() },
+                "Fill & Sign" to { visible("Fill & Sign").performClick() },
                 "Edit PDF" to { visible("Edit").performClick() },
-                "Edit PDF content" to { menu("Edit existing content") },
-                "Redact PDF" to { menu("Redact permanently") },
+                "Edit existing content" to { menu("Edit existing content") },
+                "Redact PDF" to { menu("Redact PDF") },
             )
             for ((title, start) in editors) {
                 steps(title) { start(); visible(title).assertIsDisplayed(); compose.waitForIdle() }

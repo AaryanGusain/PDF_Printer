@@ -109,7 +109,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                         Text(if (allFavorite) "Unfavorite" else "Favorite")
                     }
                     TextButton(enabled = chosen.isNotEmpty(), onClick = { share(chosen.map { it.file }) }) { Text("Share") }
-                    TextButton(enabled = chosen.isNotEmpty(), onClick = { model.trashFiles(chosenIds); reset() }) { Text("Trash") }
+                    TextButton(enabled = chosen.isNotEmpty(), onClick = { model.trashFiles(chosenIds); reset() }) { Text("Delete") }
                 }
             }
         } else if (!nothingToManage) item("actions") {
@@ -185,7 +185,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { close(); renaming = item.id })
                         DropdownMenuItem(text = { Text("Share") }, onClick = { close(); share(listOf(item.file)) })
                         DropdownMenuItem(text = { Text("Save to Files") }, onClick = { close(); saveToFiles(item.file) })
-                        DropdownMenuItem(text = { Text("Move to Recently Deleted") }, onClick = {
+                        DropdownMenuItem(text = { Text("Delete") }, onClick = {
                             close(); model.trashFiles(setOf(item.id))
                         })
                     }

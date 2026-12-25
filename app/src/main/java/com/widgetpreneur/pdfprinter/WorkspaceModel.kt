@@ -51,7 +51,7 @@ enum class SourceMode(val title: String, val prompt: String) {
     PDF_TO_IMAGES("PDF to Images", "Choose a PDF to export as JPEGs."),
     EDIT("Edit PDF", "Choose a PDF to edit."),
     FILL("Fill & Sign", "Choose the PDF form you want to fill or sign."),
-    EXPORT_EDITABLE("PDF to Editable", "Choose a PDF to convert to an editable document."),
+    EXPORT_EDITABLE("PDF to Office", "Choose a PDF to convert to an editable document."),
     ADD_IMAGES("Add Images", "Choose more photos for this PDF."),
     MERGE("Merge PDFs", "Choose PDFs to combine."),
     EXTRACT("Extract Pages", "Choose the PDF that contains the pages you want to keep."),

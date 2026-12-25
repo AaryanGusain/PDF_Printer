@@ -121,7 +121,7 @@ class WorkspaceFlowTest {
                 compose.onNodeWithText("Edit").assertDoesNotExist()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
                 visible("Save to Files").assertIsEnabled()
-                compose.onNodeWithText("Export editable file").assertDoesNotExist()
+                compose.onNodeWithText("PDF to Office").assertDoesNotExist()
                 scenario.recreate()
                 visible("Share").assertIsDisplayed()
             }
@@ -198,7 +198,7 @@ class WorkspaceFlowTest {
                 visible("Save a Copy").performClick()
                 visible("$title Edited").assertIsDisplayed()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
-                visible("Export to Images").performClick()
+                visible("PDF to Images").performClick()
                 visible("2 JPEGs saved to My Files, in the folder “$title Edited”.").assertIsDisplayed()
                 visible("Share images").assertIsDisplayed()
             }
@@ -389,7 +389,7 @@ class WorkspaceFlowTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 visible("My Files").performClick()
                 visible(title).performClick()
-                compose.onNodeWithContentDescription("Markup").performClick()
+                compose.onNodeWithText("Mark up").performClick()
                 val page = compose.onNodeWithContentDescription("Markup page 1")
                 compose.waitUntil(timeoutMillis = 12_000) {
                     compose.onAllNodesWithContentDescription("Markup page 1").fetchSemanticsNodes().isNotEmpty()
@@ -518,7 +518,7 @@ class WorkspaceFlowTest {
                 visible("Select").performClick()
                 visible("$name First").performClick()
                 visible("$name Second").performClick()
-                visible("Trash").performClick()
+                visible("Delete").performClick()
                 visible("Recently Deleted").performClick()
                 visible("$name First").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Actions for $name First").performClick()
@@ -584,7 +584,7 @@ class WorkspaceFlowTest {
                 visible("Page 1 of 2").assertIsDisplayed()
                 visible("Print").assertIsDisplayed()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
-                visible("Redact permanently").performClick()
+                visible("Redact PDF").performClick()
                 val page = compose.onNodeWithContentDescription("Redaction page 1")
                 compose.waitUntil(timeoutMillis = 15_000) {
                     compose.onAllNodesWithContentDescription("Redaction page 1").fetchSemanticsNodes().isNotEmpty()

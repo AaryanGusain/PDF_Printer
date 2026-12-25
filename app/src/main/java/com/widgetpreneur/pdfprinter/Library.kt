@@ -256,6 +256,18 @@ class DocumentLibrary(private val context: Context) {
         if (known?.base != null) catalog.write(state.copy(placements = state.placements + (id to known.copy(base = null))))
     }
 
+    /** Puts a [newer] version in the place of [item]. Null when somebody has renamed or deleted it since, and with that made it their own. */
+    suspend fun update(item: LibraryFile, newer: File): LibraryFile? = lock.withLock {
+        val current = list().firstOrNull { it.id == item.id && it.file == item.file } ?: return@withLock null
+        if (catalog.read().placements[item.id]?.trashedAt != null) return@withLock null
+        val stage = File(root, ".${UUID.randomUUID()}")
+        try {
+            copyFile(newer, stage)
+            if (!stage.renameTo(current.file)) throw FileProblem("Couldn’t save this file.")
+        } finally { stage.delete() }
+        list().first { it.id == item.id }
+    }
+
     suspend fun delete(id: String): Unit = lock.withLock {
         val item = list().firstOrNull { it.id == id } ?: return@withLock
         removeFile(item)

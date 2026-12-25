@@ -37,7 +37,11 @@ class TextPdfDraft(
     var paper by mutableStateOf(paper)
     val fileName get() = cleanName(name.trim().let { if (it.endsWith(".pdf", true)) it.dropLast(4) else it }, 155)
 
-    fun markSaved() { saved = text }
+    /** The file in My Files that was made from this text last, and the name it got here. */
+    internal var made: LibraryFile? = null
+    internal var madeAs: String? = null
+
+    internal fun markSaved(file: LibraryFile, name: String) { saved = text; made = file; madeAs = name }
 }
 
 @Composable

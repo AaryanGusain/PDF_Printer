@@ -862,11 +862,12 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             try {
                 val output = File(scratch, title + ".pdf")
                 val pageCount = engine.createTextPdf(output, text, paper, labels)
-                val saved = library.add(listOf(output)).single()
-                OpenDocument(saved.file, saved.kind, pageCount, saved.id)
+                // Somebody who corrects the text and prints it again wants one file, not one for every try.
+                val saved = draft.made?.takeIf { draft.madeAs == title }?.let { library.update(it, output) } ?: library.add(listOf(output)).single()
+                saved to OpenDocument(saved.file, saved.kind, pageCount, saved.id)
             } finally { scratch.deleteRecursively() }
-        }) { document ->
-            draft.markSaved()
+        }) { (saved, document) ->
+            draft.markSaved(saved, title)
             if (draft.print || labels) {
                 rememberOpened(document.id)
                 push(Route.PreparePrint(PrintSetup(listOf(document.file), document.pages, document.title)))

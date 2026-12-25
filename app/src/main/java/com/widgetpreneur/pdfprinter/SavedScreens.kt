@@ -233,7 +233,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
         is Route.PreparePrint -> print(route.setup)
         is Route.CreateTextPdf -> route.draft.let {
             screen("text", "saved" to it.saved, "text" to it.text, "name" to it.name, "paper" to it.paper.name,
-                "print" to it.print, "labels" to it.labels)
+                "print" to it.print, "labels" to it.labels, "made" to it.made?.let(::item), "madeAs" to it.madeAs)
         }
         is Route.WebPrint -> screen("web", "address" to route.session.address, "page" to route.session.page)
         Route.Scan -> screen("scan")
@@ -419,6 +419,8 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
             value.getBoolean("labels")).apply {
                 text = value.getString("text")
                 paper = PdfPaper.valueOf(value.getString("paper"))
+                made = value.optJSONObject("made")?.let(::item)
+                madeAs = value.text("madeAs")
             })
         "web" -> Route.WebPrint(WebPrintSession(value.getString("address")).apply { page = value.text("page") })
         "scan" -> Route.Scan

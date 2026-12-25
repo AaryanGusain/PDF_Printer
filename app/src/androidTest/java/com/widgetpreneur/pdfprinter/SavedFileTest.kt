@@ -34,6 +34,27 @@ class SavedFileTest : WorkspaceTest() {
         return made
     }
 
+    @Test fun printingATextAgainDoesNotMakeMoreFiles() = home {
+        val draft = open<Route.CreateTextPdf> { push(Route.CreateTextPdf(TextPdfDraft(initialName = "$tag Note", print = true).also { it.text = "Minutes" })) }.draft
+        fun print(text: String) {
+            onUi { (model.route as Route.CreateTextPdf).draft.let { it.text = text; model.createTextPdf(it) } }
+            arrived<Route.PreparePrint>()
+            onUi { model.pop() }
+        }
+        print("Minutes"); print("Minutes"); print("Corrected minutes")
+        assertEquals("$tag Note.pdf", newFiles().single().file.name)
+        assertTrue("Corrected minutes" in read(newFiles().single().file))
+        removeFromMemory()
+        print("Minutes again")
+        assertEquals("Also after the app was closed", 1, newFiles().size)
+        // Somebody who gives it another name wants to keep it.
+        runBlocking { library.rename(newFiles().single().id, "$tag Final") }
+        print("Other minutes")
+        assertEquals(setOf("$tag Note.pdf", "$tag Final.pdf"), newFiles().map { it.file.name }.toSet())
+        assertTrue("Minutes again" in read(newFiles().first { it.file.name.endsWith("Final.pdf") }.file))
+        assertEquals("$tag Note", draft.name)
+    }
+
     @Test fun everyChangedCopySaysWhereItIsAndThatTheOriginalIsUnchanged() {
         val source = source()
         val original = source.file.readBytes()

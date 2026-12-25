@@ -490,9 +490,16 @@ private fun List<PageWord>.joined() = joinToString(" ") { it.text }
 
 private val numberCell = Regex("-?(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,8})?")
 
+/** A phone number, an amount or a dash in an empty place of a table. Without letters nothing can be called. */
+private val signedNumbers = Regex("[+-]\\s*[\\d\\s().,/-]*[%€$£]?")
+/** A spreadsheet would show the result, even though it was a phone number. */
+private val calculation = Regex("[+-]\\s*[\\d.,]+(?:\\s*[/+-]\\s*[\\d.,]+)+")
+
 internal fun csvRow(row: List<String>): String = row.joinToString(",", postfix = "\r\n") { value ->
     // A spreadsheet must not run text of the PDF as a formula.
-    val safe = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@') && !numberCell.matches(value)) "'$value" else value
+    val text = value.trim()
+    val formula = text.firstOrNull() in listOf('=', '+', '-', '@') && (!signedNumbers.matches(text) || calculation.matches(text))
+    val safe = if (formula) "'$value" else value
     "\"${safe.replace("\"", "\"\"")}\""
 }
 

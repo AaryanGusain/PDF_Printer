@@ -113,4 +113,14 @@ class EditableWritersTest {
         assertEquals(listOf("Month", "Boats", "Catch"), page().sheetRows().first { it.size == 3 })
         assertEquals("\"'=1+1\",\"-4.5\",\"say \"\"yes\"\"\"\r\n", csvRow(listOf("=1+1", "-4.5", "say \"yes\"")))
     }
+
+    @Test fun phoneNumbersAndAmountsStayAsTheyAreInACsv() {
+        for (text in listOf("+49 30 1234567", "+1 (555) 123-4567", "+49 (0)30 / 123-45", "+4930123456", "-", "- 12.00", "-1,234.50", "-5 %", "-3.99 €"))
+            assertEquals("\"$text\"\r\n", csvRow(listOf(text)))
+    }
+
+    @Test fun aCsvNeverHoldsAFormula() {
+        for (text in listOf("=1+1", "@SUM(A1)", "+cmd|' /C calc'!A0", "-HYPERLINK(1)", " =A1", "-A1", "+49-30-1234", "- 1 + 2"))
+            assertEquals("\"'$text\"\r\n", csvRow(listOf(text)))
+    }
 }

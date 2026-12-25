@@ -169,6 +169,13 @@ internal val Route.unsaved: Boolean get() = when (this) {
     else -> false
 }
 
+private fun Route.uses(file: File) = pdf == file || when (this) {
+    is Route.ImageOrder -> draft.images.any { it.file == file }
+    is Route.Merge -> file in draft.files
+    is Route.PreparePrint -> file in setup.sources
+    else -> false
+}
+
 class PdfMergeDraft(val shareId: String? = null, val initial: List<File> = emptyList(), current: List<File> = initial) {
     var files by mutableStateOf(current)
         private set
@@ -276,8 +283,16 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private val inbox = IncomingShares(application, library, engine)
     private val queuedShares = mutableStateListOf<SharedBatch>()
     private var sharedTextDraft by mutableStateOf<TextPdfDraft?>(null)
-    /** Names what was opened or shared with the app and has to wait for a plan. Without this it looks lost. */
-    val waitingNotice: String? get() {
+    /** Open screens with unfinished work that made room for My Files after the plan ended. They come back together with the plan. */
+    private var setAside by mutableStateOf<List<Route>>(emptyList())
+    private val unfinished: Route? get() = (setAside + routes).lastOrNull { it.unsaved }
+    val workWaits get() = !hasPremiumAccess && unfinished != null
+    /** Names what has to wait for a plan: unfinished work, and what was opened or shared with the app. Without this it looks lost. */
+    val waitingNotice: String? get() = listOfNotNull(unfinished?.let {
+        "Your unfinished work" + it.pdf?.let { file -> " on “${file.nameWithoutExtension}”" }.orEmpty() +
+            " is kept. It opens again as soon as you start or restore your plan."
+    }, shareNotice).joinToString("\n\n").ifEmpty { null }
+    private val shareNotice: String? get() {
         val names = queuedShares.flatMap { it.files }.map { it.name }
         val waiting = when {
             names.isEmpty() -> if (sharedTextDraft == null) return null else "Your shared text is"
@@ -375,6 +390,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
         viewModelScope.launch {
             snapshotFlow { phase to subscriptions.checkingAccess }.collect { (phase, _) ->
+                if (phase == SessionPhase.WORKSPACE) takeUpWork()
                 deliverResults()
                 if (phase == SessionPhase.WORKSPACE) deliverNextShare()
             }
@@ -410,7 +426,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         currentFolder = saved.folder
         showingSavedFiles = saved.filesOnly
         routes.addAll(saved.routes)
-        saved.routes.mapNotNull { (it as? Route.ImageOrder)?.draft?.shareId ?: (it as? Route.Merge)?.draft?.shareId }.forEach {
+        setAside = saved.setAside
+        (saved.routes + saved.setAside).mapNotNull { (it as? Route.ImageOrder)?.draft?.shareId ?: (it as? Route.Merge)?.draft?.shareId }.forEach {
             knownShareIds.add(it)
             inbox.claim(it)
         }
@@ -418,7 +435,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     private fun saveScreens() {
         try {
-            screens.save(window, SavedScreens(tab, currentFolder, showingSavedFiles, routes.toList()))
+            screens.save(window, SavedScreens(tab, currentFolder, showingSavedFiles, routes.toList(), setAside))
         } catch (failure: java.io.IOException) {
             // Without free storage the screens only last as long as the app stays in memory.
             android.util.Log.w("PDFPrinter", "Couldn’t store the open screens", failure)
@@ -453,14 +470,47 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun openSavedFiles() {
+        clearScreens()
         showingSavedFiles = true
         tab = Tab.FILES
-        while (routes.isNotEmpty()) pop()
     }
 
     fun closeSavedFiles() {
-        while (routes.isNotEmpty()) pop()
+        clearScreens()
         showingSavedFiles = false
+    }
+
+    /** Closes the open screens. Unfinished work on them is only set aside. */
+    private fun clearScreens() {
+        if (routes.any { it.unsaved }) {
+            setAside = setAside + routes
+            routes.clear()
+        }
+        while (routes.isNotEmpty()) pop()
+    }
+
+    /** Work on a file that was deleted for good has nothing left to go on with, and neither have the screens above it. */
+    private fun dropWorkWithoutFile() { setAside = setAside.takeWhile { it.pdf?.isFile != false } }
+
+    val workIsSetAside get() = setAside.isNotEmpty()
+    fun discardWork() {
+        val dropped = setAside
+        setAside = emptyList()
+        dropped.forEach(::release)
+    }
+
+    private fun takeUpWork() {
+        dropWorkWithoutFile()
+        // Whatever is being read right now stays in front.
+        routes.addAll(0, setAside)
+        setAside = emptyList()
+    }
+
+    /** Work that was set aside finds its file by its place, which a new name would change. */
+    private fun mayRename(file: File): Boolean {
+        if (setAside.none { it.uses(file) }) return true
+        error = "“${file.nameWithoutExtension}” is part of your unfinished work. Finish or discard that work first, then rename the file."
+        return false
     }
 
     fun push(route: Route) {
@@ -495,12 +545,16 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
 
     fun pop() {
         if (routes.isEmpty()) return
-        val removed = routes.removeAt(routes.lastIndex)
+        release(routes.removeAt(routes.lastIndex))
+        deliverNextShare()
+    }
+
+    /** Lets go of what only this closed screen needed. */
+    private fun release(removed: Route) {
         // Another app may still be reading a scan that was shared, so that one is left to the daily cleanup.
         val staged = if (removed is Route.Detail) emptyList() else removed.workingFiles()
-        removed.pdf?.takeIf { file -> routes.none { it.pdf == file } }?.let(engine::forgetPassword)
+        removed.pdf?.takeIf { file -> (routes + setAside).none { it.pdf == file } }?.let(engine::forgetPassword)
         if (staged.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { staged.forEach { it.deleteRecursively() } }
-        deliverNextShare()
     }
 
     fun cancel() { (job ?: intakeJobs.firstOrNull())?.cancel() }
@@ -663,7 +717,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     private fun openScan(scan: OpenDocument) {
         rememberOpened(scan.id)
         if (scan.id == null) error = "Couldn’t save this scan to My Files. Free some storage on your phone, then select Save PDF."
-        if (!hasPremiumAccess) showingSavedFiles = true
+        if (!hasPremiumAccess && !showingSavedFiles) openSavedFiles()
         routes.add(detail(scan).copy(saved = SavedFile.SCAN))
     }
 
@@ -1148,10 +1202,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun rename(item: LibraryFile, name: String) = perform("Renaming file…", { library.rename(item.id, name) }) {}
+    fun rename(item: LibraryFile, name: String) {
+        if (mayRename(item.file)) perform("Renaming file…", { library.rename(item.id, name) }) {}
+    }
 
     /** Gives the file on the screen another name and keeps it open. */
     fun renameOpen(id: String, file: File, name: String) {
+        if (!mayRename(file)) return
         val password = engine.passwordFor(file)
         perform("Renaming file…", { library.rename(id, name) }) {
             val renamed = items.firstOrNull { it.id == id } ?: return@perform
@@ -1191,7 +1248,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Updating favorites…", { library.favorite(ids, favorite) }) {}
     fun trashFiles(ids: Set<String>) = perform("Moving to Recently Deleted…", { library.trash(ids) }) {}
     fun restoreFiles(ids: Set<String>) = perform("Restoring files…", { library.restore(ids) }) {}
-    fun permanentlyDeleteFiles(ids: Set<String>) = perform("Deleting permanently…", { library.emptyTrash(ids) }) {}
+    fun permanentlyDeleteFiles(ids: Set<String>) = perform("Deleting permanently…", { library.emptyTrash(ids) }) { dropWorkWithoutFile() }
 
     fun saveToFiles(file: File, destination: Uri) {
         perform("Saving a copy…", {

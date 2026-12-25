@@ -36,6 +36,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
     var moving by rememberPicked()
     var newFolder by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberPicked()
+    var discarding by rememberSaveable { mutableStateOf(false) }
     val state = model.libraryState
     val folder = state.folders.firstOrNull { it.id == model.currentFolder }
     val prompt = query.trim()
@@ -60,7 +61,7 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
     // Without a plan nothing can be brought in, so an empty library stays empty and needs no controls.
     val nothingToManage = filesOnly && state.files.isEmpty() && state.recentlyDeleted.isEmpty() && state.folders.isEmpty()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (filesOnly) PlanCard(model.waitingNotice, model::closeSavedFiles)
+        if (filesOnly) PlanCard(model.waitingNotice, model::closeSavedFiles, discard = { discarding = true }.takeIf { model.workIsSetAside })
         if (!nothingToManage) OutlinedTextField(query, { query = it; selected = emptySet() }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Search files") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
             shape = RoundedCornerShape(16.dp))
@@ -207,6 +208,11 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
             }
         }
     }
+    if (discarding) AppDialog("Discard unsaved changes?", { discarding = false },
+        confirmButton = { TextButton(onClick = { discarding = false; model.discardWork() }) { Text("Discard changes") } },
+        dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep it") } }) {
+        Text("The file itself stays in My Files. Only the changes that you did not save are lost.")
+    }
     if (deleting.isNotEmpty()) {
         val quantity = if (deleting.size == 1) "1 file" else deleting.size.toString() + " files"
         AppDialog("Permanently delete $quantity?", { deleting = emptySet() },
@@ -220,8 +226,9 @@ internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, sav
 }
 
 /** Tells people without a plan why the tools are not here, and what is left for them. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlanCard(waiting: String?, seePlans: () -> Unit) {
+private fun PlanCard(waiting: String?, seePlans: () -> Unit, discard: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
@@ -229,7 +236,10 @@ private fun PlanCard(waiting: String?, seePlans: () -> Unit) {
             Text("The tools need a plan. Files you saved earlier stay here. You can read, share, and save them at any time.",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        Button(onClick = seePlans, modifier = Modifier.heightIn(min = 48.dp)) { Text("See plans") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = seePlans, modifier = Modifier.heightIn(min = 48.dp)) { Text("See plans") }
+            if (discard != null) TextButton(onClick = discard, modifier = Modifier.heightIn(min = 48.dp)) { Text("Discard unfinished work") }
+        }
     }
 }
 

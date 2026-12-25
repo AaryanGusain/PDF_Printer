@@ -1,16 +1,13 @@
 package com.widgetpreneur.pdfprinter
 
-import android.app.Activity
 import android.app.Application
 import android.net.Uri
-import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -298,25 +295,9 @@ class RestoredWorkTest {
 
     private fun pick(mode: SourceMode, uris: List<Uri>) = onUi { model.pendingMode = mode; model.consumeUris(uris) }
 
-    /** Android keeps the saved state of the screen and drops everything the app had in memory, without telling it. */
-    @Suppress("UNCHECKED_CAST")
     private fun removeFromMemory() {
         val before = model
-        val forget = object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
-                val models = ViewModelStore::class.java.getDeclaredField("map").apply { isAccessible = true }
-                (models.get((activity as ComponentActivity).viewModelStore) as MutableMap<String, Any>).clear()
-            }
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
-        }
-        app.registerActivityLifecycleCallbacks(forget)
-        try { scenario.recreate() } finally { app.unregisterActivityLifecycleCallbacks(forget) }
+        app.withoutMemory { scenario.recreate() }
         before.viewModelScope.cancel()
         findModel()
         assertNotSame("The app was really removed", before, model)

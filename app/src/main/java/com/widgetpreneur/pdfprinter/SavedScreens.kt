@@ -26,8 +26,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** What was on screen in one window: the tab behind the open screens, and the screens with the unfinished work on them. */
-internal class SavedScreens(val tab: Tab, val folder: String?, val filesOnly: Boolean, val routes: List<Route>)
+/**
+ * What was on screen in one window: the tab behind the open screens, and the screens with the unfinished work on them.
+ * Screens that were set aside wait for a plan and are not on screen.
+ */
+internal class SavedScreens(val tab: Tab, val folder: String?, val filesOnly: Boolean, val routes: List<Route>, val setAside: List<Route>)
 
 /** The rest of the open screens once a protected PDF is unlocked again. Only this phone’s secure storage can read it. */
 internal class SealedScreens(val content: String, val unsaved: Boolean, val files: List<File>)
@@ -48,8 +51,10 @@ internal class ScreenStore(context: Context, private val engine: PdfEngine) {
     fun save(window: String, screens: SavedScreens) {
         val pictures = JSONArray()
         val routes = write(screens.routes, pictures)
+        val setAside = write(screens.setAside, pictures)
         val content = json("version" to VERSION, "tab" to screens.tab.name, "folder" to screens.folder, "filesOnly" to screens.filesOnly,
-            "routes" to routes, "pictures" to pictures, "files" to screens.routes.flatMap { it.workingFiles() }.map { it.path }.toJson())
+            "routes" to routes, "setAside" to setAside, "pictures" to pictures,
+            "files" to (screens.routes + screens.setAside).flatMap { it.workingFiles() }.map { it.path }.toJson())
         if (!root.isDirectory && !root.mkdirs()) throw IOException("Couldn’t open local storage.")
         val file = stored(window)
         val output = file.startWrite()
@@ -65,8 +70,9 @@ internal class ScreenStore(context: Context, private val engine: PdfEngine) {
     fun load(window: String): SavedScreens? {
         val content = read(stored(window)) ?: return null
         return try {
+            val reader = ScreenReader(content.getJSONArray("pictures"))
             SavedScreens(Tab.valueOf(content.getString("tab")), content.text("folder"), content.getBoolean("filesOnly"),
-                ScreenReader(content.getJSONArray("pictures")).routes(content.getJSONArray("routes")))
+                reader.routes(content.getJSONArray("routes")), content.optJSONArray("setAside")?.let(reader::routes).orEmpty())
         } catch (_: JSONException) { null } // Written by another version of the app.
         catch (_: IllegalArgumentException) { null }
     }

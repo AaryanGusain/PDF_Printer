@@ -1,18 +1,23 @@
 package com.widgetpreneur.pdfprinter
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +28,8 @@ import org.junit.Before
 import org.junit.Rule
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertNotSame
 
 /** Opens the real app with its tools unlocked and leaves the phone the way it was. */
 abstract class WorkspaceTest {
@@ -37,12 +44,14 @@ abstract class WorkspaceTest {
     private val access = app.getSharedPreferences("access", 0)
     private val workspace = app.getSharedPreferences("workspace", 0)
     private var previousAccess: Boolean? = null
+    private var introduced = false
     private var previousState = mapOf<String, String?>()
     protected var previousIds = setOf<String>()
     private lateinit var launched: ActivityScenario<MainActivity>
 
     @Before fun unlock() = runBlocking {
         previousAccess = access.all["preview_unlocked"] as? Boolean
+        introduced = workspace.getBoolean("onboarding_finished", false)
         previousState = listOf("recents", "conversions", "pdf_reading_positions").associateWith { workspace.getString(it, null) }
         previousIds = library.files().map { it.id }.toSet()
         access.edit().putBoolean("preview_unlocked", true).commit()
@@ -51,7 +60,7 @@ abstract class WorkspaceTest {
 
     @After fun restore() = runBlocking {
         access.edit().apply { previousAccess?.let { putBoolean("preview_unlocked", it) } ?: remove("preview_unlocked") }.commit()
-        workspace.edit().apply { previousState.forEach { (key, value) -> putString(key, value) } }.commit()
+        workspace.edit().apply { previousState.forEach { (key, value) -> putString(key, value) } }.putBoolean("onboarding_finished", introduced).commit()
         newFiles().forEach { library.delete(it.id) }
         work.deleteRecursively()
         Unit
@@ -69,6 +78,14 @@ abstract class WorkspaceTest {
         steps()
     }
 
+    /** Opens the app the way another app does it. */
+    protected fun launched(intent: Intent, steps: (activity: () -> Activity) -> Unit) = ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+        launched = scenario
+        lateinit var window: Activity
+        scenario.onActivity { window = it }
+        steps { window }
+    }
+
     /** Opens the app as someone without a plan sees it: from the introduction on or, once it was seen, from the page with the prices on. */
     protected fun withoutPlan(introduced: Boolean = true, intent: Intent = Intent(app, MainActivity::class.java), steps: () -> Unit) {
         val seen = workspace.getBoolean("onboarding_finished", false)
@@ -80,6 +97,26 @@ abstract class WorkspaceTest {
                 steps()
             }
         } finally { workspace.edit().putBoolean("onboarding_finished", seen).commit() }
+    }
+
+    /** The subscription runs out while the app is open. Whoever has one saw the introduction long ago. */
+    @Suppress("UNCHECKED_CAST")
+    protected fun planEnds() {
+        access.edit().remove("preview_unlocked").commit()
+        val unlocked = WorkspaceModel::class.java.getDeclaredField("previewUnlocked\$delegate").apply { isAccessible = true }
+        val model = model
+        onUi { model.finishOnboarding() }
+        onUi { (unlocked.get(model) as MutableState<Boolean>).value = false }
+    }
+
+    /** Android takes the app out of memory and opens it again later. */
+    protected fun removeFromMemory() {
+        val before = model
+        compose.waitForIdle()
+        app.withoutMemory { launched.recreate() }
+        before.viewModelScope.cancel()
+        assertNotSame("The app was really removed", before, model)
+        compose.waitForIdle()
     }
 
     protected fun onUi(action: () -> Unit) { launched.onActivity { action() }; compose.waitForIdle() }
@@ -151,6 +188,26 @@ abstract class WorkspaceTest {
     protected fun asset(name: String): File = work.resolve(name).also { file ->
         InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input -> file.outputStream().use(input::copyTo) }
     }
+}
+
+/** Android keeps the saved state of the screen and drops everything the app had in memory, without telling it. */
+@Suppress("UNCHECKED_CAST")
+internal fun Application.withoutMemory(recreate: () -> Unit) {
+    val forget = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+            val models = ViewModelStore::class.java.getDeclaredField("map").apply { isAccessible = true }
+            (models.get((activity as ComponentActivity).viewModelStore) as MutableMap<String, Any>).clear()
+        }
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+    registerActivityLifecycleCallbacks(forget)
+    try { recreate() } finally { unregisterActivityLifecycleCallbacks(forget) }
 }
 
 /** How much of a part of a picture is ink, from 0 to 1. The place is a part of the whole picture. */

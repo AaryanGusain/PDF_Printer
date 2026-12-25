@@ -1,6 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.asImageBitmap
@@ -98,6 +99,9 @@ internal fun PdfPrinterApp(
     scan: () -> Unit, printSettings: () -> Unit, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit,
     openExternal: (File) -> Unit, purchase: (BillingPeriod) -> Unit, manageSubscription: () -> Unit,
 ) {
+    val activity = LocalActivity.current
+    // Back would close the window, and the work that waits for a plan with it. The app only steps into the background instead.
+    BackHandler(model.workWaits && (model.phase == SessionPhase.OFFER || model.phase == SessionPhase.FILES_ONLY)) { activity?.moveTaskToBack(true) }
     val background = if (model.phase == SessionPhase.OFFER) Modifier.entryBackground()
         else Modifier.background(MaterialTheme.colorScheme.background)
     Box(Modifier.fillMaxSize().then(background).oneTapPerPage(model.phase),

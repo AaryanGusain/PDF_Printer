@@ -14,7 +14,6 @@ import com.revenuecat.purchases.Package
 import com.revenuecat.purchases.PurchaseParams
 import com.revenuecat.purchases.Purchases
 import com.revenuecat.purchases.PurchasesConfiguration
-import com.revenuecat.purchases.PurchasesErrorCode
 import com.revenuecat.purchases.PurchasesException
 import com.revenuecat.purchases.PurchasesTransactionException
 import com.revenuecat.purchases.Store
@@ -85,9 +84,9 @@ internal class Subscriptions(application: Application, private val scope: Corout
                     subscriptionPlan(offering?.annual, BillingPeriod.YEARLY)?.let { put(BillingPeriod.YEARLY, it) }
                 }
                 if (plans.isEmpty()) planError = "Subscription plans are currently unavailable from Google Play."
-            } catch (_: PurchasesException) {
+            } catch (failure: PurchasesException) {
                 plans = emptyMap()
-                planError = "Couldn’t load prices from Google Play. Try again."
+                planError = pricesProblem(failure.code)
             } finally {
                 loadingPlans = false
             }
@@ -128,14 +127,7 @@ internal class Subscriptions(application: Application, private val scope: Corout
             try {
                 work()
             } catch (failure: PurchasesException) {
-                message = when {
-                    failure is PurchasesTransactionException && failure.userCancelled -> null
-                    failure.error.code == PurchasesErrorCode.PaymentPendingError ->
-                        "Google Play is waiting for payment. Access will become available after payment is confirmed."
-                    failure.error.code == PurchasesErrorCode.ProductAlreadyPurchasedError ->
-                        "This Google Play account already has a purchase. Select Restore purchases to recover access."
-                    else -> "Couldn’t complete this request with Google Play. Try again."
-                }
+                message = if (failure is PurchasesTransactionException && failure.userCancelled) null else purchaseProblem(failure.code)
             } finally {
                 action = null
             }

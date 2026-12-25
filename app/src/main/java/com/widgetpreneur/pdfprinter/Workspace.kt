@@ -276,7 +276,7 @@ private fun Workspace(
                     is Route.EditableResult -> EditableResultScreen(route.item, route.recognizedPages, route.sourceMode,
                         saved = { route.saved?.let { SavedCard(it, route.item.file, route.item.id, model) } },
                         share = { share(listOf(route.item.file)) }, save = { saveToFiles(route.item.file) },
-                        open = { openExternal(route.item.file) }, allowConversion = !filesOnly,
+                        open = { openExternal(route.item.file) }, allowConversion = !filesOnly, made = route.made,
                         convert = { title, fit -> model.officeToPdf(route.item, title, fit) })
                     is Route.Exported -> ExportResults(route.files, model::open, share)
                     Route.Scan -> ScanScreen(model.scannerStarting, model.scannerMessage, scan, photos, browse)

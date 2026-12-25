@@ -225,7 +225,7 @@ private class ScreenWriter(private val pictures: JSONArray, private val encoded:
             "selected" to route.session.selected)
         is Route.EditableFormats -> screen("formats", "document" to document(route.document))
         is Route.EditableResult -> screen("editable", "item" to item(route.item), "recognized" to route.recognizedPages,
-            "mode" to route.sourceMode.name, "saved" to route.saved?.name)
+            "mode" to route.sourceMode.name, "saved" to route.saved?.name, "made" to route.made)
         is Route.Exported -> screen("exported", "files" to route.files.map(::item).toJson())
         is Route.PreparePrint -> print(route.setup)
         is Route.CreateTextPdf -> route.draft.let {
@@ -407,7 +407,7 @@ private class ScreenReader(pictures: JSONArray, private val access: PdfAccess? =
         "formats" -> document(value)?.let { Route.EditableFormats(it) }
         "editable" -> item(value.getJSONObject("item"))?.let {
             Route.EditableResult(it, if (value.has("recognized")) value.getInt("recognized") else null, SourceMode.valueOf(value.getString("mode")),
-                value.text("saved")?.let(SavedFile::valueOf))
+                value.text("saved")?.let(SavedFile::valueOf), value.optBoolean("made"))
         }
         "exported" -> Route.Exported(value.getJSONArray("files").objects().mapNotNull(::item))
         "print" -> print(value)

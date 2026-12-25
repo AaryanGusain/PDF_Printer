@@ -132,6 +132,8 @@ sealed interface Route {
         val recognizedPages: Int? = null,
         val sourceMode: SourceMode = SourceMode.OPEN,
         val saved: SavedFile? = null,
+        /** It was just made from a PDF. Nobody wants to turn it back into one. */
+        val made: Boolean = false,
     ) : Route
     data class Exported(val files: List<LibraryFile>) : Route
     data object Scan : Route
@@ -1106,10 +1108,11 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun exportEditable(document: OpenDocument, format: ExportFormat) {
         perform("Converting to ${format.label}…", {
             val scratch = library.scratch()
+            if (route is Route.EditableFormats) pop()
             try {
                 val output = File(scratch, cleanName(document.title, 160) + "." + format.extension)
                 val recognized = engine.exportEditable(document.file, output, format)
-                Route.EditableResult(library.add(listOf(output)).single(), recognized, saved = SavedFile.COPY)
+                Route.EditableResult(library.add(listOf(output)).single(), recognized, saved = SavedFile.COPY, made = true)
             } finally { scratch.deleteRecursively() }
         }) { result ->
             rememberConversion(listOf(result.item.id))

@@ -1,10 +1,14 @@
 package com.widgetpreneur.pdfprinter
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -85,6 +89,38 @@ class SavedFileTest : WorkspaceTest() {
             visible("Save").performClick()
             visible("Saved to My Files as “$tag Final.docx”").assertIsDisplayed()
             assertTrue((model.route as Route.EditableResult).item.file.isFile)
+        }
+    }
+
+    @Test fun anExportedFileIsOpenedAndNotConvertedBack() {
+        val source = source()
+        var asked: Intent? = null
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                asked = intent
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        home {
+            val made = open<Route.EditableResult> { exportEditable(source, ExportFormat.WORD) }.item
+            visible("Open Word file").assertIsDisplayed()
+            compose.onNodeWithText("Convert to PDF").assertDoesNotExist()
+            // Also without the message on top, and after the phone was turned.
+            described("Hide message").performClick()
+            recreate()
+            compose.onNodeWithText("Convert to PDF").assertDoesNotExist()
+            InstrumentationRegistry.getInstrumentation().addMonitor(monitor)
+            try {
+                visible("Open Word file").performClick()
+                compose.waitForIdle()
+            } finally { InstrumentationRegistry.getInstrumentation().removeMonitor(monitor) }
+            assertEquals(ExportFormat.WORD.mime, asked?.type)
+            assertTrue(asked?.data.toString(), "docx" in asked?.data.toString())
+            // Opened later from My Files, it is a Word file like any other.
+            onUi { while (model.route != null) model.pop(); model.open(made) }
+            visible("Convert to PDF").assertIsDisplayed()
+            visible("Open in another app").assertExists()
         }
     }
 

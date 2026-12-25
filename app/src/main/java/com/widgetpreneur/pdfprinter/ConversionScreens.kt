@@ -262,7 +262,7 @@ fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: () -
 
 @Composable
 fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceMode, saved: @Composable () -> Unit, share: () -> Unit,
-                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, convert: (String, SheetFit) -> Unit) {
+                         save: () -> Unit, open: () -> Unit, allowConversion: Boolean = true, made: Boolean = false, convert: (String, SheetFit) -> Unit) {
     val format = ExportFormat.forFile(item.file)
     var name by rememberSaveable(item.title) { mutableStateOf(item.title) }
     var fit by rememberSaveable(item.id) { mutableStateOf(SheetFit.READABLE) }
@@ -276,7 +276,9 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
             Text("Text recognized on ${recognizedPages} scanned ${if (recognizedPages == 1) "page" else "pages"}. Review the result before using it.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (format != null && allowConversion) {
+        if (made) PrimaryAction(if (format == ExportFormat.TEXT) "Open text file" else "Open ${format?.label.orEmpty()} file",
+            icon = Icons.Rounded.FileOpen, onClick = open)
+        else if (format != null && allowConversion) {
             Spacer(Modifier.height(3.dp))
             OutlinedTextField(name, { name = it.take(220) }, label = { Text("PDF file name") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -287,7 +289,7 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
             PrimaryAction(if (mode == SourceMode.PRINT) "Convert and preview" else "Convert to PDF",
                 icon = Icons.Rounded.Description, enabled = outputName.isNotEmpty()) { convert(outputName, fit) }
         }
-        ActionRow("Open in another app", "Open this document", Icons.Rounded.FileOpen, onClick = open)
+        if (!made) ActionRow("Open in another app", "Open this document", Icons.Rounded.FileOpen, onClick = open)
         ActionRow("Save to Files", "Choose a folder for this copy", Icons.Rounded.Save, onClick = save)
         ActionRow("Share", "Send this editable document", Icons.Rounded.Share, tone = ActionTone.VIOLET, onClick = share)
     }

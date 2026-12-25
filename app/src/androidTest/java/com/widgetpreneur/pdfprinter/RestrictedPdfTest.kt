@@ -1,6 +1,7 @@
 package com.widgetpreneur.pdfprinter
 
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -75,6 +76,34 @@ class RestrictedPdfTest : WorkspaceTest() {
             open<Route.Detail> { importFiles(listOf(uri(file)), SourceMode.OPEN) }
             compose.onNodeWithContentDescription("Markup").performClick()
             visible("The owner of this PDF doesn’t allow adding marks", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test fun whatThisPdfDoesNotAllowIsGreyAndSaysWhy() {
+        val locked = stored(protect(makeTextPdf(work.resolve("plain.pdf"), form = true), "Locked") { setCanPrint(false) }, 2)
+        val free = stored(makeTextPdf(work.resolve("$tag free.pdf")), 2)
+        fun openPdf(document: OpenDocument) = open<Route.Detail> { open(items.first { it.id == document.id }) }
+        val refused = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not allowed by this PDF")
+        home {
+            onUi { model.reloadSavedState() }
+            compose.waitUntil(patience) { model.items.any { it.id == locked.id } }
+            openPdf(locked)
+            val buttons = listOf("Find in PDF" to "searching", "Markup" to "adding marks", "Fill & Sign" to "filling", "Print" to "printing", "Edit" to "adding text")
+            fun button(name: String) = compose.onNode(hasClickAction() and (hasText(name) or hasContentDescription(name)))
+            for ((name, reason) in buttons) {
+                button(name).assertIsDisplayed().assert(refused).performClick()
+                visible("The owner of this PDF doesn’t allow", substring = true).assertIsDisplayed()
+                assertTrue("$name: ${model.error}", reason in model.error.orEmpty())
+                visible("OK").performClick()
+                assertTrue("$name leaves the PDF open", model.route is Route.Detail)
+            }
+            described("PDF actions").performClick()
+            for (entry in listOf("Edit existing content", "Export editable file", "Extract Pages", "Compress PDF", "Export to Images")) {
+                compose.onNode(hasClickAction() and hasText(entry)).performScrollTo().assert(refused)
+            }
+            onUi { model.pop() }
+            openPdf(free)
+            for ((name) in buttons) button(name).assertIsDisplayed().assert(!refused)
         }
     }
 

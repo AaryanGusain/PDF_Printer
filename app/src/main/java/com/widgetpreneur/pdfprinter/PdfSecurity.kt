@@ -37,7 +37,8 @@ enum class PdfUse(val words: String, private val needs: (Set<PdfRight>) -> Boole
     CONTENT("changing its content", { PdfRight.CHANGE in it }),
     COMPRESS("changing it, not even to make it smaller", { PdfRight.CHANGE in it }),
     EXTRACT("taking out pages", { PdfRight.PAGES in it && PdfRight.COPY in it }),
-    CONVERT("copying its content into another file", { PdfRight.COPY in it });
+    CONVERT("copying its content into another file", { PdfRight.COPY in it }),
+    FIND("searching its text", { PdfRight.COPY in it });
 
     fun allowedBy(rights: Set<PdfRight>) = needs(rights)
 }
@@ -46,11 +47,10 @@ data class PdfAccess(
     val pages: Int, val protected: Boolean, val owner: Boolean, val canPrint: Boolean, val rights: Set<PdfRight>, val signed: Boolean = false,
 ) {
     val canPrepareSecureCopy get() = !protected || owner
-    val canFind get() = PdfRight.COPY in rights
-
     /** Why a tool can’t be used, or null when it can. */
-    fun refusal(use: PdfUse): String? = if (use.allowedBy(rights)) null
-        else "The owner of this PDF doesn’t allow ${use.words}. $OWNER_HINT"
+    fun refusal(use: PdfUse): String? = if (use.allowedBy(rights)) null else refusal(use.words)
+    val printRefusal get() = if (canPrint) null else refusal("full-quality printing")
+    private fun refusal(words: String) = "The owner of this PDF doesn’t allow $words. $OWNER_HINT"
 }
 
 internal const val OWNER_HINT = "If you have the owner password, choose “Unlock as owner” in PDF actions."

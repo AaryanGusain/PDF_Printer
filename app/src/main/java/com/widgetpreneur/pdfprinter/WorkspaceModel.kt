@@ -1040,6 +1040,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         else error = "This PDF has no form fields, and its owner doesn’t allow adding text or a signature."
     }
 
+    fun find(document: OpenDocument) { if (allowed(document, PdfUse.FIND)) push(Route.Find(document)) }
+
     fun markup(document: OpenDocument) {
         if (allowed(document, PdfUse.MARKUP)) perform("Opening markup…", {
             val scratch = library.draftFolder()
@@ -1265,8 +1267,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     }
 
     fun print(document: OpenDocument) {
-        if (document.security?.canPrint == false) error = "The owner of this PDF doesn’t allow full-quality printing. $OWNER_HINT"
-        else print(document.file)
+        val refusal = document.security?.printRefusal
+        if (refusal != null) error = refusal else print(document.file)
     }
 
     fun print(document: File) {

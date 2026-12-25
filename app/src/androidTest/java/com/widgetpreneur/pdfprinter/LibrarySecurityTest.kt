@@ -80,7 +80,7 @@ class LibrarySecurityTest {
         assertTrue(runCatching { engine.pdfAccess(secured) }.exceptionOrNull() is PdfPasswordRequired)
         assertTrue(runCatching { engine.pdfAccess(secured, "bad password") }.exceptionOrNull() is PdfPasswordRequired)
         val access = engine.pdfAccess(secured, password)
-        assertTrue(access.protected && access.owner && access.canPrint && access.canFind)
+        assertTrue(access.protected && access.owner && access.canPrint && access.refusal(PdfUse.FIND) == null)
         engine.rememberPassword(secured, password)
         engine.load(secured).use {
             assertEquals(256, it.encryption.length)
@@ -110,7 +110,7 @@ class LibrarySecurityTest {
             pdf.save(restricted)
         }
         val reader = engine.pdfAccess(restricted, "viewer-key")
-        assertFalse(reader.owner || reader.canPrint || reader.canFind || reader.canPrepareSecureCopy)
+        assertFalse(reader.owner || reader.canPrint || reader.refusal(PdfUse.FIND) == null || reader.canPrepareSecureCopy)
         engine.rememberPassword(restricted, "viewer-key")
         assertTrue(runCatching { engine.printPageCount(restricted) }.exceptionOrNull() is FileProblem)
         assertTrue(runCatching { engine.saveProtectedCopy(restricted, work.resolve("Bad.pdf"), "escape-key") }

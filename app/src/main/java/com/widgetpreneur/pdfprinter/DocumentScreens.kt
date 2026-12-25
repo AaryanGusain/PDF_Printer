@@ -274,20 +274,20 @@ fun DocumentScreen(
             }
             if (largeText) {
                 if (!filesOnly) {
-                    PreviewAction("Print", Icons.Rounded.Print, Modifier.fillMaxWidth()) { model.print(document) }
+                    PreviewAction("Print", Icons.Rounded.Print, Modifier.fillMaxWidth().refused(document.security?.printRefusal != null)) { model.print(document) }
                 }
                 PreviewAction("Share", Icons.Rounded.Share, Modifier.fillMaxWidth()) { share(listOf(document.file)) }
                 if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
-                    PreviewAction("Edit", Icons.Rounded.Edit, Modifier.fillMaxWidth()) { model.edit(document) }
+                    PreviewAction("Edit", Icons.Rounded.Edit, Modifier.fillMaxWidth().refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!filesOnly) {
-                        PreviewAction("Print", Icons.Rounded.Print, Modifier.weight(1f)) { model.print(document) }
+                        PreviewAction("Print", Icons.Rounded.Print, Modifier.weight(1f).refused(document.security?.printRefusal != null)) { model.print(document) }
                     }
                     PreviewAction("Share", Icons.Rounded.Share, Modifier.weight(1f)) { share(listOf(document.file)) }
                     if (!filesOnly && document.kind == FileKind.PDF && document.id != null) {
-                        PreviewAction("Edit", Icons.Rounded.Edit, Modifier.weight(1f)) { model.edit(document) }
+                        PreviewAction("Edit", Icons.Rounded.Edit, Modifier.weight(1f).refused(document.security?.refusal(PdfUse.EDIT) != null)) { model.edit(document) }
                     }
                 }
             }

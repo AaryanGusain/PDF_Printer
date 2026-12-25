@@ -343,17 +343,18 @@ private fun Route.title(): String = when (this) {
 
 @Composable
 private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveToFiles: (File) -> Unit, filesOnly: Boolean) {
+    fun look(use: PdfUse) = Modifier.refused(document.security?.refusal(use) != null)
     if (document.kind == FileKind.IMAGE) {
         if (!filesOnly) IconButton(onClick = { model.convert(document) }) {
             Icon(Icons.Rounded.Description, "Convert to PDF")
         }
     } else {
-        if (document.security?.canFind != false) IconButton(onClick = { model.push(Route.Find(document)) }) {
+        IconButton(onClick = { model.find(document) }, look(PdfUse.FIND)) {
             Icon(Icons.Rounded.Search, "Find in PDF")
         }
         if (!filesOnly) {
-            IconButton(onClick = { model.markup(document) }) { Icon(Icons.Rounded.Highlight, "Markup") }
-            IconButton(onClick = { model.fill(document) }) { Icon(Icons.Rounded.Draw, "Fill & Sign") }
+            IconButton(onClick = { model.markup(document) }, look(PdfUse.MARKUP)) { Icon(Icons.Rounded.Highlight, "Markup") }
+            IconButton(onClick = { model.fill(document) }, look(PdfUse.FILL)) { Icon(Icons.Rounded.Draw, "Fill & Sign") }
         }
     }
 
@@ -388,27 +389,27 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
                 }
             }
             if (!filesOnly && document.kind == FileKind.PDF) {
-                DropdownMenuItem(text = { Text("Edit existing content") },
+                DropdownMenuItem(text = { Text("Edit existing content") }, modifier = look(PdfUse.CONTENT),
                     leadingIcon = { IconBox(Icons.Rounded.EditNote, 33.dp, ActionTone.APRICOT) }, onClick = {
                         expanded = false
                         model.editContent(document)
                     })
-                DropdownMenuItem(text = { Text("Export editable file") },
+                DropdownMenuItem(text = { Text("Export editable file") }, modifier = look(PdfUse.CONVERT),
                     leadingIcon = { IconBox(PdfTool.EXPORT_EDITABLE.icon, 33.dp, ActionTone.INDIGO) }, onClick = {
                         expanded = false
                         model.chooseFormat(document)
                     })
-                DropdownMenuItem(text = { Text("Extract Pages") },
+                DropdownMenuItem(text = { Text("Extract Pages") }, modifier = look(PdfUse.EXTRACT),
                     leadingIcon = { IconBox(PdfTool.EXTRACT.icon, 33.dp, PdfTool.EXTRACT.tone) }, onClick = {
                         expanded = false
                         model.selectPages(document)
                     })
-                DropdownMenuItem(text = { Text("Compress PDF") },
+                DropdownMenuItem(text = { Text("Compress PDF") }, modifier = look(PdfUse.COMPRESS),
                     leadingIcon = { IconBox(PdfTool.COMPRESS.icon, 33.dp, PdfTool.COMPRESS.tone) }, onClick = {
                         expanded = false
                         model.compress(document)
                     })
-                DropdownMenuItem(text = { Text("Export to Images") },
+                DropdownMenuItem(text = { Text("Export to Images") }, modifier = look(PdfUse.CONVERT),
                     leadingIcon = { IconBox(PdfTool.PDF_TO_IMAGES.icon, 33.dp, PdfTool.PDF_TO_IMAGES.tone) }, onClick = {
                         expanded = false
                         model.convert(document)

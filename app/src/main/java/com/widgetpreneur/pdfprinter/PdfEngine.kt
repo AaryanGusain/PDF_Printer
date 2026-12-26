@@ -431,7 +431,8 @@ class PdfEngine(context: Context) {
         PrintableDocumentInfo(document.numberOfPages, page.width, page.height)
     }
 
-    suspend fun writePrintPages(file: File, indices: List<Int>, sink: OutputStream) {
+    /** Android gets a job that everybody can read, unless a [password] is given. */
+    suspend fun writePrintPages(file: File, indices: List<Int>, sink: OutputStream, password: String? = null) {
         coroutineContext.ensureActive()
         load(file).use { document ->
             requireFullPrintAccess(document)
@@ -462,7 +463,7 @@ class PdfEngine(context: Context) {
                     page.annotations = emptyList()
                 }
                 document.documentCatalog.acroForm = null
-                if (document.isEncrypted) document.isAllSecurityToBeRemoved = true
+                protectAgain(document, password)
                 document.save(sink)
             }
         }

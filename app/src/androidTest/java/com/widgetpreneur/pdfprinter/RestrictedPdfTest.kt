@@ -1,10 +1,12 @@
 package com.widgetpreneur.pdfprinter
 
+import android.accessibilityservice.AccessibilityService
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
@@ -190,5 +192,27 @@ class RestrictedPdfTest : WorkspaceTest() {
         val printed = work.resolve("Print.pdf")
         printed.outputStream().use { engine.writePrintPages(signed, listOf(1), it) }
         assertTrue("On paper", engine.thumbnail(printed, 0, 600).ink(PageRegion(.18f, .715f, .26f, .725f)) > .95f)
+    }
+
+    /** The app can be ended while Android’s print window is open. Then nothing of the PDF may lie around without its password. */
+    @Test fun aPrintJobOfAProtectedPdfKeepsItsPassword() {
+        val document = stored(protect(makeTextPdf(work.resolve("plain.pdf")), "Secret", "open me") { setCanPrint(true); setCanPrintFaithful(true) }, 2)
+        val folders = File(app.cacheDir, "transfers")
+        val before = folders.list().orEmpty().toSet()
+        home {
+            onUi { model.engine.rememberPassword(document.file, "open me") }
+            onUi { model.sendPrint(PrintSetup(listOf(document.file), 2, tag, protectedInput = true), listOf(0, 1)) }
+            fun copies() = folders.listFiles().orEmpty().filter { it.name !in before }.flatMap { it.walkTopDown() }.filter { it.name == "$tag.pdf" }
+            compose.waitUntil("The print window is open", patience) { model.error != null || model.printHistory.any { it.title == tag } }
+            val copy = copies().single()
+            assertThrows(PdfPasswordRequired::class.java) { engine.pdfAccess(copy, "") }
+            // Android still gets a job that every printer can read.
+            val printed = work.resolve("printed.pdf")
+            runBlocking { printed.outputStream().use { model.engine.writePrintPages(copy, listOf(0, 1), it) } }
+            engine.load(printed).use { assertFalse(it.isEncrypted); assertEquals(2, it.numberOfPages) }
+            assertTrue(read(printed).isNotBlank())
+            InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            compose.waitUntil("The copy is gone when the print window is closed", 20_000) { !copy.exists() }
+        }
     }
 }

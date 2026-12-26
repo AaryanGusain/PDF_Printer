@@ -70,8 +70,11 @@ internal suspend fun PdfEngine.composePrintPdf(
         FileKind.PDF -> {
             val preserve = options.paper == null && options.perSheet == 1 && options.orientation == PrintRotation.AUTO &&
                 options.margin == PdfMargin.NONE && options.fit == PrintFit.FIT
-            if (preserve) output.outputStream().use { writePrintPages(first, jobPages, it) }
-            else layoutPdfForPrint(first, output, options, jobPages)
+            // A job lies in the cache while Android’s print window is open, and longer when the app is ended there. It keeps its password until it is printed.
+            val password = passwordFor(first)?.takeIf { sheet == null && it.isNotEmpty() }
+            if (preserve) output.outputStream().use { writePrintPages(first, jobPages, it, password) }
+            else layoutPdfForPrint(first, output, options, jobPages, password)
+            password?.let { rememberPassword(output, it) }
         }
         FileKind.IMAGE -> {
             val pictures = sources.mapIndexed { index, file -> PrintPhoto(file, photos.getOrElse(index) { PhotoPrintSettings() }) }
@@ -86,7 +89,7 @@ internal suspend fun PdfEngine.composePrintPdf(
 }
 
 private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, options: PrintLayout,
-                                                selected: List<Int>) = load(source).use { document ->
+                                                selected: List<Int>, password: String?) = load(source).use { document ->
     requireFullPrintAccess(document)
     val sourcePages = document.pages.toList()
     val original = selected.map { index ->
@@ -132,8 +135,14 @@ private suspend fun PdfEngine.layoutPdfForPrint(source: File, output: File, opti
         }
     }
     coroutineContext.ensureActive()
-    if (document.isEncrypted) document.isAllSecurityToBeRemoved = true
+    protectAgain(document, password)
     document.save(output)
+}
+
+/** With a [password] the copy gets the same one. Without it, it opens for everybody. */
+internal fun protectAgain(document: PDDocument, password: String?) {
+    if (!document.isEncrypted) return
+    if (password == null) document.isAllSecurityToBeRemoved = true else applyPdfPassword(document, password)
 }
 
 private fun List<PrintPhoto>.photo(index: Int) = getOrNull(index) ?: throw FileProblem("A selected image is unavailable.")

@@ -59,6 +59,22 @@ class ShapedTextTest : WorkspaceTest() {
         for (pdf in listOf(typed, converted)) assertEquals(pdf.name, words.map { it.replace(" ", "") }, text(pdf, true).map { it.replace(" ", "") })
     }
 
+    /** The gap of a space is small beside letters that are as wide as they are high. */
+    @Test fun spacesBetweenChineseJapaneseAndKoreanWordsStay() = runBlocking {
+        val words = listOf("日本語 大人 山川", "中文 人口 水火", "한국어 문서 읽기", "申請書 Form 7 東京", "全部一起写的句子，没有空格。")
+        val typed = work.resolve("Typed.pdf")
+        engine.createTextPdf(typed, words.joinToString("\n"), PdfPaper.A4, labels = false)
+        val note = work.resolve("Note.txt").apply { writeText(words.joinToString("\n")) }
+        val converted = work.resolve("Converted.pdf")
+        engine.officeToPdf(note, converted, PdfPaper.A4)
+        for (pdf in listOf(typed, converted)) {
+            val index = engine.indexPdf(pdf)
+            assertEquals(pdf.name, words, index.pages.flatMap { it.lines }.map { line -> line.joinToString(" ") { it.text } })
+            assertEquals(1, index.find("大人 山川").size)
+            assertEquals(1, index.find("没有空格").size)
+        }
+    }
+
     /** Many fonts have one shape for "fi". Another app would copy it as a single character, and not find "confirm". */
     @Test fun lettersThatTouchStayLetters() = runBlocking {
         val words = "confirm the office offer flat"

@@ -185,6 +185,23 @@ private class SearchTextReader(pageCount: Int, private val looks: Boolean = fals
     override fun endPage(page: PDPage) { flush(); inks.clear() }
 
     override fun writeString(text: String, positions: List<TextPosition>) {
+        val starts = positions.wordsBesideWideLetters()
+        if (starts.isEmpty() || positions.sumOf { it.unicode.length } != text.length) {
+            addWords(text, positions)
+            return
+        }
+        var from = 0
+        var read = 0
+        for (to in starts + positions.size) {
+            val part = positions.subList(from, to)
+            val length = part.sumOf { it.unicode.length }
+            addWords(text.substring(read, read + length), part)
+            from = to
+            read += length
+        }
+    }
+
+    private fun addWords(text: String, positions: List<TextPosition>) {
         if (text.isBlank() || positions.isEmpty()) return
         val words = text.trim().split(searchSpacing)
         val runs = mutableListOf<MutableList<TextPosition>>()
@@ -233,6 +250,22 @@ private class SearchTextReader(pageCount: Int, private val looks: Boolean = fals
 }
 
 private const val NOT_PAINTED = -1
+
+/**
+ * PDFBox measures the gap between two words against the average letter. A Chinese, Japanese or Korean letter is about four times as wide
+ * as a space, so words of them ran together. Tells which letters begin a new word. Letters that are spread out evenly are no words.
+ */
+private fun List<TextPosition>.wordsBesideWideLetters(): List<Int> {
+    if (none { it.isWideLetter() }) return emptyList()
+    val gaps = zipWithNext { letter, next -> next.xDirAdj - letter.xDirAdj - letter.widthDirAdj }
+    val usual = if (gaps.size < 3) 0f else gaps.sorted()[gaps.size / 2].coerceAtLeast(0f)
+    return gaps.indices.filter { i ->
+        val wide = listOf(this[i], this[i + 1]).filter { it.isWideLetter() }
+        wide.isNotEmpty() && gaps[i] - usual > wide.maxOf { it.widthDirAdj } * .15f
+    }.map { it + 1 }
+}
+
+private fun TextPosition.isWideLetter() = unicode.any { it.code in 0x3040..0x30FF || it.code in 0x3400..0x9FFF || it.code in 0xAC00..0xD7A3 }
 
 private fun TextPosition.look(color: Int): WordLook {
     val descriptor = font.fontDescriptor

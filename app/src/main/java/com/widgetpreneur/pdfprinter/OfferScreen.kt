@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import android.net.nsd.NsdManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,9 +23,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,6 +48,8 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
                          printSettings: () -> Unit) {
     var reviewDialog by remember { mutableStateOf(false) }
     if (reviewDialog) ReviewerAccessDialog(model) { reviewDialog = false }
+    var checkingPrinter by rememberSaveable { mutableStateOf(false) }
+    if (checkingPrinter) PrinterCheckDialog(printSettings) { checkingPrinter = false }
     val subscriptions = model.subscriptions
     val preview = model.previewBilling
     var trackedView by rememberSaveable { mutableStateOf(false) }
@@ -132,7 +139,7 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
                 if (error != null && subscriptions.configured) OfferLink("Retry prices", onClick = subscriptions::loadPlans)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                OfferLink("Check printer setup", onClick = printSettings)
+                OfferLink("Check printer setup", onClick = { checkingPrinter = true })
                 if (!preview) OfferLink("Manage subscription", enabled = !purchasing, onClick = manage)
                 for ((label, url) in helpLinks) OfferLink(label, onClick = {
                     runCatching { uriHandler.openUri(url) }.onFailure { model.error = "Couldn’t open the browser." }
@@ -186,6 +193,33 @@ private fun OfferLink(text: String, enabled: Boolean = true, onClick: () -> Unit
     TextButton(onClick = { Analytics.tap("paywall", text.lowercase().replace(' ', '_')); onClick() }, enabled = enabled, colors = ButtonDefaults.textButtonColors(
         contentColor = EntrySecondary, disabledContentColor = Color(0xFF7B89AF),
     )) { Text(text, textAlign = TextAlign.Center) }
+}
+
+/** People ask this before they pay: is there a printer that this phone can reach? */
+@Composable
+private fun PrinterCheckDialog(printSettings: () -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    val search = remember { DeviceSearch(context.getSystemService(NsdManager::class.java)) }
+    var round by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(round) { search.run() }
+    val printers = search.devices.filter { it.kind == NetworkDeviceKind.PRINTER }
+    val searching = printers.isEmpty() && search.state in listOf(DeviceSearch.State.IDLE, DeviceSearch.State.SEARCHING)
+    AppDialog(when {
+        printers.isNotEmpty() -> "Printer found"
+        searching -> "Looking for printers…"
+        else -> "No printer found"
+    }, close, { TextButton(onClick = close) { Text("Close") } }, closeOutside = false) {
+        Text(when {
+            printers.isNotEmpty() -> "On your Wi-Fi. You choose it in Android’s print window when you print."
+            searching -> "This takes a few seconds."
+            search.state == DeviceSearch.State.IMPOSSIBLE -> "This phone can’t search right now. Android’s printing settings show the printers it knows."
+            else -> "Turn your printer on and connect this phone to the same Wi-Fi. Some printers need the app of their maker, which you can add in Android’s printing settings."
+        }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        for (printer in printers) Text(printer.name, fontWeight = FontWeight.Bold)
+        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (printers.isEmpty()) TextButton(onClick = { round++ }) { Text("Search again") }
+        TextButton(onClick = printSettings) { Text("Android printing settings") }
+    }
 }
 
 internal val helpLinks = listOf(

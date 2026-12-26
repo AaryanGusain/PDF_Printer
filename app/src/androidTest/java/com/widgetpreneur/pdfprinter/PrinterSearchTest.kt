@@ -110,6 +110,19 @@ class PrinterSearchTest : WorkspaceTest() {
         }
     }
 
+    /** Before paying, people want to know whether their printer can be reached. */
+    @Test fun thePricePageSaysWhetherThereIsAPrinter() = withPrinter("Upstairs $tag") {
+        app.getSharedPreferences("access", 0).edit().remove("preview_unlocked").commit()
+        app.getSharedPreferences("workspace", 0).edit().putBoolean("onboarding_finished", true).commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            visible("Check printer setup").performScrollTo().performClick()
+            visible("Printer found").assertIsDisplayed()
+            visible("Upstairs $tag").assertIsDisplayed()
+            visible("Close").performClick()
+            visible("Check printer setup").assertExists()
+        }
+    }
+
     @Test fun printersAndScannersFindsItToo() = withPrinter("Upstairs $tag") {
         home {
             onUi { model.push(Route.NetworkDevices) }

@@ -123,13 +123,14 @@ class EntryTest : WorkspaceTest() {
     // The page with the prices
 
     @Test fun aDoubleTapOpensThePrinterSettingsOnce() = withoutPlan {
-        val button = visible("Check printer setup").middle()
+        tapTwice(visible("Check printer setup").middle())
         val opened = printerPages {
-            tapTwice(button)
+            visible("Android printing settings").performTouchInput { doubleClick() }
             Thread.sleep(1_500)
         }
         assertEquals(1, opened)
         shell("input keyevent KEYCODE_BACK")
+        visible("Close").performClick()
         compose.waitUntil(10_000) { runCatching { shown(prices) }.getOrDefault(false) }
     }
 

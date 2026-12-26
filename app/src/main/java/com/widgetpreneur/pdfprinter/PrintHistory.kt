@@ -32,7 +32,9 @@ import org.json.JSONObject
 private const val STATUS_UNAVAILABLE = -1
 
 data class PrintHistoryEntry(val id: String, val systemId: String, val title: String,
-                             val pages: Int, val time: Long, val status: Int, val webAddress: String? = null, val archived: Boolean = true) {
+                             val pages: Int, val time: Long, val status: Int, val webAddress: String? = null, val archived: Boolean = true,
+                             /** The files in My Files that were printed. Without them there is no copy for reprinting either. */
+                             val sources: List<String> = emptyList()) {
     val statusLabel get() = when (status) {
         PrintJobInfo.STATE_CREATED -> "Waiting for confirmation"
         PrintJobInfo.STATE_QUEUED -> "Queued"
@@ -61,7 +63,8 @@ internal class PrintHistoryStore(context: Context) {
             val item = list.getJSONObject(index)
             PrintHistoryEntry(item.getString("id"), item.getString("systemId"), item.getString("title"),
                 item.getInt("pages"), item.getLong("time"), item.getInt("status"),
-                item.optString("webAddress").takeIf(String::isNotBlank), item.optBoolean("archived", true))
+                item.optString("webAddress").takeIf(String::isNotBlank), item.optBoolean("archived", true),
+                item.optJSONArray("sources")?.let { ids -> List(ids.length(), ids::getString) }.orEmpty())
         }
     }.getOrDefault(emptyList())
 
@@ -70,7 +73,8 @@ internal class PrintHistoryStore(context: Context) {
         entries.forEach { entry ->
             data.put(JSONObject().put("id", entry.id).put("systemId", entry.systemId).put("title", entry.title)
                 .put("pages", entry.pages).put("time", entry.time).put("status", entry.status)
-                .put("webAddress", entry.webAddress).put("archived", entry.archived))
+                .put("webAddress", entry.webAddress).put("archived", entry.archived)
+                .put("sources", JSONArray(entry.sources)))
         }
         prefs.edit().putString("jobs", data.toString()).apply()
     }

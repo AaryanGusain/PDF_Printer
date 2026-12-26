@@ -453,6 +453,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 library.snapshot() to inbox.ready(reserved)
             }
             libraryState = stored
+            dropPrintsWithoutFile()
             pending.forEach(::queueShare)
             inboxRestored = true
             deliverNextShare()
@@ -1297,8 +1298,28 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun favoriteFiles(ids: Set<String>, favorite: Boolean) =
         perform("Updating favorites…", { library.favorite(ids, favorite) }) {}
     fun trashFiles(ids: Set<String>) = perform("Moving to Recently Deleted…", { library.trash(ids) }) {}
-    fun restoreFiles(ids: Set<String>) = perform("Restoring files…", { library.restore(ids) }) {}
-    fun permanentlyDeleteFiles(ids: Set<String>) = perform("Deleting permanently…", { library.emptyTrash(ids) }) { dropWorkWithoutFile() }
+    fun restoreFiles(ids: Set<String>) = perform("Restoring files…", { library.restore(ids) }) {
+        // A folder can be removed while its files are in Recently Deleted.
+        val places = ids.map { id -> libraryState.folders.firstOrNull { it.id == libraryState.placement(id).folderId }?.name }.distinct()
+        confirmSaved(when {
+            places.size > 1 -> "Restored to where they were"
+            places.single() == null -> "Restored to My Files"
+            else -> "Restored to “${places.single()}”"
+        })
+    }
+    fun permanentlyDeleteFiles(ids: Set<String>) = perform("Deleting permanently…", { library.emptyTrash(ids) }) {
+        dropWorkWithoutFile()
+        dropPrintsWithoutFile()
+    }
+
+    /** Whoever deletes a file for good does not expect a copy of it in Print History. The job itself stays in the list. */
+    private fun dropPrintsWithoutFile() {
+        val present = (items + libraryState.recentlyDeleted).mapTo(hashSetOf()) { it.id }
+        val gone = printHistory.filter { entry -> entry.archived && entry.sources.any { it !in present } }
+        if (gone.isEmpty()) return
+        updatePrintHistory(printHistory.map { if (it in gone) it.copy(archived = false) else it })
+        viewModelScope.launch(Dispatchers.IO) { gone.forEach { printStore.remove(it.id) } }
+    }
 
     fun saveToFiles(file: File, destination: Uri) {
         perform("Saving a copy…", {
@@ -1416,7 +1437,9 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
                 else engine.composePrintPacket(packetPages, output, options, scratch)
                 val info = engine.printDocumentInfo(output)
                 val id = if (setup.protectedInput) java.util.UUID.randomUUID().toString() else printStore.archive(output)
-                PrintRequest(output, info.pages, setup.title, id, info.mediaSize(), archived = !setup.protectedInput)
+                val printed = (packetPages?.map { it.file } ?: photos.map { it.file }.ifEmpty { setup.sources }).toSet()
+                PrintRequest(output, info.pages, setup.title, id, info.mediaSize(), archived = !setup.protectedInput,
+                    sources = items.filter { it.file in printed }.map { it.id })
             } catch (failure: Exception) {
                 scratch.deleteRecursively()
                 throw failure
@@ -1461,7 +1484,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
     fun trackPrint(request: PrintRequest, job: PrintJob) {
         val id = request.archiveId ?: return
         val entry = PrintHistoryEntry(id, job.id.toString(), request.title,
-            request.pageCount, System.currentTimeMillis(), job.info.state, archived = request.archived)
+            request.pageCount, System.currentTimeMillis(), job.info.state, archived = request.archived, sources = request.sources)
         updatePrintHistory((listOf(entry) + printHistory).take(30))
         startPrintPolling()
     }
@@ -1539,7 +1562,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         perform("Preparing reprint…", {
             val source = printStore.source(entry.id)
             if (!source.isFile) throw FileProblem("The reprint copy is unavailable. Open the original to print again.")
-            preparePrint(source, entry.title)
+            preparePrint(source, entry.title).copy(sources = entry.sources)
         }) { printRequest = it }
     }
 

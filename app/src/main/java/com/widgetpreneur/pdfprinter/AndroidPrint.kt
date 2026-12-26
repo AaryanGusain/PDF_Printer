@@ -26,7 +26,8 @@ import kotlin.math.abs
 
 /** A print without an [archiveId] is not listed in Print History. */
 data class PrintRequest(val file: File, val pageCount: Int, val title: String, val archiveId: String?,
-                        val preferredMedia: PrintAttributes.MediaSize? = null, val archived: Boolean = true) {
+                        val preferredMedia: PrintAttributes.MediaSize? = null, val archived: Boolean = true,
+                        val sources: List<String> = emptyList()) {
     fun discard() { file.parentFile?.deleteRecursively() }
 }
 

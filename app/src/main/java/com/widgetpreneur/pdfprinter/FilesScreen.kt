@@ -27,7 +27,7 @@ private enum class FileFilter(val label: String) { ALL("All files"), FAVORITES("
 @Composable
 internal fun FilesScreen(model: WorkspaceModel, share: (List<File>) -> Unit, saveToFiles: (File) -> Unit, saveAll: () -> Unit,
                          filesOnly: Boolean) {
-    var filter by rememberSaveable { mutableStateOf(FileFilter.ALL) }
+    var filter by rememberChoice(FileFilter.ALL)
     var query by rememberSaveable { mutableStateOf("") }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selected by rememberPicked()

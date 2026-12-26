@@ -269,7 +269,7 @@ fun EditableResultScreen(item: LibraryFile, recognizedPages: Int?, mode: SourceM
                          convert: (String, SheetFit, PdfPaper) -> Unit) {
     val format = ExportFormat.forFile(item.file)
     var name by rememberSaveable(item.title) { mutableStateOf(item.title) }
-    var fit by rememberSaveable(item.id) { mutableStateOf(SheetFit.READABLE) }
+    var fit by rememberChoice(SheetFit.READABLE, item.id)
     var paper by rememberChoice(usualPaper, item.id)
     val outputName = cleanName(name.trim().let { if (it.endsWith(".pdf", ignoreCase = true)) it.dropLast(4) else it }, 155)
     FlowColumn {

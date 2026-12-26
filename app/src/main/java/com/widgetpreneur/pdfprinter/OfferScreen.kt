@@ -54,7 +54,7 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
     val preview = model.previewBilling
     var trackedView by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (!trackedView) { Analytics.event("paywall_viewed"); trackedView = true } }
-    var choice by rememberSaveable { mutableStateOf(BillingPeriod.WEEKLY) }
+    var choice by rememberChoice(BillingPeriod.WEEKLY)
     val prices = if (preview) ExamplePrices else subscriptions.plans.mapValues { (_, plan) ->
         OfferPrice(plan.price, plan.hasTrial)
     }

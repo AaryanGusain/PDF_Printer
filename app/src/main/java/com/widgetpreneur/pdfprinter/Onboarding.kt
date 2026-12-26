@@ -84,12 +84,12 @@ private enum class IntroStep { WELCOME, PDF, PRINTERS }
 
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
-    var current by rememberSaveable { mutableStateOf(IntroStep.WELCOME) }
-    var lastShown by rememberSaveable { mutableStateOf<IntroStep?>(null) }
+    var current by rememberChoice(IntroStep.WELCOME)
+    var lastShown by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(current) {
-        if (current != lastShown) {
+        if (current.name != lastShown) {
             Analytics.event("onboarding_step_viewed", mapOf("step" to current.name.lowercase(), "step_number" to current.ordinal + 1))
-            lastShown = current
+            lastShown = current.name
         }
     }
     val context = LocalContext.current

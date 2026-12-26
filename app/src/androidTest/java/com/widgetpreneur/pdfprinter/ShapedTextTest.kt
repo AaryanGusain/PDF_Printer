@@ -47,6 +47,18 @@ class ShapedTextTest : WorkspaceTest() {
         assertEquals(listOf("नाम शहर", "प्रिया दिल्ली"), text(printed, true))
     }
 
+    /** Fonts draw 日 and the radical in dictionaries that looks the same with one shape. The PDF has to name the character that people type. */
+    @Test fun chineseAndJapaneseCanBeFound() = runBlocking {
+        val words = listOf("日本語 大人 山川 金曜日 食見長門青西黒龍", "中文 长门见车马鱼鸟龙页风飞 人口 水火木金土", "한국어 문서")
+        val typed = work.resolve("Typed.pdf")
+        engine.createTextPdf(typed, words.joinToString("\n"), PdfPaper.A4, labels = false)
+        val note = work.resolve("Note.txt").apply { writeText(words.joinToString("\n")) }
+        val converted = work.resolve("Converted.pdf")
+        engine.officeToPdf(note, converted, PdfPaper.A4)
+        // How wide a gap has to be to count as a space is up to the reader.
+        for (pdf in listOf(typed, converted)) assertEquals(pdf.name, words.map { it.replace(" ", "") }, text(pdf, true).map { it.replace(" ", "") })
+    }
+
     /** Many fonts have one shape for "fi". Another app would copy it as a single character, and not find "confirm". */
     @Test fun lettersThatTouchStayLetters() = runBlocking {
         val words = "confirm the office offer flat"

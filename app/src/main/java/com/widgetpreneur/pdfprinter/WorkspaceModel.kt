@@ -47,7 +47,7 @@ enum class SourceMode(val title: String, val prompt: String) {
     OPEN("Open a File", "Choose a PDF, photo, or Office document."),
     PRINT("Print", "Choose a PDF, photo, or Office document to print."),
     PRINT_JOB_FILES("Add to Print Job", "Choose the files or photos you want to add."),
-    OFFICE_TO_PDF("Office to PDF", "Choose a Word, Excel, PowerPoint, or text file."),
+    OFFICE_TO_PDF("Office to PDF", "Choose a Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, or text file."),
     PRINT_PHOTOS("Print Photos", "Choose photos for one or more sheets."),
     IMAGES_TO_PDF("Images to PDF", "Choose the images to combine."),
     PDF_TO_IMAGES("PDF to Images", "Choose a PDF to export as JPEGs."),

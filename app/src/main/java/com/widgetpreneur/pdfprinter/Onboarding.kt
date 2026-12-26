@@ -131,7 +131,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         "Create, scan, edit, sign, and print documents on your phone.")
                     IntroStep.PDF -> IntroBenefitPage(step, "CREATE & EDIT\nPDFs", R.drawable.entry_pdf_tools) {
                         PdfCapability(Icons.Rounded.AddCircleOutline, "Create PDFs",
-                            "From text, photos, Word, Excel, or PowerPoint.")
+                            "From text, photos, or .docx, .xlsx, and .pptx files.")
                         PdfCapability(Icons.Rounded.DocumentScanner, "Scan paper", "Turn pages into one PDF.")
                         PdfCapability(Icons.Rounded.EditNote, "Edit & sign",
                             "Add text, fill forms, and place signatures.")

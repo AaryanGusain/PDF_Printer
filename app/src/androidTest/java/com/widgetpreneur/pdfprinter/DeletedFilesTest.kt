@@ -45,6 +45,20 @@ class DeletedFilesTest : WorkspaceTest() {
         }
     }
 
+    /** Pages with annotations are shown from a copy in the cache. It holds everything somebody wrote into a form. */
+    @Test fun deletingAFileForGoodAlsoDeletesTheCopyItWasShownFrom() {
+        fun copies() = File(app.cacheDir, "transfers").walkTopDown().filter { it.name == "render-preview.pdf" }.toList()
+        val file = runBlocking { library.add(listOf(makeTextPdf(work.resolve("$tag form.pdf"), form = true))).single() }
+        val marked = runBlocking { engine.saveMarkup(file.file, work.resolve("$tag marked.pdf"), listOf(PdfMarkup.Comment(0, PagePoint(.5f, .5f), "Private"))) }
+        val stored = runBlocking { library.add(listOf(marked)).single() }
+        engine.thumbnail(stored.file, 0, 600)
+        assertTrue("The page was shown from a copy", copies().isNotEmpty())
+        runBlocking { library.trash(setOf(stored.id)); library.emptyTrash(setOf(stored.id)) }
+        assertEquals(emptyList<File>(), copies())
+        // A page of another file is simply drawn again.
+        assertTrue(engine.thumbnail(marked, 0, 600).width > 0)
+    }
+
     @Test fun theAppSaysWhereARestoredFileWent() {
         val (first, second) = files()
         val folder = runBlocking { library.createFolder("$tag folder", setOf(first.id, second.id)) }

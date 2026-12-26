@@ -84,6 +84,9 @@ class DocumentLibrary(private val context: Context) {
             ?.forEach { it.deleteRecursively() }
     }
 
+    /** The copies that annotated pages are shown from. The one of a deleted file must not stay, and all others are made again when needed. */
+    private fun deletePreviews() = transfers.listFiles().orEmpty().filter { File(it, PREVIEW_NAME).exists() }.forEach { it.deleteRecursively() }
+
     suspend fun files(): List<LibraryFile> = snapshot().files
 
     suspend fun snapshot(): LibrarySnapshot = lock.withLock {
@@ -145,6 +148,7 @@ class DocumentLibrary(private val context: Context) {
         // If a deletion fails, surviving files stay in Recently Deleted.
         try { selected.forEach(::removeFile) }
         finally {
+            deletePreviews()
             val remaining = list().mapTo(hashSetOf()) { it.id }
             catalog.write(state.copy(placements = state.placements.filterKeys { it in remaining }))
         }
@@ -360,3 +364,6 @@ class DocumentLibrary(private val context: Context) {
             fileKind(file)?.let { LibraryFile(folder.name, file, it) }
         }
 }
+
+/** What [PdfEngine] calls the copy of a PDF that it shows pages from. */
+internal const val PREVIEW_NAME = "render-preview.pdf"

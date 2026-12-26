@@ -278,7 +278,7 @@ class PdfEngine(context: Context) {
             else {
                 val folder = library.scratch()
                 try {
-                    val preview = File(folder, "render-preview.pdf")
+                    val preview = File(folder, PREVIEW_NAME)
                     // Annotations render differently across Android versions, or not at all.
                     // Flatten them into a temporary rendering copy and keep the saved PDF editable.
                     load(file).use { document ->

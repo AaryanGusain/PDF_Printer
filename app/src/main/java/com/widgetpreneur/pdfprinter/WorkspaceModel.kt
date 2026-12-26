@@ -872,7 +872,13 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         } else useSaved(listOf(item), SourceMode.OPEN)
     }
 
-    fun createTextPdf(draft: TextPdfDraft) {
+    /** The file in My Files that has another text than this [draft] and would be replaced by it. */
+    fun replacedBy(draft: TextPdfDraft): LibraryFile? =
+        draft.made?.takeIf { made -> draft.changed && draft.madeAs == draft.fileName && items.any { it.id == made.id && it.file == made.file } }
+
+    /** With another text than before, the file from before is only replaced if people said so in [replace]. */
+    fun createTextPdf(draft: TextPdfDraft, replace: Boolean = false) {
+        val earlier = draft.made?.takeIf { draft.madeAs == draft.fileName && (replace || !draft.changed) }
         val title = draft.fileName
         val text = draft.text
         val paper = draft.paper
@@ -884,8 +890,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             try {
                 val output = File(scratch, title + ".pdf")
                 val pageCount = engine.createTextPdf(output, text, paper, labels)
-                // Somebody who corrects the text and prints it again wants one file, not one for every try.
-                val saved = draft.made?.takeIf { draft.madeAs == title }?.let { library.update(it, output) } ?: library.add(listOf(output)).single()
+                // Somebody who prints a text again wants one file, not one for every try.
+                val saved = earlier?.let { library.update(it, output) } ?: library.add(listOf(output)).single()
                 saved to OpenDocument(saved.file, saved.kind, pageCount, saved.id)
             } finally { scratch.deleteRecursively() }
         }) { (saved, document) ->

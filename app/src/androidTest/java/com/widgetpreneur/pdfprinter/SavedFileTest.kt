@@ -38,7 +38,7 @@ class SavedFileTest : WorkspaceTest() {
     @Test fun printingATextAgainDoesNotMakeMoreFiles() = home {
         val draft = open<Route.CreateTextPdf> { push(Route.CreateTextPdf(TextPdfDraft(initialName = "$tag Note", print = true).also { it.text = "Minutes" })) }.draft
         fun print(text: String) {
-            onUi { (model.route as Route.CreateTextPdf).draft.let { it.text = text; model.createTextPdf(it) } }
+            onUi { (model.route as Route.CreateTextPdf).draft.let { it.text = text; model.createTextPdf(it, replace = true) } }
             arrived<Route.PreparePrint>()
             onUi { model.pop() }
         }

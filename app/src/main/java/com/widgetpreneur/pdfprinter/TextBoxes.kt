@@ -74,7 +74,7 @@ private const val ABOVE_TEXT = 7f
 private const val FINE = 4f
 
 private fun textLayout(text: String, boxWidth: Float, style: TextBoxStyle): StaticLayout {
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG).withSeparateLetters().apply {
         color = style.ink.rgb
         textSize = style.size * FINE
     }

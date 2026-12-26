@@ -153,6 +153,9 @@ private class LetterFonts(private val pdf: PDDocument) {
     }
 }
 
+/** Fonts draw "fi" as one shape, which the PDF would name as one odd character. Other apps could then not find "confirm". */
+internal fun <T : Paint> T.withSeparateLetters(): T = apply { fontFeatureSettings = "'liga' off" }
+
 private fun CharSequence.needsShaping() = any { letter -> shapedScripts.any { letter.code in it } }
 
 /** Draws one line of text on a page or a picture. */

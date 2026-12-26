@@ -282,7 +282,7 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCAD1DE.toInt(); strokeWidth = .55f }
     private val strongGrid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF555D71.toInt(); strokeWidth = .75f }
     private val background = Paint()
-    private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF25224C.toInt(); textSize = 17f }
+    private val title = Paint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters().apply { color = 0xFF25224C.toInt(); textSize = 17f }
 
     fun draw(name: String, rows: List<SpreadsheetRow>, widths: List<SheetColumn>, orientation: String?,
              merges: List<Pair<IntRange, IntRange>>, showGrid: Boolean, fit: SheetFit, repeated: IntRange?, named: Boolean = true) {

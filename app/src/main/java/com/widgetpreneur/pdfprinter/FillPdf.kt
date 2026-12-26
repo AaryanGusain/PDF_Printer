@@ -352,7 +352,7 @@ internal fun formTextWidth(text: Bitmap): Float = (text.width / FORM_TEXT_PIXELS
 
 /** One line of typed text, measured in the pixels of the picture that shows it on the screen. */
 private class FormText(private val value: String, signature: Boolean = false) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters().apply {
         color = Color.rgb(23, 29, 54)
         textSize = FORM_TEXT_PIXELS
         typeface = if (signature) Typeface.create("cursive", Typeface.NORMAL) else Typeface.create("sans-serif", Typeface.NORMAL)

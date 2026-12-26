@@ -351,11 +351,11 @@ private fun officeText(runs: List<OfficeRun>): SpannableStringBuilder {
     return text
 }
 
-internal fun officeTextWidth(run: OfficeRun): Float = Layout.getDesiredWidth(officeText(listOf(run)), TextPaint(Paint.ANTI_ALIAS_FLAG))
+internal fun officeTextWidth(run: OfficeRun): Float = Layout.getDesiredWidth(officeText(listOf(run)), TextPaint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters())
 
 internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
                          spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fallbackSize; color = Color.BLACK }
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters().apply { textSize = fallbackSize; color = Color.BLACK }
     val text = officeText(runs).withShapedWords(paint, width)
     return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.roundToInt().coerceAtLeast(1))
         .setAlignment(alignment).setIncludePad(false).setLineSpacing(0f, spacing).build()

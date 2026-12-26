@@ -3,6 +3,7 @@ package com.widgetpreneur.pdfprinter
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,6 +45,21 @@ class ShapedTextTest : WorkspaceTest() {
         val printed = work.resolve("Table.pdf")
         engine.officeToPdf(table, printed, PdfPaper.A4)
         assertEquals(listOf("नाम शहर", "प्रिया दिल्ली"), text(printed, true))
+    }
+
+    /** Many fonts have one shape for "fi". Another app would copy it as a single character, and not find "confirm". */
+    @Test fun lettersThatTouchStayLetters() = runBlocking {
+        val words = "confirm the office offer flat"
+        val pdf = work.resolve("Mail.pdf")
+        engine.createTextPdf(pdf, words, PdfPaper.A4, labels = false)
+        engine.load(pdf).use { document -> document.putNotes(document.getPage(0), listOf(PdfNote("a", words, 60f, 300f, 300f, 40f))); document.save(work.resolve("Noted.pdf")) }
+        val letters = StringBuilder()
+        engine.load(work.resolve("Noted.pdf")).use { document ->
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) { letters.append(text.unicode) }
+            }.getText(document)
+        }
+        assertEquals((words + words).filterNot(Char::isWhitespace), letters.filterNot(Char::isWhitespace).toString())
     }
 
     @Test fun typedOnAForm() = runBlocking {

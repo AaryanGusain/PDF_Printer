@@ -233,6 +233,21 @@ class LargeTextTest : WorkspaceTest() {
         report()
     }
 
+    @Suppress("UNCHECKED_CAST")
+    @Test fun aNewLibrarySaysHowToStart() = home {
+        compose.waitForIdle()
+        val stored = WorkspaceModel::class.java.getDeclaredField("libraryState\$delegate").apply { isAccessible = true }
+        val model = model
+        onUi { (stored.get(model) as androidx.compose.runtime.MutableState<LibrarySnapshot>).value = LibrarySnapshot() }
+        compose.waitForIdle()
+        for (text in listOf("Scan a document or open a file to get started.", "Scan document", "Open file")) {
+            val node = compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+            if (node.boundsInRoot.height < node.size.height - 1) problems += "Home: “$text” is not visible without scrolling"
+        }
+        look("Home without files")
+        report()
+    }
+
     @Test fun introductionAndPrices() {
         val workspace = app.getSharedPreferences("workspace", 0)
         val seen = workspace.getBoolean("onboarding_finished", false)

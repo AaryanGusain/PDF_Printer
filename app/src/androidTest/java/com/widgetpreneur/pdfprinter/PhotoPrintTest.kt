@@ -117,6 +117,26 @@ class PhotoPrintTest : WorkspaceTest() {
         sheet(3).let { assertEquals("Upside down, the colour is on the right", listOf(null, 3), listOf(it.photoAt(.44f, .5f), it.photoAt(.56f, .5f))) }
     }
 
+    @Test fun aFilterAndATurnCanBeUsedForAllPhotos() = home {
+        fun Bitmap.colours() = (0 until 100).maxOf { at ->
+            getPixel(width * (at % 10 * 9 + 5) / 100, height * (at / 10 * 9 + 5) / 100).let { maxOf(Color.red(it), Color.green(it), Color.blue(it)) - minOf(Color.red(it), Color.green(it), Color.blue(it)) }
+        }
+        print((1..3).map { photo(it) })
+        assertTrue("The photo has a colour at first", sheet(1).colours() > 100)
+        visible("Adjust photos").performClick()
+        visible(PhotoTone.GRAYSCALE.label).performScrollTo().performClick()
+        visible("Rotate 90°").performScrollTo().performClick()
+        visible("Use for all photos").performScrollTo().performClick()
+        visible("Apply").performClick()
+        for (number in 1..3) {
+            compose.waitUntil(patience) { sheet(number).colours() < 3 }
+            val seen = sheet(number)
+            fun dark(x: Float, y: Float) = Color.red(seen.getPixel((x * seen.width).toInt(), (y * seen.height).toInt())) < 12
+            assertEquals("Photo $number lies on its side", listOf(true, true), listOf(dark(.44f, .5f) == dark(.56f, .5f), dark(.5f, .44f) != dark(.5f, .56f)))
+            if (number < 3) next()
+        }
+    }
+
     @Test fun theOrderOfThePhotosCanBeChanged() = home {
         print((1..3).map { photo(it) })
         assertEquals(1 to true, sheet(1).single())

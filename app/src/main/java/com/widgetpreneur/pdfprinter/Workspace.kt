@@ -451,6 +451,18 @@ private fun DocumentActions(document: OpenDocument, model: WorkspaceModel, saveT
 @Composable
 private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit, manageSubscription: () -> Unit, seeAll: () -> Unit) {
     val largeText = LocalDensity.current.fontScale >= 1.45f
+    val scanDocument = { Analytics.tap("home", "scan"); scan() }
+    val openFile = {
+        Analytics.tap("home", "open_file")
+        model.push(Route.Sources(SourceMode.OPEN))
+    }
+    val scanIcon = ImageVector.vectorResource(R.drawable.scan_camera)
+    val scanAndOpen: @Composable () -> Unit = {
+        ActionRow("Scan document", "Capture paper with your camera", scanIcon, tone = ActionTone.MINT, onClick = scanDocument)
+        ActionRow("Open file", "Choose a document", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT, onClick = openFile)
+    }
+    // Large text leaves no room for the sentence below the tools, and it names the two buttons that a new library needs.
+    val startFirst = largeText && model.recent.isEmpty()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -471,6 +483,10 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
                     })
                 }
             }
+        }
+        if (startFirst) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StartHint()
+            scanAndOpen()
         }
         Box(Modifier.fillMaxWidth().heightIn(min = 164.dp).clip(RoundedCornerShape(25.dp))
             .background(Color(0xFF0B102E)).clickable(role = Role.Button, onClick = { Analytics.tap("home", "print_file"); printFile() }),
@@ -497,23 +513,14 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
                 SectionLabel("Quick tools")
                 TextButton(onClick = { model.push(Route.Sources(SourceMode.PRINT)) }) { Text("More print options") }
             }
-            val scanDocument = { Analytics.tap("home", "scan"); scan() }
-            val scanIcon = ImageVector.vectorResource(R.drawable.scan_camera)
             val editIcon = ImageVector.vectorResource(R.drawable.edit_document)
             val shortcuts = listOf(PdfTool.FILL, PdfTool.EDIT)
             if (largeText) {
-                ActionRow("Scan document", "Capture paper with your camera", scanIcon, tone = ActionTone.MINT, onClick = scanDocument)
-                ActionRow("Open file", "Choose a document", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT) {
-                    Analytics.tap("home", "open_file")
-                    model.push(Route.Sources(SourceMode.OPEN))
-                }
+                if (!startFirst) scanAndOpen()
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickAction("Scan document", scanIcon, ActionTone.MINT, Modifier.weight(1f), scanDocument)
-                    QuickAction("Open file", Icons.Rounded.FolderOpen, ActionTone.APRICOT, Modifier.weight(1f)) {
-                        Analytics.tap("home", "open_file")
-                    model.push(Route.Sources(SourceMode.OPEN))
-                    }
+                    QuickAction("Open file", Icons.Rounded.FolderOpen, ActionTone.APRICOT, Modifier.weight(1f), openFile)
                 }
             }
             if (largeText) {
@@ -528,16 +535,19 @@ private fun Home(model: WorkspaceModel, scan: () -> Unit, printFile: () -> Unit,
                 }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (!startFirst) Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel("Recent files")
                 if (model.recent.isNotEmpty()) TextButton(onClick = seeAll) { Text("See all") }
             }
-            if (model.recent.isEmpty()) EmptyCard("No recent files", "Scan a document or open a file to get started.")
+            if (model.recent.isEmpty()) StartHint()
             else model.recent.forEach { item -> FileRow(item, changes = model.libraryState.placement(item.id).changeLabel, previewEngine = model.engine, onOpen = { model.open(item) }) }
         }
     }
 }
+
+@Composable
+private fun StartHint() = EmptyCard("No recent files", "Scan a document or open a file to get started.")
 
 @Composable
 private fun QuickAction(label: String, icon: ImageVector, tone: ActionTone, modifier: Modifier, action: () -> Unit) {

@@ -325,7 +325,8 @@ private fun Workspace(
                         }
                     }
                     is Route.CreateTextPdf -> CreateTextPdfScreen(route.draft) { model.createTextPdf(route.draft) }
-                    is Route.WebPrint -> WebPrintScreen(route.session, model)
+                    // A page that is shared while another one is open gets a view of its own.
+                    is Route.WebPrint -> key(route.session) { WebPrintScreen(route.session, model) }
                     Route.ConversionHistory -> ConversionHistoryScreen(model.conversions, { model.folderOf(it)?.name }, model::open) { model.push(Route.Exported(it)) }
                 }
             }

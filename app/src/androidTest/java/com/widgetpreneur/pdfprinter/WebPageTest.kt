@@ -208,6 +208,23 @@ class WebPageTest : WorkspaceTest() {
         }
     }
 
+    /** The address box showed the new page while the old one stayed below it, ready to be printed by mistake. */
+    @Test fun anAddressSharedWhileAnotherPageIsOpenReplacesIt() {
+        pages["/ferry"] = 0L to "<html><body><h1>The ferry leaves at 7:40</h1></body></html>"
+        pages["/train"] = 0L to "<html><body><h1>The train leaves at 9:15</h1></body></html>"
+        home {
+            share("$address/ferry")
+            waitUntilPrintable("The ferry leaves at 7:40")
+            share("$address/train")
+            visible("$address/train").assertIsDisplayed()
+            compose.waitUntil("The shared page is on show", 20_000) { "The train leaves at 9:15" in pageText() }
+            waitUntilPrintable("The train leaves at 9:15")
+            described("Back").performClick()
+            visible("$address/ferry").assertIsDisplayed()
+            compose.waitUntil("The first page is back", 20_000) { "The ferry leaves at 7:40" in pageText() }
+        }
+    }
+
     @Test fun aSharedTextWithAnAddressInItStaysAText() = home {
         for (text in listOf("Ferry times: $address/ferry", "Meet at 7.40", "ferry.times")) {
             share(text)

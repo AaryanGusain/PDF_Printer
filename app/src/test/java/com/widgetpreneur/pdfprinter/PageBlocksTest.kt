@@ -51,6 +51,14 @@ class PageBlocksTest {
         assertEquals(listOf(first, second), text())
     }
 
+    @Test fun aLineWithManyWordsInAnotherSizeStaysInItsParagraph() {
+        print("The harbour was quiet that morning and only two boats had", 50f, 100f)
+        print("left, here is", 50f, 112f); print("some text in a font for programs", 113f, 111f, 11.5f)
+        print("because the ice had reached the old lighthouse", 50f, 124f)
+        assertEquals(listOf("The harbour was quiet that morning and only two boats had left, here is some text in a font for programs " +
+            "because the ice had reached the old lighthouse"), text())
+    }
+
     @Test fun shortLinesStayOnTheirOwn() {
         print("12 Harbour Road", 50f, 100f); print("Galway", 50f, 112f); print("Ireland", 50f, 124f)
         flow(first, 50f, 160f, 400f)

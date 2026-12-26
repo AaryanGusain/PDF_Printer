@@ -17,6 +17,9 @@ internal class PageLine(val cells: List<List<PageWord>>) {
     val place = PageRegion.around(words.flatMap { it.place.corners })
     val middle = (place.top + place.bottom) / 2f
     val size = words.groupBy { it.look.size }.maxBy { (_, same) -> same.sumOf { it.text.length } }.key
+    /** The sizes in which much of the line is printed. Letters of equal width, or names of keys, often have a size of their own. */
+    val sizes = words.groupBy { it.look.size }.mapValues { (_, same) -> same.sumOf { it.text.length } }
+        .let { found -> found.filterValues { it >= found.values.sum() * .25f }.keys }
     val room get() = place.width + words.sumOf { (it.room - it.place.width).toDouble() }.toFloat()
     val text get() = cells.joinToString("  ") { cell -> cell.joinToString(" ") { it.text } }
 }
@@ -226,6 +229,10 @@ private fun lineUp(rows: List<PageLine>): Boolean {
 
 private val listMark = Regex("""^([•‣◦▪●○■□–—*·-]|\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,4})[.)])$""")
 
+/** One line with many words in another font can still belong to the lines around it. */
+private fun PageLine.isAsLargeAs(other: PageLine) = abs(size - other.size) <= size * .08f ||
+    sizes.any { size -> other.sizes.any { abs(size - it) <= size * .08f } }
+
 private fun paragraphs(lines: List<PageLine>, area: ClosedFloatingPointRange<Float>): List<PageBlock.Paragraph> {
     if (lines.isEmpty()) return emptyList()
     val pitches = lines.zipWithNext { a, b -> b.middle - a.middle }.sorted()
@@ -237,7 +244,7 @@ private fun paragraphs(lines: List<PageLine>, area: ClosedFloatingPointRange<Flo
         val indented = if (group.size > 1) abs(next.place.left - group[1].place.left) > next.size * .8f
             else next.place.left > group.first().place.left + next.size * (if (listed) 4f else .8f)
         val distance = next.middle - line.middle
-        val continues = line.cells.size == 1 && next.cells.size == 1 && abs(line.size - next.size) <= line.size * .08f && !indented &&
+        val continues = line.cells.size == 1 && next.cells.size == 1 && line.isAsLargeAs(next) && !indented &&
             distance <= minOf(maxOf(pitch * 1.25f, line.size * 1.35f), line.size * 3f) && !listMark.matches(next.words.first().text) &&
             line.words.all { it.look.bold } == next.words.all { it.look.bold } &&
             // The writer started a new line on purpose when the next word still had room on this one. A block can be narrower than the rest.

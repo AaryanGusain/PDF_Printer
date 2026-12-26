@@ -91,4 +91,18 @@ class WideSheetTest : WorkspaceTest() {
             for ((_, text) in pages) assertTrue(text, "Shop\\b".toRegex() in text && "Month1X" in text && "Month40X" in text)
         }
     }
+
+    /** Nobody asked for the name of the file on the paper. */
+    @Test fun aTableHasNoTitleThatIsNotInIt() = runBlocking {
+        val table = work.resolve("export_2026-12.csv").apply { writeText((listOf("Item,Price") + (1..120).map { "Chair$it,$it" }).joinToString("\n")) }
+        val pdf = work.resolve("Export.pdf")
+        engine.officeToPdf(table, pdf, PdfPaper.LETTER)
+        val words = lines(pdf).flatMap { it.split(" ") }.toSet()
+        assertEquals("Words that are not in the file", emptySet<String>(), words - table.readText().split(",", "\n").toSet())
+        val wide = work.resolve("export_wide.csv").apply { writeText((1..40).joinToString(",") { "Month$it" } + "\n" + (1..40).joinToString(",") { "${it * 1000}.25" }) }
+        engine.officeToPdf(wide, pdf, PdfPaper.LETTER)
+        assertTrue("No part numbers either", lines(pdf).none { "Part" in it || "export" in it })
+    }
+
+    private fun lines(pdf: File) = engine.load(pdf).use { PDFTextStripper().getText(it) }.lines().filter(String::isNotBlank).map(String::trim)
 }

@@ -161,7 +161,7 @@ internal fun renderDelimitedSheet(source: File, pages: OfficePages, paper: PdfPa
             finishRow()
         }
     }
-    SpreadsheetPages(pages, SheetPaper(paper.width, paper.height), notes).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true, fit, null)
+    SpreadsheetPages(pages, SheetPaper(paper.width, paper.height), notes).draw(source.nameWithoutExtension, rows, emptyList(), null, emptyList(), true, fit, null, named = false)
 }
 
 /** Excel writes semicolons where the comma is the decimal separator, and tabs for "Unicode text". */
@@ -279,14 +279,13 @@ private class SheetPaper(val width: Float, val height: Float)
 
 private class SpreadsheetPages(private val pages: OfficePages, private val paper: SheetPaper, private val notes: MutableSet<String>) {
     private val margin = 34f
-    private val top = 70f
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCAD1DE.toInt(); strokeWidth = .55f }
     private val strongGrid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF555D71.toInt(); strokeWidth = .75f }
     private val background = Paint()
     private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF25224C.toInt(); textSize = 17f }
 
     fun draw(name: String, rows: List<SpreadsheetRow>, widths: List<SheetColumn>, orientation: String?,
-             merges: List<Pair<IntRange, IntRange>>, showGrid: Boolean, fit: SheetFit, repeated: IntRange?) {
+             merges: List<Pair<IntRange, IntRange>>, showGrid: Boolean, fit: SheetFit, repeated: IntRange?, named: Boolean = true) {
         if (rows.isEmpty()) return
         val used = rows.flatMapTo(sortedSetOf()) { it.cells.keys }
         val shown = (used.first()..used.last()).filterNot { id -> widths.any { id in it.range && it.hidden } }
@@ -302,15 +301,17 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
             "To get all columns on one page, convert it again with “${SheetFit.ALL_COLUMNS.label}”.")
         val pageWidth = if (plan.landscape) paper.height else paper.width
         val pageHeight = if (plan.landscape) paper.width else paper.height
-        val room = (pageHeight - margin - top) / plan.scale
+        // A CSV has no name of its own for its table. The name of the file is not part of what people print.
+        val head = if (named) 70f else margin
+        val room = (pageHeight - margin - head) / plan.scale
         val titles = if (repeated != null) rows.filter { it.number in repeated } else listOfNotNull(titleRow(rows, shown.size))
         for ((index, strip) in plan.strips.withIndex()) {
-            val heading = if (plan.strips.size == 1) name else "$name · Part ${index + 1} of ${plan.strips.size}"
+            val heading = if (!named) null else if (plan.strips.size == 1) name else "$name · Part ${index + 1} of ${plan.strips.size}"
             fun height(row: SpreadsheetRow, cells: List<PaintedCell>) =
                 maxOf(row.height ?: 16f, (cells.maxOfOrNull { it.layout?.height ?: 0 } ?: 0) + 8f)
             val top = titles.map { row -> cellsFor(row, strip, preferred, merges).let { it to height(row, it) } }
                 .takeIf { titles -> titles.sumOf { it.second.toDouble() } < room / 3 }.orEmpty()
-            var canvas = start(pageWidth, pageHeight, heading, plan.scale)
+            var canvas = start(pageWidth, pageHeight, heading, head, plan.scale)
             var y = 0f
             var passed = 0
             for (row in rows) {
@@ -322,7 +323,7 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
                     val used = if (passed == titles.size) top.sumOf { it.second.toDouble() }.toFloat() else 0f
                     val slice = (height - rowOffset).coerceAtMost(room - used)
                     if (y + slice > room) {
-                        canvas = start(pageWidth, pageHeight, heading, plan.scale)
+                        canvas = start(pageWidth, pageHeight, heading, head, plan.scale)
                         y = 0f
                         // The column titles come back on every page once they have been printed in their own place.
                         if (used > 0f) for ((title, size) in top) { drawRow(canvas, y, size, 0f, title, showGrid); y += size }
@@ -385,12 +386,14 @@ private class SpreadsheetPages(private val pages: OfficePages, private val paper
         return words.sortedByDescending { it.text.length * it.size }.take(12).maxOfOrNull { officeTextWidth(it) + 10f } ?: 0f
     }
 
-    private fun start(width: Float, height: Float, name: String, scale: Float) = pages.start(width, height).apply {
-        save()
-        clipRect(margin, 0f, width - margin, top)
-        drawText(name, margin, 49f, title)
-        restore()
-        translate(margin, top)
+    private fun start(width: Float, height: Float, name: String?, head: Float, scale: Float) = pages.start(width, height).apply {
+        if (name != null) {
+            save()
+            clipRect(margin, 0f, width - margin, head)
+            drawText(name, margin, 49f, title)
+            restore()
+        }
+        translate(margin, head)
         scale(scale, scale)
     }
 

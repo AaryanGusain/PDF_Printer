@@ -2,7 +2,10 @@ package com.widgetpreneur.pdfprinter
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -265,11 +268,16 @@ class MainActivity : ComponentActivity() {
 
     private fun share(files: List<File>) = safelyLaunch("Couldn’t share these files.") { shareFiles(files) }
 
-    private fun openExternal(file: File) = safelyLaunch("No app could open this file. You can save or share a copy.") {
+    private fun openExternal(file: File) = safelyLaunch("No app on this phone opens this kind of file. You can save or share a copy.") {
         val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".files", file)
         val action = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ExportFormat.forFile(file)?.mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(action)
+        // This app opens such files too, but it is not what "another app" means.
+        val others = packageManager.queryIntentActivities(action, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName } - packageName
+        if (others.isEmpty()) throw ActivityNotFoundException()
+        val usual = packageManager.resolveActivity(action, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        startActivity(if (usual in others) action else Intent.createChooser(action, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, MainActivity::class.java))))
     }
 
     private fun saveToFiles(file: File) {

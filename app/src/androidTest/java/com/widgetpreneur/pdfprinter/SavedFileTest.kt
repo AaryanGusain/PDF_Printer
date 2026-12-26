@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -118,14 +119,16 @@ class SavedFileTest : WorkspaceTest() {
         var asked: Intent? = null
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
-                if (intent.action != Intent.ACTION_VIEW) return null
-                asked = intent
+                @Suppress("DEPRECATION")
+                val view = if (intent.action == Intent.ACTION_CHOOSER) intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) else intent
+                if (view?.action != Intent.ACTION_VIEW) return null
+                asked = view
                 return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
             }
         }
         home {
-            val made = open<Route.EditableResult> { exportEditable(source, ExportFormat.WORD) }.item
-            visible("Open Word file").assertIsDisplayed()
+            val made = open<Route.EditableResult> { exportEditable(source, ExportFormat.TEXT) }.item
+            visible("Open text file").assertIsDisplayed()
             compose.onNodeWithText("Convert to PDF").assertDoesNotExist()
             // Also without the message on top, and after the phone was turned.
             described("Hide message").performClick()
@@ -133,15 +136,28 @@ class SavedFileTest : WorkspaceTest() {
             compose.onNodeWithText("Convert to PDF").assertDoesNotExist()
             InstrumentationRegistry.getInstrumentation().addMonitor(monitor)
             try {
-                visible("Open Word file").performClick()
+                visible("Open text file").performClick()
                 compose.waitForIdle()
             } finally { InstrumentationRegistry.getInstrumentation().removeMonitor(monitor) }
-            assertEquals(ExportFormat.WORD.mime, asked?.type)
-            assertTrue(asked?.data.toString(), "docx" in asked?.data.toString())
-            // Opened later from My Files, it is a Word file like any other.
+            assertEquals(ExportFormat.TEXT.mime, asked?.type)
+            assertTrue(asked?.data.toString(), "txt" in asked?.data.toString())
+            // Opened later from My Files, it is a text like any other.
             onUi { while (model.route != null) model.pop(); model.open(made) }
             visible("Convert to PDF").assertIsDisplayed()
             visible("Open in another app").assertExists()
+        }
+    }
+
+    /** Android offered this app itself as the other app, and as the only one on a phone without Word. */
+    @Test fun aPhoneWithoutWordSaysSoInsteadOfOpeningThisAppAgain() {
+        val source = source()
+        val word = Intent(Intent.ACTION_VIEW).setDataAndType(android.net.Uri.parse("content://any/file"), ExportFormat.WORD.mime)
+        assumeTrue("Another app opens Word files", app.packageManager.queryIntentActivities(word, 0).all { it.activityInfo.packageName == app.packageName })
+        home {
+            open<Route.EditableResult> { exportEditable(source, ExportFormat.WORD) }
+            visible("Open Word file").performClick()
+            visible("No app on this phone opens this kind of file.", substring = true).assertIsDisplayed()
+            assertTrue(model.route is Route.EditableResult)
         }
     }
 

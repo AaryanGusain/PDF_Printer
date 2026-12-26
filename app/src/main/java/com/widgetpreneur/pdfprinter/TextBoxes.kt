@@ -78,7 +78,8 @@ private fun textLayout(text: String, boxWidth: Float, style: TextBoxStyle): Stat
         color = style.ink.rgb
         textSize = style.size * FINE
     }
-    return StaticLayout.Builder.obtain(text, 0, text.length, paint, max(1, ((boxWidth - 2 * BESIDE_TEXT) * FINE).roundToInt()))
+    val width = max(1, ((boxWidth - 2 * BESIDE_TEXT) * FINE).roundToInt())
+    return StaticLayout.Builder.obtain(text.withShapedWords(paint, width.toFloat()), 0, text.length, paint, width)
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setIncludePad(false)
         .build()
@@ -112,16 +113,19 @@ internal fun PDDocument.textForms(drawings: List<TextDrawing>): List<PDFormXObje
     if (drawings.isEmpty()) return emptyList()
     val pages = PdfDocument()
     val bytes = ByteArrayOutputStream()
+    val shaped = ShapedText()
     try {
         drawings.forEachIndexed { index, drawing ->
             val size = PdfDocument.PageInfo.Builder(ceil(drawing.width).toInt().coerceAtLeast(1), ceil(drawing.height).toInt().coerceAtLeast(1), index + 1)
             val page = pages.startPage(size.create())
+            shaped.startPage(page.canvas)
             drawing.draw(page.canvas)
             pages.finishPage(page)
         }
         pages.writeTo(bytes)
     } finally { pages.close() }
     return PDDocument.load(bytes.toByteArray()).use { source ->
+        shaped.addTo(source)
         val importer = LayerUtility(this)
         drawings.indices.map { importer.importPageAsForm(source, it) }
     }

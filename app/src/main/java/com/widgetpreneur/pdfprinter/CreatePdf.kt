@@ -109,6 +109,7 @@ internal suspend fun PdfEngine.createTextPdf(output: File, text: String, paper: 
         }
         pages.finish()
         output.writeBy(pdf::writeTo)
+        pages.shaped.addTo(output)
         check(output, FileKind.PDF)
         return pages.count
     } finally {

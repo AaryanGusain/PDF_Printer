@@ -84,6 +84,7 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
             job.ensureActive()
             if (outputPages.count == 0) throw FileProblem("There are no visible pages to convert.")
             output.writeBy(pdf::writeTo)
+            outputPages.shaped.addTo(output)
         } catch (problem: ZipException) {
             throw FileProblem("This Office file is damaged or password-protected.")
         } finally {
@@ -251,6 +252,7 @@ internal class OfficePages(private val pdf: PdfDocument, private val checkActive
     private var page: PdfDocument.Page? = null
     var count = 0
         private set
+    val shaped = ShapedText()
 
     fun start(width: Float, height: Float): Canvas {
         checkActive()
@@ -260,7 +262,7 @@ internal class OfficePages(private val pdf: PdfDocument, private val checkActive
             height.roundToInt().coerceIn(72, 2400), ++count).create()
         val next = pdf.startPage(info)
         page = next
-        return next.canvas.apply { drawColor(Color.WHITE) }
+        return next.canvas.apply { drawColor(Color.WHITE); shaped.startPage(this) }
     }
 
     fun finish() {
@@ -353,8 +355,8 @@ internal fun officeTextWidth(run: OfficeRun): Float = Layout.getDesiredWidth(off
 
 internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
                          spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
-    val text = officeText(runs)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fallbackSize; color = Color.BLACK }
+    val text = officeText(runs).withShapedWords(paint, width)
     return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.roundToInt().coerceAtLeast(1))
         .setAlignment(alignment).setIncludePad(false).setLineSpacing(0f, spacing).build()
 }

@@ -362,7 +362,7 @@ private class FormText(private val value: String, signature: Boolean = false) {
     val width = ceil(paint.measureText(value) + space * 2).toInt().coerceAtLeast(1)
     val height = ceil(font.descent - font.ascent + space * 2).toInt().coerceAtLeast(1)
 
-    fun draw(canvas: Canvas) = canvas.drawText(value, space, space - font.ascent, paint)
+    fun draw(canvas: Canvas) = canvas.drawLine(value, space, space - font.ascent, paint)
 
     fun drawing(): TextDrawing = (14f / FORM_TEXT_PIXELS).let { points ->
         TextDrawing(width * points, height * points) { canvas -> canvas.scale(points, points); draw(canvas) }

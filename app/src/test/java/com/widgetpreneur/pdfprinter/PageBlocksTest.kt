@@ -141,4 +141,18 @@ class PageBlocksTest {
         val runs = (pageBlocks(page).single() as PageBlock.Paragraph).runs
         assertEquals(listOf("Total due " to true, "before Friday" to false), runs.map { it.text to it.look.bold })
     }
+
+    /** In a printed form the lines of a column end almost, but not exactly, at the same place. One long line must not cut the columns in two. */
+    @Test fun aLineThatEndsAHairLaterDoesNotDivideTheColumns() {
+        val words = mutableListOf<PageWord>()
+        fun line(name: String, index: Int, from: Float, to: Float) = repeat(6) { word ->
+            val width = (to - from) / 6
+            words += PageWord("$name$index", PageRegion(from + word * width, 100f + index * 10f, from + word * width + width - if (word < 5) 2f else 0f, 108f + index * 10f), WordLook(8f))
+        }
+        for (index in 0 until 40) {
+            line("left", index, 36f, if (index == 17) 291.4f else 290.2f)
+            line("right", index, 316f, 572f)
+        }
+        assertEquals((0 until 40).map { "left$it" } + (0 until 40).map { "right$it" }, pageLines(words).map { it.words.first().text })
+    }
 }

@@ -97,7 +97,8 @@ private fun split(words: List<PageWord>): List<List<PageWord>>? {
     var bottom = sorted.first().place.bottom
     val gaps = sorted.indices.filter { i -> (sorted[i].place.top - bottom > size * 2.5f).also { bottom = maxOf(bottom, sorted[i].place.bottom) } }
     val strips = mutableListOf<Triple<Float, Int, Int>>()
-    for (left in words.map { it.place.right + .5f }.distinctBy { (it / 2f).toInt() }) {
+    // Of the lines that end almost at the same place, the longest one counts. It would cross the strip beside the others.
+    for (left in words.map { it.place.right + .5f }.groupBy { (it / 2f).toInt() }.map { it.value.max() }) {
         val crossing = sorted.filter { it.place.left < left + width - 1f && it.place.right > left }.map { it.middle to it.place.height / 2f }
         var from = 0
         for ((middle, half) in crossing + (Float.POSITIVE_INFINITY to 0f)) {

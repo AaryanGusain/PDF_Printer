@@ -3,6 +3,7 @@ package com.widgetpreneur.pdfprinter
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.nsd.NsdServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,20 @@ import kotlin.concurrent.thread
 
 @RunWith(AndroidJUnit4::class)
 class NetworkPrinterTest {
+    @Test fun aDeviceWithPlainAndSecureServicesIsListedOnce() {
+        val services = listOf("_ipps._tcp.", "_ipp._tcp.", "_uscan._tcp.").associateWith { type ->
+            NsdServiceInfo().apply { serviceName = "Office Printer"; serviceType = type }
+        }
+        val nearby = NearbyDevices()
+        services.forEach(nearby::found)
+        assertEquals(listOf(NetworkDeviceKind.PRINTER, NetworkDeviceKind.SCANNER), nearby.list.map { it.kind })
+        assertEquals("The plain service is preferred", "_ipp._tcp.", nearby.list.first().info.serviceType)
+        nearby.lost("_ipp._tcp.", services.getValue("_ipp._tcp."))
+        assertEquals("The secure service still answers", "_ipps._tcp.", nearby.list.first().info.serviceType)
+        nearby.lost("_ipps._tcp.", services.getValue("_ipps._tcp."))
+        assertEquals(listOf(NetworkDeviceKind.SCANNER), nearby.list.map { it.kind })
+    }
+
     @Test fun readsActualIppResponseAndRetrievesAnAirScanPage() = runBlocking {
         val image = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         val jpeg = try {

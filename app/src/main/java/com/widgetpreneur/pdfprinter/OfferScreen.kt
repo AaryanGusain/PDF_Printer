@@ -1,7 +1,9 @@
 package com.widgetpreneur.pdfprinter
 
+import android.net.nsd.NsdManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -20,9 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,11 +48,13 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
                          printSettings: () -> Unit) {
     var reviewDialog by remember { mutableStateOf(false) }
     if (reviewDialog) ReviewerAccessDialog(model) { reviewDialog = false }
+    var checkingPrinter by rememberSaveable { mutableStateOf(false) }
+    if (checkingPrinter) PrinterCheckDialog(printSettings) { checkingPrinter = false }
     val subscriptions = model.subscriptions
     val preview = model.previewBilling
     var trackedView by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (!trackedView) { Analytics.event("paywall_viewed"); trackedView = true } }
-    var choice by rememberSaveable { mutableStateOf(BillingPeriod.WEEKLY) }
+    var choice by rememberChoice(BillingPeriod.WEEKLY)
     val prices = if (preview) ExamplePrices else subscriptions.plans.mapValues { (_, plan) ->
         OfferPrice(plan.price, plan.hasTrial)
     }
@@ -81,8 +90,9 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
             if (preview) Text("Demo only. No purchase or trial starts.", textAlign = TextAlign.Center,
                 color = EntrySecondary, style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                OfferLink("Restore purchases", enabled = !purchasing && (preview || subscriptions.configured),
+                    onClick = if (preview) model::unlockPreview else subscriptions::restore)
                 OfferLink("Open My Files", onClick = model::openSavedFiles)
-                OfferLink("Check printer setup", onClick = printSettings)
             }
         }
     }
@@ -90,12 +100,19 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(top = 10.dp, bottom = 7.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EntryArtwork(R.drawable.entry_trial, Modifier.fillMaxWidth().height(if (largeText) 106.dp else 149.dp))
+            model.waitingNotice?.let {
+                Text(it, Modifier.fillMaxWidth().background(Color(0xFF1E4A45), RoundedCornerShape(14.dp)).padding(12.dp), color = EntryText,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            EntryArtwork(R.drawable.entry_trial, Modifier.fillMaxWidth().height(92.dp))
             if (preview) {
                 Text("SUBSCRIPTION PREVIEW · EXAMPLE U.S. PRICES", color = Color(0xFFAABEFF),
                     fontWeight = FontWeight.Bold, letterSpacing = .7.sp, style = MaterialTheme.typography.labelSmall)
             }
-            EntryHeadline("PRINT. SCAN.\nGET IT DONE.", compact = true)
+            // Google’s testers open the tools with a code. Customers have none, so nothing on the page points to it.
+            Box(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { reviewDialog = true }) }) {
+                EntryHeadline("PRINT. SCAN.\nGET IT DONE.", compact = true)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PremiumBenefit("Print documents and photos")
                 PremiumBenefit("Scan paper and build multipage PDFs")
@@ -119,15 +136,11 @@ internal fun OfferScreen(model: WorkspaceModel, buy: (BillingPeriod) -> Unit, ma
                 }
                 Text("A subscription unlocks Premium tools. Saved files remain available.", color = EntrySecondary,
                     style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (error != null && subscriptions.configured) OfferLink("Retry prices", onClick = subscriptions::loadPlans)
-                    OfferLink("Restore purchases", enabled = !purchasing && subscriptions.configured,
-                        onClick = subscriptions::restore)
-                    OfferLink("Manage subscription", enabled = !purchasing, onClick = manage)
-                }
+                if (error != null && subscriptions.configured) OfferLink("Retry prices", onClick = subscriptions::loadPlans)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                OfferLink("Review access") { reviewDialog = true }
+                OfferLink("Check printer setup", onClick = { checkingPrinter = true })
+                if (!preview) OfferLink("Manage subscription", enabled = !purchasing, onClick = manage)
                 for ((label, url) in helpLinks) OfferLink(label, onClick = {
                     runCatching { uriHandler.openUri(url) }.onFailure { model.error = "Couldn’t open the browser." }
                 })
@@ -182,6 +195,33 @@ private fun OfferLink(text: String, enabled: Boolean = true, onClick: () -> Unit
     )) { Text(text, textAlign = TextAlign.Center) }
 }
 
+/** People ask this before they pay: is there a printer that this phone can reach? */
+@Composable
+private fun PrinterCheckDialog(printSettings: () -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    val search = remember { DeviceSearch(context.getSystemService(NsdManager::class.java)) }
+    var round by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(round) { search.run() }
+    val printers = search.devices.filter { it.kind == NetworkDeviceKind.PRINTER }
+    val searching = printers.isEmpty() && search.state in listOf(DeviceSearch.State.IDLE, DeviceSearch.State.SEARCHING)
+    AppDialog(when {
+        printers.isNotEmpty() -> "Printer found"
+        searching -> "Looking for printers…"
+        else -> "No printer found"
+    }, close, { TextButton(onClick = close) { Text("Close") } }, closeOutside = false) {
+        Text(when {
+            printers.isNotEmpty() -> "On your Wi-Fi. You choose it in Android’s print window when you print."
+            searching -> "This takes a few seconds."
+            search.state == DeviceSearch.State.IMPOSSIBLE -> "This phone can’t search right now. Android’s printing settings show the printers it knows."
+            else -> "Turn your printer on and connect this phone to the same Wi-Fi. Some printers need the app of their maker, which you can add in Android’s printing settings."
+        }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        for (printer in printers) Text(printer.name, fontWeight = FontWeight.Bold)
+        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (printers.isEmpty()) TextButton(onClick = { round++ }) { Text("Search again") }
+        TextButton(onClick = printSettings) { Text("Android printing settings") }
+    }
+}
+
 internal val helpLinks = listOf(
     "Privacy policy" to "https://getpdfprinter.com/privacy",
     "Support" to "https://getpdfprinter.com/support",
@@ -193,14 +233,7 @@ private fun ReviewerAccessDialog(model: WorkspaceModel, close: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = close, title = { Text("Review access") }, text = {
-        OutlinedTextField(value = code, onValueChange = { code = it.take(128); error = null },
-            label = { Text("Reviewer code") }, singleLine = true, enabled = !checking,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-            isError = error != null, supportingText = { error?.let { Text(it) } })
-    }, confirmButton = {
+    AppDialog("Review access", close, confirmButton = {
         TextButton(enabled = code.isNotBlank() && !checking, onClick = {
             checking = true
             scope.launch {
@@ -209,5 +242,12 @@ private fun ReviewerAccessDialog(model: WorkspaceModel, close: () -> Unit) {
                 if (error == null) close()
             }
         }) { Text(if (checking) "Checking…" else "Unlock") }
-    }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+    }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } }) {
+        OutlinedTextField(value = code, onValueChange = { code = it.take(128); error = null },
+            label = { Text("Reviewer code") }, singleLine = true, enabled = !checking,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+            isError = error != null, supportingText = { error?.let { Text(it) } })
+    }
 }

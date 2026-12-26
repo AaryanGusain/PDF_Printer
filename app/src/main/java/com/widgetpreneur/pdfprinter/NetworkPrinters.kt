@@ -4,18 +4,24 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Xml
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.UUID
@@ -51,30 +57,80 @@ internal class PrinterConnections(context: Context) {
 internal data class NearbyPrinter(val name: String, val kind: NetworkDeviceKind, val info: NsdServiceInfo)
 private val serviceTypes = listOf("_ipp._tcp.", "_ipps._tcp.", "_uscan._tcp.", "_uscans._tcp.")
 
+/** Most devices announce a plain and a secure service under one name. That is one device, not two. */
+internal class NearbyDevices {
+    private val services = linkedMapOf<Pair<NetworkDeviceKind, String>, java.util.TreeMap<Int, NsdServiceInfo>>()
+
+    // The plain service comes first: printers usually sign their own certificates, which Android refuses.
+    val list get() = services.map { (device, found) -> NearbyPrinter(device.second, device.first, found.firstEntry()!!.value) }
+
+    fun found(type: String, info: NsdServiceInfo) {
+        services.getOrPut(key(type, info)) { java.util.TreeMap() }[serviceTypes.indexOf(type)] = info
+    }
+
+    fun lost(type: String, info: NsdServiceInfo) {
+        val key = key(type, info)
+        val rest = services[key] ?: return
+        rest.remove(serviceTypes.indexOf(type))
+        if (rest.isEmpty()) services.remove(key)
+    }
+
+    private fun key(type: String, info: NsdServiceInfo) =
+        (if (type.startsWith("_ipp")) NetworkDeviceKind.PRINTER else NetworkDeviceKind.SCANNER) to info.serviceName
+}
+
 internal fun nearbyPrinters(manager: NsdManager) = callbackFlow<List<NearbyPrinter>> {
-    val matches = linkedMapOf<String, NearbyPrinter>()
+    val matches = NearbyDevices()
+    val refused = java.util.concurrent.atomic.AtomicInteger()
     val listeners = serviceTypes.map { type ->
-        val kind = if (type.startsWith("_ipp")) NetworkDeviceKind.PRINTER else NetworkDeviceKind.SCANNER
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) = synchronized(matches) {
-                matches[type + info.serviceName] = NearbyPrinter(info.serviceName, kind, info)
-                trySend(matches.values.toList())
+                matches.found(type, info)
+                trySend(matches.list)
                 Unit
             }
             override fun onServiceLost(info: NsdServiceInfo) = synchronized(matches) {
-                matches.remove(type + info.serviceName)
-                trySend(matches.values.toList())
+                matches.lost(type, info)
+                trySend(matches.list)
                 Unit
             }
             override fun onDiscoveryStarted(type: String) = Unit
             override fun onDiscoveryStopped(type: String) = Unit
-            override fun onStartDiscoveryFailed(type: String, error: Int) = Unit
+            override fun onStartDiscoveryFailed(type: String, error: Int) {
+                if (refused.incrementAndGet() == serviceTypes.size) close(SearchRefused())
+            }
             override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
         }
         manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
         listener
     }
     awaitClose { listeners.forEach { runCatching { manager.stopServiceDiscovery(it) } } }
+}
+
+/** Android refuses to search when too many apps do it or its network service is not running. */
+private class SearchRefused : Exception()
+
+/** Looks for devices on the network for a few seconds. Whatever answers is listed at once. */
+internal class DeviceSearch(private val manager: NsdManager?) {
+    enum class State { IDLE, SEARCHING, DONE, IMPOSSIBLE }
+    var state by mutableStateOf(State.IDLE)
+        private set
+    var devices by mutableStateOf<List<NearbyPrinter>>(emptyList())
+        private set
+
+    suspend fun run() {
+        if (manager == null) { state = State.IMPOSSIBLE; return }
+        state = State.SEARCHING
+        devices = emptyList()
+        try {
+            withTimeoutOrNull(9_000L) { nearbyPrinters(manager).collect { devices = it } }
+            state = State.DONE
+        } catch (_: SearchRefused) {
+            state = State.IMPOSSIBLE
+        } catch (_: SecurityException) {
+            state = State.IMPOSSIBLE
+        } finally { if (state == State.SEARCHING) state = State.IDLE }
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -322,13 +378,13 @@ internal suspend fun scanFromDevice(address: URI, settings: ScanSource, fromFeed
                         }
                         val output = File(work, "Page " + (results.size + 1) + "." + extension)
                         http.inputStream.limited(64 * 1024 * 1024).use { input ->
-                            output.outputStream().use { destination ->
+                            storing { output.outputStream() }.use { destination ->
                                 val buffer = ByteArray(32 * 1024)
                                 while (true) {
                                     current.ensureActive()
                                     val read = input.read(buffer)
                                     if (read == -1) break
-                                    destination.write(buffer, 0, read)
+                                    storing { destination.write(buffer, 0, read) }
                                 }
                             }
                         }
@@ -352,6 +408,16 @@ internal suspend fun scanFromDevice(address: URI, settings: ScanSource, fromFeed
 
 internal fun newDevice(kind: NetworkDeviceKind, name: String, address: URI) =
     SavedNetworkDevice(UUID.randomUUID().toString(), name.take(150), address.toASCIIString(), kind)
+
+/** Whatever goes wrong on the wire is about the device or the Wi-Fi, never about a file. */
+internal inline fun <T> reachingDevice(use: () -> T): T = try { use() }
+    catch (problem: FileProblem) { throw problem }
+    catch (_: IOException) { throw FileProblem("Couldn’t reach this device. Check its address and Wi-Fi connection.") }
+    catch (_: XmlPullParserException) { throw FileProblem("This device sent an answer the app can’t read.") }
+
+/** A full phone is not the scanner’s fault. */
+private inline fun <T> storing(use: () -> T): T = try { use() }
+    catch (failure: IOException) { throw failure.asProblem("Couldn’t save the scanned page.") }
 
 private fun childAddress(root: URI, path: String) = URI(root.toASCIIString().trimEnd('/') + "/" + path)
 

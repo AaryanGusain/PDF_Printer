@@ -14,23 +14,30 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -40,21 +47,31 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
 private val Royal = Color(0xFF463AD9)
 private val Ink = Color(0xFF201A43)
@@ -174,3 +191,49 @@ fun PrinterArtwork(sample: Boolean, height: Dp = 220.dp) {
         }
     }
 }
+
+/**
+ * A dialog that stays above the keyboard and scrolls when there is less room than it needs, for example with large text.
+ * Typed or drawn work is only given up with Cancel, so a touch beside such a dialog must not close it. A long list scrolls by itself.
+ */
+@Composable
+internal fun AppDialog(
+    title: String, onDismiss: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
+    closeOutside: Boolean = true, scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit,
+) {
+    AlertDialog(onDismiss, confirmButton, Modifier.imePadding(), dismissButton, title = { Text(title) }, text = {
+        Column(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier, Arrangement.spacedBy(8.dp), content = content)
+    }, properties = DialogProperties(dismissOnClickOutside = closeOutside, decorFitsSystemWindows = false))
+}
+
+/** One of a few choices. The tick shows the chosen one also to people who can’t tell the colors apart. */
+@Composable
+internal fun ChoiceChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit) = FilterChip(selected, onClick, label,
+    leadingIcon = if (selected) ({ Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null)
+
+/**
+ * One tap counts on one page only. After [page] changes, touches are ignored for as long as a double tap takes, because the second
+ * tap of an impatient finger was meant for the button that has just gone.
+ */
+@Composable
+internal fun Modifier.oneTapPerPage(page: Any): Modifier {
+    val wait = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    var settled by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(page) {
+        val shown = withFrameMillis { it }
+        while (withFrameMillis { it } - shown < wait) Unit
+        settled = page
+    }
+    return pointerInput(page) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (settled != page) event.changes.forEach { it.consume() }
+            }
+        }
+    }
+}
+
+/** Something that this PDF does not allow. It stays where people look for it, and a tap says why it can’t be used. */
+internal fun Modifier.refused(refused: Boolean): Modifier =
+    if (refused) alpha(.45f).semantics { stateDescription = "Not allowed by this PDF" } else this

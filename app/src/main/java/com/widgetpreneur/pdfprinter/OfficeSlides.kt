@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.text.StaticLayout
+import androidx.core.graphics.ColorUtils
 import kotlin.math.roundToInt
 
 internal fun renderSlides(office: OfficePackage, pages: OfficePages, notes: MutableSet<String>) {
@@ -40,17 +41,20 @@ internal fun renderSlides(office: OfficePackage, pages: OfficePages, notes: Muta
         } ?: SlideTemplate(null, null, emptyList(), emptyList(), null)
         val canvas = pages.start(originalWidth * scale, originalHeight * scale)
         canvas.scale(scale, scale)
-        val renderer = SlideLayout(office, canvas, originalWidth, originalHeight, layout, notes)
+        val renderer = SlideLayout(office, canvas, originalWidth, originalHeight, layout, deck.child("defaultTextStyle"), notes)
         renderer.draw(slide, relations)
     }
     pages.finish()
 }
 
+private val bulletKinds = setOf("buNone", "buChar", "buAutoNum", "buBlip")
+
 private data class SlideTemplate(val layout: OfficeNode?, val master: OfficeNode?, val layoutRelations: List<OfficeRelation>,
                                  val masterRelations: List<OfficeRelation>, val palette: OfficeNode?)
 
 private class SlideLayout(private val office: OfficePackage, private val canvas: Canvas, private val width: Float,
-                          private val height: Float, private val base: SlideTemplate, private val notes: MutableSet<String>) {
+                          private val height: Float, private val base: SlideTemplate, private val defaultText: OfficeNode?,
+                          private val notes: MutableSet<String>) {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
     private val picturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val rect get() = RectF(0f, 0f, width, height)
@@ -117,11 +121,15 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
         val prop = node.child("spPr")
         val ph = placeholder(node)
         val layout = ph?.let { matchPlaceholder(layoutTree, it) }
-        val inherited = ph?.let { matchPlaceholder(masterTree, placeholder(layout) ?: it) }
+        val inherited = ph?.let { masterPlaceholder(placeholder(layout) ?: it) }
         val resolvedTransform = prop?.child("xfrm") ?: node.child("xfrm") ?: layout?.child("spPr")?.child("xfrm")
             ?: inherited?.child("spPr")?.child("xfrm")
         val frame = frame(resolvedTransform) ?: if (ph == null) return else defaultFrame(ph)
-        val title = ph?.get("type") in setOf("title", "ctrTitle")
+        val style = when (ph?.get("type")) {
+            "title", "ctrTitle" -> "titleStyle"
+            null, "dt", "ftr", "sldNum" -> "otherStyle"
+            else -> "bodyStyle"
+        }
         canvas.save()
         transform(resolvedTransform, frame)
         when (node.name) {
@@ -134,7 +142,7 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
             else -> {
                 drawShape(node, prop, frame)
                 node.child("txBody")?.let { body ->
-                    text(body, frame, title, layout?.child("txBody"), inherited?.child("txBody"))
+                    text(body, frame, style, layout?.child("txBody"), inherited?.child("txBody"))
                 }
             }
         }
@@ -227,6 +235,8 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
             var x = frame.left
             var col = 0
             for (cell in row.children("tc")) {
+                // The cell that spans to the right has already taken the place of these.
+                if (cell.flag("hMerge")) continue
                 if (col >= grid.size) break
                 val span = (cell["gridSpan"].toIntOrNull() ?: 1).coerceIn(1, grid.size - col)
                 val cellWidth = grid.subList(col, col + span).sum() * scaleX
@@ -239,7 +249,7 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
                 pen.strokeWidth = .4f
                 pen.color = 0xFFB7C0CC.toInt()
                 canvas.drawRect(area, pen)
-                cell.child("txBody")?.let { text(it, area, false, null, null, 12f) }
+                cell.child("txBody")?.let { text(it, area, "otherStyle", null, null) }
                 x += cellWidth
                 col += span
             }
@@ -247,27 +257,52 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
         }
     }
 
-    private fun text(body: OfficeNode, frame: RectF, title: Boolean, holder: OfficeNode?, master: OfficeNode?, size: Float? = null) {
+    private fun text(body: OfficeNode, frame: RectF, style: String, holder: OfficeNode?, master: OfficeNode?) {
+        val title = style == "titleStyle"
         val bodyProps = body.child("bodyPr")
         fun inset(key: String, default: Float) = bodyProps?.number(key)?.div(12700f) ?: default
         val usable = RectF(frame.left + inset("lIns", 7.2f), frame.top + inset("tIns", 3.6f),
             frame.right - inset("rIns", 7.2f), frame.bottom - inset("bIns", 3.6f))
         if (usable.width() <= 1f || usable.height() <= 1f) return
-        val masterStyles = base.master?.child("txStyles")?.child(if (title) "titleStyle" else "bodyStyle")
+        val masterStyles = base.master?.child("txStyles")?.child(style)
         val paragraphs = body.children("p")
-        fun layout(factor: Float): List<StaticLayout> = paragraphs.map { paragraph ->
-            val property = paragraph.child("pPr")
-            val level = (property?.get("lvl")?.toIntOrNull() ?: 0).coerceIn(0, 8)
-            val levelKey = "lvl" + (level + 1) + "pPr"
-            val defaults = listOfNotNull(masterStyles?.child(levelKey), master?.child("lstStyle")?.child(levelKey),
-                holder?.child("lstStyle")?.child(levelKey), holder?.child("p")?.child("pPr"),
-                body.child("lstStyle")?.child(levelKey), property)
+        fun level(paragraph: OfficeNode) = (paragraph.child("pPr")?.get("lvl")?.toIntOrNull() ?: 0).coerceIn(0, 8)
+        fun defaults(paragraph: OfficeNode): List<OfficeNode> {
+            val levelKey = "lvl" + (level(paragraph) + 1) + "pPr"
+            return listOfNotNull(defaultText?.child(levelKey).takeIf { style == "otherStyle" }, masterStyles?.child(levelKey),
+                master?.child("lstStyle")?.child(levelKey), holder?.child("lstStyle")?.child(levelKey), holder?.child("p")?.child("pPr"),
+                body.child("lstStyle")?.child(levelKey), paragraph.child("pPr"))
+        }
+        val counters = IntArray(9)
+        val numbering = arrayOfNulls<String>(9)
+        // PowerPoint leaves empty paragraphs unmarked and numbers consecutive paragraphs of one level.
+        val markers = paragraphs.map { paragraph ->
+            if (paragraph.children.none { (it.name == "r" || it.name == "fld") && it.child("t")?.text.orEmpty().isNotEmpty() }) return@map null
+            val level = level(paragraph)
+            val chosen = defaults(paragraph).asReversed().firstNotNullOfOrNull { property -> property.children.firstOrNull { it.name in bulletKinds } }
+            val type = chosen?.takeIf { it.name == "buAutoNum" }?.get("type")
+            counters[level] = if (type != null && type == numbering[level]) counters[level] + 1
+                else chosen?.get("startAt")?.toIntOrNull() ?: 1
+            numbering[level] = type
+            numbering.fill(null, level + 1)
+            when (chosen?.name) {
+                "buAutoNum" -> autoNumber(counters[level], type.orEmpty())
+                "buChar" -> {
+                    val font = defaults(paragraph).asReversed().firstNotNullOfOrNull { it.child("buFont")?.get("typeface") }.orEmpty()
+                    // Android has neither Wingdings nor Symbol, where a letter stands for the bullet.
+                    if ("Wingdings" in font || font == "Symbol") "•" else chosen["char"]
+                }
+                "buBlip" -> "•"
+                else -> null
+            }?.takeIf(String::isNotEmpty)
+        }
+        fun layout(factor: Float): List<StaticLayout> = paragraphs.mapIndexed { index, paragraph ->
+            val defaults = defaults(paragraph)
             val baseRun = defaults.mapNotNull { it.child("defRPr") } + listOfNotNull(paragraph.child("endParaRPr"))
             val alignment = defaults.asReversed().firstNotNullOfOrNull { it["algn"].takeIf(String::isNotEmpty) }.orEmpty()
-            val bullet = defaults.asReversed().firstNotNullOfOrNull { it.child("buChar")?.get("char")?.takeIf(String::isNotEmpty) }
-            val fallback = size ?: if (title) 34f else 20f
+            val fallback = if (title) 34f else if (style == "otherStyle") 18f else 20f
             val runs = buildList {
-                if (bullet != null) add(run(bullet + "  ", baseRun, fallback, factor, title))
+                markers[index]?.let { add(run("$it  ", baseRun, fallback, factor, title)) }
                 for (piece in paragraph.children) {
                     if (piece.name == "r" || piece.name == "fld")
                         add(run(piece.child("t")?.text.orEmpty(), baseRun + listOfNotNull(piece.child("rPr")), fallback, factor, title))
@@ -299,6 +334,22 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
         }
         canvas.restore()
         if (drawHeight > usable.height() + 2) notes.add("Some slide text exceeds its original text box.")
+    }
+
+    private fun autoNumber(value: Int, type: String): String {
+        val number = officeNumber(value, when {
+            type.startsWith("alphaLc") -> "lowerLetter"
+            type.startsWith("alphaUc") -> "upperLetter"
+            type.startsWith("romanLc") -> "lowerRoman"
+            type.startsWith("romanUc") -> "upperRoman"
+            else -> "decimal"
+        })
+        return when {
+            type.endsWith("ParenBoth") -> "($number)"
+            type.endsWith("ParenR") -> "$number)"
+            type.endsWith("Period") -> "$number."
+            else -> number
+        }
     }
 
     private fun run(text: String, props: List<OfficeNode>, fallback: Float, scale: Float, title: Boolean): OfficeRun {
@@ -349,6 +400,16 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
             ?: query["type"].takeIf(String::isNotEmpty)?.let { type -> nodes.firstOrNull { it.first["type"] == type }?.second }
     }
 
+    /** Masters are matched by type alone: their numbering is their own, so a layout's second column shares its index with the date. */
+    private fun masterPlaceholder(query: OfficeNode): OfficeNode? {
+        val type = when (val name = query["type"]) {
+            "ctrTitle" -> "title"
+            "title", "dt", "ftr", "sldNum", "hdr" -> name
+            else -> "body"
+        }
+        return masterTree?.children.orEmpty().firstOrNull { placeholder(it)?.get("type") == type }
+    }
+
     private fun color(node: OfficeNode?): Int? {
         val value = node?.children?.firstOrNull { it.name in setOf("srgbClr", "schemeClr", "sysClr", "prstClr") } ?: return null
         val baseColor = when (value.name) {
@@ -367,11 +428,22 @@ private class SlideLayout(private val office: OfficePackage, private val canvas:
                 officeColor(theme?.get("lastClr").orEmpty().ifEmpty { theme?.get("val").orEmpty() }) ?: defaultPalette[code]
             }
         } ?: return null
-        val alpha = (value.child("alpha")?.number("val") ?: 100_000f) / 100_000f
-        val tint = (value.child("tint")?.number("val") ?: 0f) / 100_000f
-        val shade = (value.child("shade")?.number("val") ?: 100_000f) / 100_000f
-        fun channel(component: Int) = (component * shade + (255 - component) * tint).roundToInt().coerceIn(0, 255)
-        return Color.argb((alpha * 255).roundToInt().coerceIn(0, 255),
-            channel(Color.red(baseColor)), channel(Color.green(baseColor)), channel(Color.blue(baseColor)))
+        var alpha = 1f
+        var color = baseColor
+        // Changes apply in the order they are written.
+        for (change in value.children) {
+            val amount = (change.number("val") ?: continue) / 100_000f
+            fun mix(target: Int) = Color.rgb((Color.red(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255),
+                (Color.green(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255),
+                (Color.blue(color) * amount + target * (1 - amount)).roundToInt().coerceIn(0, 255))
+            when (change.name) {
+                "alpha" -> alpha = amount.coerceIn(0f, 1f)
+                "lumMod" -> color = officeLuminance(color) { it * amount }
+                "lumOff" -> color = officeLuminance(color) { it + amount }
+                "tint" -> color = mix(255)
+                "shade" -> color = mix(0)
+            }
+        }
+        return ColorUtils.setAlphaComponent(color, (alpha * 255).roundToInt())
     }
 }

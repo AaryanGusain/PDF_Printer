@@ -18,11 +18,14 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import android.util.Xml
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.ArrayDeque
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -51,7 +54,7 @@ internal fun validateOfficeInput(source: File) {
     }
 }
 
-internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: PdfPaper): OfficePdfResult {
+internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: PdfPaper, fit: SheetFit = SheetFit.READABLE): OfficePdfResult {
     val format = ExportFormat.forFile(source) ?: throw FileProblem("Choose a DOCX, XLSX, PPTX, TXT, or CSV file.")
     val job = coroutineContext
     val pdf = PdfDocument()
@@ -62,19 +65,17 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
             when (format) {
                 ExportFormat.TEXT -> {
                     val flow = OfficeFlow(outputPages, OfficeSheet(paper.width, paper.height, 48f, 48f, 48f, 48f))
-                    source.inputStream().limited(8 * 1024 * 1024).bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            job.ensureActive()
-                            flow.paragraph(officeLayout(listOf(OfficeRun(line.removePrefix("\uFEFF"))), flow.width))
-                        }
+                    readOfficeText(source, 8 * 1024 * 1024).removeSuffix("\n").removeSuffix("\r").lineSequence().forEach { line ->
+                        job.ensureActive()
+                        flow.paragraph(officeLayout(listOf(OfficeRun(line)), flow.width))
                     }
                     flow.finish()
                 }
-                ExportFormat.CSV -> renderDelimitedSheet(source, outputPages, paper)
+                ExportFormat.CSV -> renderDelimitedSheet(source, outputPages, paper, notes, fit)
                 else -> OfficePackage(source) { job.ensureActive() }.use { office ->
                     when (format) {
                         ExportFormat.WORD -> renderWord(office, outputPages, paper, notes)
-                        ExportFormat.EXCEL -> renderWorkbook(office, outputPages, paper, notes)
+                        ExportFormat.EXCEL -> renderWorkbook(office, outputPages, paper, notes, fit)
                         ExportFormat.POWERPOINT -> renderSlides(office, outputPages, notes)
                         else -> error("Unexpected format")
                     }
@@ -82,7 +83,8 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
             }
             job.ensureActive()
             if (outputPages.count == 0) throw FileProblem("There are no visible pages to convert.")
-            output.outputStream().use(pdf::writeTo)
+            output.writeBy(pdf::writeTo)
+            outputPages.shaped.addTo(output)
         } catch (problem: ZipException) {
             throw FileProblem("This Office file is damaged or password-protected.")
         } finally {
@@ -91,6 +93,25 @@ internal suspend fun PdfEngine.officeToPdf(source: File, output: File, paper: Pd
         check(output, FileKind.PDF)
         return OfficePdfResult(outputPages.count, notes.toList())
     } finally { pdf.close() }
+}
+
+/** Text files carry no encoding of their own: honour a byte order mark, then UTF-8, then the Windows code page. */
+internal fun readOfficeText(source: File, maximum: Int): String {
+    val bytes = source.inputStream().limited(maximum).use { it.readBytes() }
+    fun starts(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it] == mark[it].toByte() }
+    return when {
+        starts(0xEF, 0xBB, 0xBF) -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        starts(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        starts(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        else -> try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            // A cut-off or damaged UTF-8 file still has more good characters than bad ones.
+            val repaired = String(bytes, Charsets.UTF_8)
+            val broken = repaired.count { it == '\uFFFD' }
+            if (repaired.count { it.code > 127 } > 2 * broken) repaired else String(bytes, charset("windows-1252"))
+        }
+    }
 }
 
 internal data class OfficeNode(
@@ -231,6 +252,7 @@ internal class OfficePages(private val pdf: PdfDocument, private val checkActive
     private var page: PdfDocument.Page? = null
     var count = 0
         private set
+    val shaped = ShapedText()
 
     fun start(width: Float, height: Float): Canvas {
         checkActive()
@@ -240,7 +262,7 @@ internal class OfficePages(private val pdf: PdfDocument, private val checkActive
             height.roundToInt().coerceIn(72, 2400), ++count).create()
         val next = pdf.startPage(info)
         page = next
-        return next.canvas.apply { drawColor(Color.WHITE) }
+        return next.canvas.apply { drawColor(Color.WHITE); shaped.startPage(this) }
     }
 
     fun finish() {
@@ -312,8 +334,7 @@ internal data class OfficeRun(
     val italic: Boolean = false, val underline: Boolean = false, val family: String = "sans-serif",
 )
 
-internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
-                         spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
+private fun officeText(runs: List<OfficeRun>): SpannableStringBuilder {
     val text = SpannableStringBuilder()
     for (run in runs) {
         if (run.text.isEmpty()) continue
@@ -327,7 +348,15 @@ internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout
         if (run.bold || run.italic) span(StyleSpan((if (run.bold) Typeface.BOLD else 0) or (if (run.italic) Typeface.ITALIC else 0)))
         if (run.underline) span(UnderlineSpan())
     }
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fallbackSize; color = Color.BLACK }
+    return text
+}
+
+internal fun officeTextWidth(run: OfficeRun): Float = Layout.getDesiredWidth(officeText(listOf(run)), TextPaint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters())
+
+internal fun officeLayout(runs: List<OfficeRun>, width: Float, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+                         spacing: Float = 1.08f, fallbackSize: Float = 11f): StaticLayout {
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).withSeparateLetters().apply { textSize = fallbackSize; color = Color.BLACK }
+    val text = officeText(runs).withShapedWords(paint, width)
     return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.roundToInt().coerceAtLeast(1))
         .setAlignment(alignment).setIncludePad(false).setLineSpacing(0f, spacing).build()
 }
@@ -336,6 +365,14 @@ internal fun officeColor(hex: String): Int? {
     val value = hex.trim().removePrefix("#")
     if (value.length != 6 && value.length != 8) return null
     return value.takeLast(6).toIntOrNull(16)?.let { Color.BLACK or it }
+}
+
+/** Lighter and darker variants of a theme colour change its luminance and keep its hue. */
+internal fun officeLuminance(color: Int, change: (Float) -> Float): Int {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(color, hsl)
+    hsl[2] = change(hsl[2]).coerceIn(0f, 1f)
+    return ColorUtils.HSLToColor(hsl)
 }
 
 internal fun officeFamily(name: String, default: String = "sans-serif"): String {
@@ -347,6 +384,23 @@ internal fun officeFamily(name: String, default: String = "sans-serif"): String 
         else -> "sans-serif"
     }
 }
+
+/** A list number in Word's naming: decimal, lowerLetter, upperLetter, lowerRoman or upperRoman. */
+internal fun officeNumber(value: Int, format: String): String = when {
+    value < 1 -> value.toString()
+    format == "decimalZero" -> value.toString().padStart(2, '0')
+    format == "lowerLetter" || format == "upperLetter" -> {
+        // Lists run a to z, then aa, bb and so on.
+        val letter = 'a' + (value - 1) % 26
+        letter.toString().repeat(((value - 1) / 26 + 1).coerceAtMost(12))
+    }
+    format == "lowerRoman" || format == "upperRoman" -> {
+        var rest = value.coerceAtMost(3999)
+        listOf(1000 to "m", 900 to "cm", 500 to "d", 400 to "cd", 100 to "c", 90 to "xc", 50 to "l", 40 to "xl", 10 to "x", 9 to "ix",
+            5 to "v", 4 to "iv", 1 to "i").joinToString("") { (size, text) -> text.repeat(rest / size).also { rest %= size } }
+    }
+    else -> value.toString()
+}.let { if (format.startsWith("upper")) it.uppercase() else it }
 
 internal fun officeAlignment(value: String) = when (value) {
     "center", "ctr", "centerContinuous" -> Layout.Alignment.ALIGN_CENTER

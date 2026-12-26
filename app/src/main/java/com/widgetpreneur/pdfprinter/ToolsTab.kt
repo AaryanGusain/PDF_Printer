@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 
 internal enum class PdfTool(val mode: SourceMode, val summary: String, val icon: ImageVector, val tone: ActionTone) {
     IMAGES_TO_PDF(SourceMode.IMAGES_TO_PDF, "Combine photos into one PDF", Icons.Rounded.AddPhotoAlternate, ActionTone.VIOLET),
-    OFFICE_TO_PDF(SourceMode.OFFICE_TO_PDF, "Convert Word, Excel, PowerPoint, or text", Icons.Rounded.Article, ActionTone.APRICOT),
+    OFFICE_TO_PDF(SourceMode.OFFICE_TO_PDF, "Convert .docx, .xlsx, .pptx, CSV, or text", Icons.Rounded.Article, ActionTone.APRICOT),
     PDF_TO_IMAGES(SourceMode.PDF_TO_IMAGES, "Save pages as JPEGs", Icons.Rounded.PhotoLibrary, ActionTone.MINT),
     EDIT(SourceMode.EDIT, "Add text and organize pages", Icons.Rounded.EditNote, ActionTone.PDF_RED),
     FILL(SourceMode.FILL, "Fill forms and place signatures", Icons.Rounded.Draw, ActionTone.VIOLET),
@@ -70,7 +70,7 @@ internal fun ToolsTab(onTool: (SourceMode) -> Unit, create: () -> Unit, web: () 
         ToolPair(PdfTool.IMAGES_TO_PDF, PdfTool.PDF_TO_IMAGES, onTool)
         ActionRow(PdfTool.EXPORT_EDITABLE.mode.title, PdfTool.EXPORT_EDITABLE.summary, PdfTool.EXPORT_EDITABLE.icon,
             tone = PdfTool.EXPORT_EDITABLE.tone) { onTool(SourceMode.EXPORT_EDITABLE) }
-        ActionRow("Web page to PDF", "Open a page and save it through Android printing", Icons.Rounded.Article,
+        ActionRow("Web page", "Open a page to print or save as PDF", Icons.Rounded.Article,
             tone = ActionTone.AQUA, onClick = web)
         ActionRow("Conversion History", "Open and share previous exports", Icons.Rounded.History,
             tone = ActionTone.AQUA, onClick = history)

@@ -26,6 +26,21 @@ class ContentAndPrintTest {
     private val work = DocumentLibrary(context).scratch()
     @After fun clean() { work.deleteRecursively() }
 
+    @Test fun autoTurnsThePaperTheWayThatPrintsPagesLarger() = runBlocking {
+        val upright = makeTextPdf(work.resolve("Upright.pdf"))
+        val wide = work.resolve("Wide.pdf").also { file -> PDDocument().use { pdf -> repeat(2) { pdf.addPage(PDPage(PDRectangle(792f, 612f))) }; pdf.save(file) } }
+        fun lies(source: File, perSheet: Int, orientation: PrintRotation = PrintRotation.AUTO): String {
+            val output = work.resolve("sheet.pdf")
+            runBlocking { engine.composePrintPdf(listOf(source), output, PrintLayout(PdfPaper.LETTER, orientation, perSheet = perSheet), listOf(0, 1)) }
+            return engine.load(output).use { it.getPage(0).mediaBox.run { if (width > height) "sideways" else "upright" } }
+        }
+        assertEquals("Two pages next to each other", "sideways", lies(upright, 2))
+        assertEquals("Two wide pages above each other", "upright", lies(wide, 2))
+        assertEquals(listOf("upright", "upright", "sideways", "sideways"), listOf(lies(upright, 1), lies(upright, 4), lies(wide, 1), lies(wide, 4)))
+        assertEquals("A choice counts", "upright", lies(upright, 2, PrintRotation.PORTRAIT))
+        assertTrue(read(work.resolve("sheet.pdf"), 1).let { "Quarterly report" in it && "Page two notes" in it })
+    }
+
     @Test fun rewritesExistingContentWithoutChangingTheOriginalOrOtherOccurrences() = runBlocking {
         val source = work.resolve("Before.pdf")
         val blue = png("Replacement.png", Color.BLUE)
@@ -41,7 +56,8 @@ class ContentAndPrintTest {
                         stream.setFont(PDType1Font.HELVETICA, 22f)
                         stream.newLineAtOffset(76f, 670f)
                         stream.showText("Draft price")
-                        stream.showText("  $120")
+                        stream.newLineAtOffset(220f, 0f)
+                        stream.showText("$120")
                         stream.endText()
                         stream.drawImage(image, 100f, 495f, 200f, 140f)
                     }
@@ -94,9 +110,9 @@ class ContentAndPrintTest {
         val print = work.resolve("Collage.pdf")
         val red = png("Red.png", Color.RED)
         val green = png("Green.png", Color.GREEN)
-        val adjustment = PrintLayout(paper = PdfPaper.LETTER, perSheet = 2, photo = PhotoPrintSettings(
-            crop = PageRegion(.15f, .15f, .8f, .8f), angle = 8f, tone = PhotoTone.GRAYSCALE))
-        engine.composePrintPdf(listOf(red, green), print, adjustment, listOf(0, 1))
+        val adjustment = PrintLayout(paper = PdfPaper.LETTER, perSheet = 2)
+        val photo = PhotoPrintSettings(crop = PageRegion(.15f, .15f, .8f, .8f), angle = 8f, tone = PhotoTone.GRAYSCALE)
+        engine.composePrintPdf(listOf(red, green), print, adjustment, listOf(0, 1), photos = listOf(photo, photo))
         val preview = engine.thumbnail(print, 0, 600)
         try {
             val first = preview.getPixel(preview.width / 2, preview.height / 4)

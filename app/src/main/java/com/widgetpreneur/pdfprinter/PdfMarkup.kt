@@ -1,5 +1,13 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,12 +30,14 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarku
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.util.Matrix
-import kotlinx.coroutines.ensureActive
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class MarkupColor(val label: String, val rgb: Int) {
     YELLOW("Yellow", 0xFFCF35), MINT("Mint", 0x41C9A1), PINK("Pink", 0xF879A7),
@@ -45,13 +55,26 @@ sealed interface PdfMarkup {
                        override val id: String = UUID.randomUUID().toString()) : PdfMarkup
 }
 
-class MarkupSession(initial: List<PdfMarkup>, val base: File, val scratch: File?) {
-    private val initial = initial.toList()
-    private var undo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
-    private var redo by mutableStateOf<List<List<PdfMarkup>>>(emptyList())
-    var marks by mutableStateOf(initial)
+/** Text that is being typed about [subject]. It belongs to the open document, so turning the phone keeps it. */
+internal class Draft<T>(val subject: T, text: String = "") {
+    var text by mutableStateOf(text)
+}
+
+internal class MarkupHistory(val initial: List<PdfMarkup>, val undo: List<List<PdfMarkup>>, val marks: List<PdfMarkup>,
+                             val redo: List<List<PdfMarkup>>)
+
+class MarkupSession internal constructor(start: MarkupHistory, val base: File, val scratch: File?) {
+    constructor(initial: List<PdfMarkup>, base: File, scratch: File?) :
+        this(MarkupHistory(initial.toList(), emptyList(), initial.toList(), emptyList()), base, scratch)
+
+    private val initial = start.initial
+    private var undo by mutableStateOf(start.undo)
+    private var redo by mutableStateOf(start.redo)
+    var marks by mutableStateOf(start.marks)
         private set
+    internal val history get() = MarkupHistory(initial, undo, marks, redo)
     var page by mutableIntStateOf(0)
+    internal var editing by mutableStateOf<Draft<PdfMarkup.Comment>?>(null)
     val dirty get() = initial != marks
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
@@ -102,7 +125,7 @@ internal suspend fun PdfEngine.openMarkup(source: File, scratch: File): MarkupSe
         MarkupSession(marks, source, null)
     } else {
         val base = File(scratch, "markup-preview.pdf")
-        pdf.save(base)
+        saveCopy(pdf, source, base)
         MarkupSession(marks, base, scratch)
     }
 }
@@ -120,8 +143,7 @@ internal suspend fun PdfEngine.saveMarkup(source: File, output: File, marks: Lis
             if (retained.size != prior.size || edits.isNotEmpty()) page.annotations = retained + edits
         }
         coroutineContext.ensureActive()
-        pdf.save(output)
-        check(output, FileKind.PDF)
+        saveCopy(pdf, source, output)
         output
     }
 
@@ -282,19 +304,145 @@ private fun PDAnnotation.readMarkup(page: Int, rotation: Int): PdfMarkup? {
     }.getOrNull()
 }
 
-internal fun flattenMarkup(pdf: PDDocument, page: PDPage) {
-    val visible = page.annotations.filter { it.appMarkup() && it.getNormalAppearanceStream() != null }
-    if (visible.isEmpty()) return
+internal fun PDAnnotation.isHighlight() = subtype == PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT
+
+/** A shape to paint on a page image, in page coordinates from 0 to 1. */
+internal class PaintedMark(val mark: PdfMarkup, val rgb: Int)
+
+/** The app’s markup, and highlights from other apps, for [paintMarkup]. */
+internal fun PDPage.markupToPaint(index: Int, layout: PdfPageLayout): List<PaintedMark> = annotations.filter { it.isDrawn(printing = false) }.mapNotNull { annotation ->
+    when (val mark = annotation.readMarkup(index, layout.rotation)) {
+        is PdfMarkup.Highlight -> PaintedMark(mark, mark.color.rgb)
+        is PdfMarkup.Ink -> PaintedMark(mark, mark.color.rgb)
+        is PdfMarkup.Comment -> PaintedMark(mark, MarkupColor.INDIGO.rgb)
+        null -> {
+            val quads = (annotation as? PDAnnotationTextMarkup)?.takeIf { it.isHighlight() }?.quadPoints ?: return@mapNotNull null
+            val regions = (0..quads.size - 8 step 8).map { start ->
+                PageRegion.around((0 until 8 step 2).map { layout.toDisplay(PointF(quads[start + it], quads[start + it + 1])) })
+            }
+            PaintedMark(PdfMarkup.Highlight(index, regions, MarkupColor.YELLOW), runCatching { annotation.color?.toRGB() }.getOrNull() ?: MarkupColor.YELLOW.rgb)
+        }
+    }
+}
+
+internal fun paintMarkup(bitmap: Bitmap, marks: List<PaintedMark>) {
+    val canvas = Canvas(bitmap)
+    val width = bitmap.width.toFloat()
+    val height = bitmap.height.toFloat()
+    val side = minOf(width, height)
+    for ((mark, rgb) in marks.map { it.mark to it.rgb }) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() or rgb }
+        when (mark) {
+            is PdfMarkup.Highlight -> {
+                // Multiplying with 46% of the color over white gives the same result as the saved highlight.
+                fun tint(channel: Int) = (255 * .54f + channel * .46f).roundToInt()
+                paint.color = Color.rgb(tint(Color.red(rgb)), tint(Color.green(rgb)), tint(Color.blue(rgb)))
+                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                mark.regions.forEach { canvas.drawRect(it.left * width, it.top * height, it.right * width, it.bottom * height, paint) }
+            }
+            is PdfMarkup.Ink -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = side * .0048f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                canvas.drawPath(Path().apply {
+                    mark.points.forEachIndexed { index, point ->
+                        if (index == 0) moveTo(point.x * width, point.y * height) else lineTo(point.x * width, point.y * height)
+                    }
+                }, paint)
+            }
+            is PdfMarkup.Comment -> {
+                val radius = side * .016f
+                val x = mark.anchor.x * width
+                val y = mark.anchor.y * height
+                canvas.drawCircle(x, y, radius, paint)
+                paint.color = Color.WHITE
+                canvas.drawRect(x - radius * .51f, y - radius * .26f, x + radius * .51f, y - radius * .09f, paint)
+                canvas.drawRect(x - radius * .51f, y + radius * .11f, x + radius * .21f, y + radius * .28f, paint)
+            }
+        }
+    }
+}
+
+/** What every PDF app can draw by itself. The app that made it may have left that to the others. */
+private val knownKinds = setOf("Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut",
+    "Caret", "Ink", "FileAttachment")
+
+/**
+ * Whether other PDF apps show this annotation: highlights, stamps, comments and filled-in form fields.
+ * Android’s page renderer leaves all of them out, so they have to become part of the page first.
+ */
+internal fun PDAnnotation.isDrawn(printing: Boolean): Boolean =
+    !isHidden && (if (printing) isPrinted else !isNoView) && subtype != "Popup" &&
+        (runCatching { normalAppearanceStream }.getOrNull() != null || (subtype in knownKinds && !isReply))
+
+/** A wavy line under the words. PDFBox fills it with a pattern, and Android shows that as a black bar. */
+private fun PDAnnotation.drawWave(pdf: PDDocument) {
+    val corners = (this as? PDAnnotationTextMarkup)?.quadPoints?.toList()?.chunked(2) { (x, y) -> PagePoint(x, y) } ?: return
+    val lines = corners.chunked(4).filter { it.size == 4 }.ifEmpty { return }
+    val drawing = PDAppearanceStream(pdf).apply { resources = PDResources() }
+    PDPageContentStream(pdf, drawing).use { content ->
+        color?.let(content::setStrokingColor)
+        for ((topLeft, _, left, right) in lines) {
+            val height = hypot(topLeft.x - left.x, topLeft.y - left.y)
+            val length = hypot(right.x - left.x, right.y - left.y)
+            if (height <= 0f || length <= 0f) continue
+            val step = height / 8
+            content.setLineWidth(height / 18)
+            content.moveTo(left.x, left.y)
+            for (wave in 1..(length / step).toInt().coerceAtMost(5_000)) {
+                val along = wave * step / length
+                val up = if (wave % 2 == 1) step / height else 0f
+                content.lineTo(left.x + (right.x - left.x) * along + (topLeft.x - left.x) * up, left.y + (right.y - left.y) * along + (topLeft.y - left.y) * up)
+            }
+            content.stroke()
+        }
+    }
+    val around = PageRegion.around(lines.flatten())
+    rectangle = PDRectangle(around.left - 1, around.top - 1, around.width + 2, around.height + 2)
+    drawing.bBox = rectangle
+    appearance = PDAppearanceDictionary().apply { setNormalAppearance(drawing) }
+}
+
+/** What the annotation looks like: the way it was saved, or the usual way for its kind. */
+internal fun PDAnnotation.look(pdf: PDDocument): PDAppearanceStream? {
+    if (normalAppearanceStream == null) if (subtype == PDAnnotationTextMarkup.SUB_TYPE_SQUIGGLY) drawWave(pdf) else constructAppearances(pdf)
+    if (normalAppearanceStream == null && this is PDAnnotationText) {
+        // An icon that only the other app has.
+        name = PDAnnotationText.NAME_NOTE
+        constructAppearances(pdf)
+    }
+    return normalAppearanceStream
+}
+
+/** The appearance has its own origin, size and rotation. Its outer box is stretched onto the annotation’s rectangle. */
+private fun PDAnnotation.placement(appearance: PDAppearanceStream): Matrix? {
+    val target = rectangle ?: return null
+    val box = appearance.bBox ?: return null
+    val shape = PageRegion.around(listOf(box.lowerLeftX to box.lowerLeftY, box.upperRightX to box.lowerLeftY, box.lowerLeftX to box.upperRightY,
+        box.upperRightX to box.upperRightY).map { (x, y) -> appearance.matrix.transformPoint(x, y).let { PagePoint(it.x, it.y) } })
+    if (shape.width <= 0f || shape.height <= 0f) return null
+    val scaleX = target.width / shape.width
+    val scaleY = target.height / shape.height
+    return Matrix(scaleX, 0f, 0f, scaleY, target.lowerLeftX - shape.left * scaleX, target.lowerLeftY - shape.top * scaleY)
+}
+
+/** Draws the page’s annotations into the page itself. False when there are none. */
+internal fun flattenAnnotations(pdf: PDDocument, page: PDPage, printing: Boolean, only: (PDAnnotation) -> Boolean = { true }): Boolean {
+    val visible = page.annotations.filter { it.isDrawn(printing) && only(it) }
+    if (visible.isEmpty()) return false
     PDPageContentStream(pdf, page, PDPageContentStream.AppendMode.APPEND, true, true).use { content ->
         visible.forEach { annotation ->
-            val appearance = annotation.getNormalAppearanceStream()
-            val box = annotation.rectangle
+            // One annotation with broken data must not cost the rest of the document.
+            val appearance = runCatching { annotation.look(pdf) }.getOrNull() ?: return@forEach
+            val placement = runCatching { annotation.placement(appearance) }.getOrNull() ?: return@forEach
             content.saveGraphicsState()
-            content.transform(Matrix.getTranslateInstance(box.lowerLeftX, box.lowerLeftY))
+            content.transform(placement)
             content.drawForm(PDFormXObject(appearance.cosObject))
             content.restoreGraphicsState()
         }
     }
     val rendered = visible.map { it.cosObject }.toSet()
     page.annotations = page.annotations.filterNot { it.cosObject in rendered }
+    return true
 }

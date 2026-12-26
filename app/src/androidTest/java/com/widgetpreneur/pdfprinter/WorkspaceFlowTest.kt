@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -69,25 +70,23 @@ class WorkspaceFlowTest {
             visible("CREATE & EDIT\nPDFs").assertIsDisplayed()
             visible("Create PDFs").assertIsDisplayed()
             visible("Edit & sign").assertIsDisplayed()
-            visible("Organize pages").assertIsDisplayed()
-            visible("Convert PDFs").assertIsDisplayed()
-            visible("CONTINUE").performClick()
-            visible("PRINT FROM\nYOUR PHONE").assertIsDisplayed()
-            visible("CONTINUE").performClick()
-            visible("SCAN. SIGN.\nSEND.").assertIsDisplayed()
+            visible("Scan paper").assertIsDisplayed()
+            visible("Organize & convert").assertIsDisplayed()
             val continueButton = visible("CONTINUE")
             compose.mainClock.autoAdvance = false
             try {
                 continueButton.performClick()
                 compose.mainClock.advanceTimeBy(350)
-                compose.onNodeWithText("PRINTER SETUP DEMO").assertIsDisplayed()
+                compose.onNodeWithText("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
                 compose.onNodeWithText("SEARCHING\nFOR PRINTER").assertIsDisplayed()
-                compose.mainClock.advanceTimeBy(2450)
-                compose.onNodeWithText("PRINTER\nFOUND").assertIsDisplayed()
-                compose.onNodeWithText("PRINTER SETUP DEMO").assertIsDisplayed()
+                // No time that passes may turn into a printer or into the page with the prices.
+                compose.mainClock.advanceTimeBy(30_000)
+                compose.onNodeWithText("PRINTERS ON YOUR NETWORK").assertIsDisplayed()
+                compose.onNodeWithText("PRINTER\nFOUND").assertDoesNotExist()
             } finally {
                 compose.mainClock.autoAdvance = true
             }
+            visible("CONTINUE").performClick()
             visible("SUBSCRIPTION PREVIEW · EXAMPLE U.S. PRICES").assertIsDisplayed()
             visible("START 3-DAY FREE TRIAL").assertIsEnabled()
             visible("3 days free, then \$6.99 per week. Auto-renews. Cancel in Google Play.").assertIsDisplayed()
@@ -122,7 +121,7 @@ class WorkspaceFlowTest {
                 compose.onNodeWithText("Edit").assertDoesNotExist()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
                 visible("Save to Files").assertIsEnabled()
-                compose.onNodeWithText("Export editable file").assertDoesNotExist()
+                compose.onNodeWithText("PDF to Office").assertDoesNotExist()
                 scenario.recreate()
                 visible("Share").assertIsDisplayed()
             }
@@ -199,13 +198,14 @@ class WorkspaceFlowTest {
                 visible("Save a Copy").performClick()
                 visible("$title Edited").assertIsDisplayed()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
-                visible("Export to Images").performClick()
-                visible("2 JPEGs saved to My Files.").assertIsDisplayed()
+                visible("PDF to Images").performClick()
+                visible("2 JPEGs saved to My Files, in the folder “$title Edited”.").assertIsDisplayed()
                 visible("Share images").assertIsDisplayed()
             }
         } finally {
             runBlocking {
                 savedIds += library.files().filter { it.title.startsWith(title) }.map { it.id }
+                library.snapshot().folders.filter { it.name.startsWith(title) }.forEach { library.deleteFolder(it.id) }
             }
             fixture.deleteRecursively()
         }
@@ -297,7 +297,7 @@ class WorkspaceFlowTest {
                 val search = compose.onNode(hasSetTextAction())
                 search.performTextReplacement("Unique navigation keyword")
                 search.performImeAction()
-                visible("1 of 1 matches").assertIsDisplayed()
+                visible("1 of 1 match").assertIsDisplayed()
                 visible("Open page").performSemanticsAction(SemanticsActions.OnClick)
                 visible(title).assertIsDisplayed()
                 readerPage(8)
@@ -315,7 +315,13 @@ class WorkspaceFlowTest {
     private fun readerPage(page: Int): SemanticsNodeInteraction {
         visible("Page $page of 12").assertIsDisplayed()
         val image = hasContentDescription("PDF page $page")
-        compose.waitUntil(timeoutMillis = 12_000) { compose.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() }
+        try { compose.waitUntil(timeoutMillis = 12_000) { compose.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() } }
+        catch (failure: ComposeTimeoutException) {
+            // Seen once in more than a hundred runs, and not explained yet.
+            val shown = compose.onAllNodes(hasText("Page", substring = true) or hasContentDescription("page", substring = true, ignoreCase = true))
+                .fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.ContentDescription) ?: it.config.getOrNull(SemanticsProperties.Text) }
+            throw AssertionError("Page $page is not on the screen, but $shown", failure)
+        }
         return compose.onNode(image).assertIsDisplayed()
     }
 
@@ -361,7 +367,7 @@ class WorkspaceFlowTest {
                 visible(name).assertIsDisplayed()
                 check(runBlocking { library.files().any { it.file.name == "$name.pdf" } })
                 repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
-                visible("Conversion History").performClick()
+                visible("Conversion History").performScrollTo().performClick()
                 visible(name).assertIsDisplayed()
             }
         } finally {
@@ -383,7 +389,7 @@ class WorkspaceFlowTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 visible("My Files").performClick()
                 visible(title).performClick()
-                compose.onNodeWithContentDescription("Markup").performClick()
+                compose.onNodeWithText("Mark up").performClick()
                 val page = compose.onNodeWithContentDescription("Markup page 1")
                 compose.waitUntil(timeoutMillis = 12_000) {
                     compose.onAllNodesWithContentDescription("Markup page 1").fetchSemanticsNodes().isNotEmpty()
@@ -412,9 +418,9 @@ class WorkspaceFlowTest {
                 compose.onNodeWithContentDescription("Previous match").performClick()
                 visible("1 of 2 matches").assertIsDisplayed()
                 visible("Save searchable PDF").performClick()
-                visible("$title Marked Up Searchable").assertIsDisplayed()
+                visible("$title Searchable").assertIsDisplayed()
                 runBlocking {
-                    val output = library.files().single { it.title == "$title Marked Up Searchable" }
+                    val output = library.files().single { it.title == "$title Searchable" }
                     val engine = PdfEngine(app)
                     engine.load(output.file).use { pdf ->
                         check(pdf.getPage(0).annotations.map { it.subtype } == listOf("Highlight", "Ink", "Text"))
@@ -457,8 +463,8 @@ class WorkspaceFlowTest {
                             .any { androidx.compose.ui.semantics.SemanticsProperties.Disabled !in it.config }
                 }
                 visible("Save edited copy").performClick()
-                visible("$title Content Edited").assertIsDisplayed()
-                val revised = runBlocking { library.files().single { it.title == "$title Content Edited" } }
+                visible("$title Edited").assertIsDisplayed()
+                val revised = runBlocking { library.files().single { it.title == "$title Edited" } }
                 PdfEngine(app).load(revised.file).use {
                     check("Quarterly invoice" in com.tom_roush.pdfbox.text.PDFTextStripper().getText(it))
                 }
@@ -512,7 +518,7 @@ class WorkspaceFlowTest {
                 visible("Select").performClick()
                 visible("$name First").performClick()
                 visible("$name Second").performClick()
-                visible("Trash").performClick()
+                visible("Delete").performClick()
                 visible("Recently Deleted").performClick()
                 visible("$name First").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Actions for $name First").performClick()
@@ -559,6 +565,11 @@ class WorkspaceFlowTest {
                 compose.onNode(hasSetTextAction() and hasText("New password")).performTextReplacement(password)
                 compose.onNode(hasSetTextAction() and hasText("Confirm password")).performTextReplacement(password)
                 visible("Save protected copy").performScrollTo().performClick()
+                visible("Saved to My Files as “$title Protected.pdf”").assertIsDisplayed()
+                visible("Password protected").assertIsDisplayed()
+                // Closed and opened again, it asks for the password.
+                compose.onNodeWithContentDescription("Back").performClick()
+                visible("$title Protected").performClick()
                 visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement("wrong-value")
                 visible("Unlock PDF").performClick()
@@ -573,7 +584,7 @@ class WorkspaceFlowTest {
                 visible("Page 1 of 2").assertIsDisplayed()
                 visible("Print").assertIsDisplayed()
                 compose.onNodeWithContentDescription("PDF actions").performClick()
-                visible("Redact permanently").performClick()
+                visible("Redact PDF").performClick()
                 val page = compose.onNodeWithContentDescription("Redaction page 1")
                 compose.waitUntil(timeoutMillis = 15_000) {
                     compose.onAllNodesWithContentDescription("Redaction page 1").fetchSemanticsNodes().isNotEmpty()
@@ -582,14 +593,17 @@ class WorkspaceFlowTest {
                 visible("1 area marked").assertIsDisplayed()
                 visible("Save redacted copy").performClick()
                 visible("Apply and save").performClick()
-                visible("$title Protected Redacted").assertIsDisplayed()
+                visible("Saved to My Files as “$title Redacted.pdf”").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back").performClick()
+                visible("$title Redacted").performClick()
+                visible("Unlock protected PDF").assertIsDisplayed()
                 compose.onNode(hasSetTextAction()).performTextReplacement(password)
                 visible("Unlock PDF").performClick()
                 visible("Password protected").assertIsDisplayed()
                 visible("Page 1 of 2").assertIsDisplayed()
             }
             runBlocking {
-                val protected = library.files().single { it.title == "$title Protected Redacted" }
+                val protected = library.files().single { it.title == "$title Redacted" }
                 val engine = PdfEngine(app)
                 check(runCatching { engine.pdfAccess(protected.file) }.exceptionOrNull() is PdfPasswordRequired)
                 engine.load(protected.file, password).use {

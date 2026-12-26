@@ -1,10 +1,16 @@
 package com.widgetpreneur.pdfprinter
 
+import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.Settings
-import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,15 +22,22 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val model: WorkspaceModel by viewModels()
+    // What another app put in its intent is not part of the saved state of this window.
+    private val model: WorkspaceModel by viewModels(extrasProducer = {
+        MutableCreationExtras(defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, Bundle.EMPTY) }
+    })
     private var pendingExport: File? = null
     private var scanForPrintJob = false
+    private var paused = false
+    private var lastLaunch = NEVER
     private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val source = pendingExport
         pendingExport = null
@@ -36,6 +49,14 @@ class MainActivity : ComponentActivity() {
         }
         model.resumeSharedFiles()
     }
+    /** The picker starts here, because Android lets nobody choose the start page of the storage or Download. */
+    private val documents = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { place ->
+        model.awaitingExportDestination = false
+        if (place != null) model.saveAllFiles(place)
+        model.resumeSharedFiles()
+    }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         model.consumeUris(listOfNotNull(it))
     }
@@ -52,14 +73,10 @@ class MainActivity : ComponentActivity() {
         model.scannerStarting = false
         val forPrintJob = scanForPrintJob
         scanForPrintJob = false
-        if (!model.hasPremiumAccess || (forPrintJob && model.currentPrintPacket == null)) return@registerForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
             val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
             if (pdf == null) model.scannerMessage = "Couldn’t read this scan. Try scanning again or choose photos."
-            else {
-                if (!forPrintJob && model.route !is Route.Scan) model.push(Route.Scan)
-                model.acceptScan(pdf.uri)
-            }
+            else model.acceptScan(pdf.uri, forPrintJob)
         }
     }
 
@@ -73,7 +90,9 @@ class MainActivity : ComponentActivity() {
             model.pendingMode = savedInstanceState?.getString("picker_mode")
                 ?.let { name -> SourceMode.entries.firstOrNull { it.name == name } }
         }
-        if (savedInstanceState == null) receiveSharedFiles(intent)
+        // Recents starts the activity with the share it was first opened with.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) receiveSharedFiles(intent)
         setContent {
             PrinterTheme {
                 val entry = model.phase == SessionPhase.ONBOARDING || model.phase == SessionPhase.OFFER
@@ -99,6 +118,17 @@ class MainActivity : ComponentActivity() {
                         model.error = "Couldn’t open Android’s print sheet."
                     }
                 }
+                // Play services can answer after the phone was turned. Then this is a new window, and it opens the camera.
+                LaunchedEffect(model.scannerToOpen) {
+                    val scanner = model.scannerToOpen ?: return@LaunchedEffect
+                    model.scannerToOpen = null
+                    if (!model.hasPremiumAccess) return@LaunchedEffect
+                    try {
+                        scanLauncher.launch(IntentSenderRequest.Builder(scanner).build())
+                    } catch (_: Exception) {
+                        model.scannerMessage = "Couldn’t open the camera scanner. You can choose photos instead."
+                    }
+                }
                 PdfPrinterApp(
                     model = model,
                     browse = ::browse,
@@ -107,9 +137,11 @@ class MainActivity : ComponentActivity() {
                     printSettings = ::printSettings,
                     share = ::share,
                     saveToFiles = ::saveToFiles,
+                    saveAll = ::saveAll,
                     openExternal = ::openExternal,
                     purchase = { model.subscriptions.purchase(this, it) },
                     manageSubscription = ::manageSubscription,
+                    askToNotify = ::askToNotify.takeIf { !WorkService.allowed(this) && !model.askedToNotify },
                 )
             }
         }
@@ -122,12 +154,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        model.startPrintPolling()
+        model.returnToScreen()
+        model.reloadSavedState()
+        model.resumePrintPolling()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations && !isFinishing) model.leaveScreen()
+        model.pausePrintPolling()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) model.forgetScreens()
+        super.onDestroy()
+    }
+
+    override fun onPause() {
+        paused = true
+        super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        // Results arrive before this. A picker that never answered must not block the next one. A window that was
+        // recreated behind an open picker, for example by turning the phone, is still waiting for its answer.
+        if (paused) model.pendingMode = null
+        lastLaunch = NEVER
+        model.resumeSharedFiles()
         model.subscriptions.refreshAccess()
+    }
+
+    private fun askToNotify() {
+        model.askedToNotify = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun manageSubscription() {
@@ -161,6 +221,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun browse(mode: SourceMode) {
+        if (model.pendingMode != null) return
         model.pendingMode = mode
         safelyLaunch("Couldn’t open Android’s file picker.", onFailure = { model.pendingMode = null }) {
             if (mode.multiple) filesPicker.launch(mode.mimeTypes())
@@ -169,6 +230,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun photos(mode: SourceMode) {
+        if (model.pendingMode != null) return
         model.pendingMode = mode
         safelyLaunch("Couldn’t open Android’s photo picker.", onFailure = { model.pendingMode = null }) {
             val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -192,13 +254,7 @@ class MainActivity : ComponentActivity() {
             .addOnSuccessListener { sender ->
                 model.scannerStarting = false
                 val stillHere = if (printPacket == null) model.route is Route.Scan else model.currentPrintPacket === printPacket
-                if (stillHere && model.hasPremiumAccess && !isFinishing && !isDestroyed) {
-                    try {
-                        scanLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                    } catch (_: Exception) {
-                        model.scannerMessage = "Couldn’t open the camera scanner. You can choose photos instead."
-                    }
-                }
+                if (stillHere) model.scannerToOpen = sender
             }
             .addOnFailureListener {
                 model.scannerStarting = false
@@ -212,11 +268,16 @@ class MainActivity : ComponentActivity() {
 
     private fun share(files: List<File>) = safelyLaunch("Couldn’t share these files.") { shareFiles(files) }
 
-    private fun openExternal(file: File) = safelyLaunch("No app could open this file. You can save or share a copy.") {
+    private fun openExternal(file: File) = safelyLaunch("No app on this phone opens this kind of file. You can save or share a copy.") {
         val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".files", file)
         val action = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ExportFormat.forFile(file)?.mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(action)
+        // This app opens such files too, but it is not what "another app" means.
+        val others = packageManager.queryIntentActivities(action, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName } - packageName
+        if (others.isEmpty()) throw ActivityNotFoundException()
+        val usual = packageManager.resolveActivity(action, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        startActivity(if (usual in others) action else Intent.createChooser(action, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, MainActivity::class.java))))
     }
 
     private fun saveToFiles(file: File) {
@@ -229,19 +290,34 @@ class MainActivity : ComponentActivity() {
         }) {
             exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = ExportFormat.forFile(file)?.mime ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
-                    ?: "application/octet-stream"
+                type = mimeType(file)
                 putExtra(Intent.EXTRA_TITLE, file.name)
             })
         }
     }
 
+    private fun saveAll() {
+        if (pendingExport != null) return
+        model.awaitingExportDestination = true
+        safelyLaunch("Couldn’t open Android’s folder picker.", onFailure = { model.awaitingExportDestination = false }) { folderPicker.launch(documents) }
+    }
+
+    /** Opens another app’s page. Until that is on the screen, further taps still land here, and must not open it again. */
     private fun safelyLaunch(message: String, onFailure: () -> Unit = {}, action: () -> Unit) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastLaunch < LAUNCH_MILLIS) return onFailure()
         try {
             action()
+            lastLaunch = now
         } catch (_: Exception) {
             onFailure()
             model.error = message
         }
+    }
+
+    private companion object {
+        const val NEVER = Long.MIN_VALUE / 2
+        /** Longer than another app’s page takes to come up. */
+        const val LAUNCH_MILLIS = 1_000L
     }
 }

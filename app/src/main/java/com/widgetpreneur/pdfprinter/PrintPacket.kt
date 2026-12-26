@@ -1,5 +1,6 @@
 package com.widgetpreneur.pdfprinter
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,11 +18,15 @@ internal data class PrintPacketPage(
     val signature: FillMark? = null,
 )
 
-internal class PrintPacket(initial: List<PrintPacketPage> = emptyList()) {
-    private var savedPages = initial
-    var pages by mutableStateOf(initial)
+internal class PrintPacket(initial: List<PrintPacketPage> = emptyList(), current: List<PrintPacketPage> = initial) {
+    var savedPages = initial
+        private set
+    var pages by mutableStateOf(current)
         private set
     val staged = mutableListOf<File>()
+    /** A finished signature that still needs its place, and the one being written. */
+    var pendingSignature by mutableStateOf<Bitmap?>(null)
+    var signatureDraft by mutableStateOf<SignatureDraft?>(null)
     val changed get() = pages != savedPages
 
     fun markSaved() { savedPages = pages }
@@ -43,6 +48,9 @@ internal class PrintPacket(initial: List<PrintPacketPage> = emptyList()) {
         pages = pages.map { if (it.id == page.id) it.copy(signature = signature) else it }
     }
 }
+
+internal fun printsAlone(file: File) =
+    "“${file.nameWithoutExtension}” is protected or digitally signed, so it can’t be combined with other files. Print it on its own."
 
 /** The preview, saved PDF, and spooler output use the same ordered, signed pages. */
 internal suspend fun PdfEngine.composePrintPacket(
@@ -67,7 +75,7 @@ internal suspend fun PdfEngine.composePrintPacket(
                     requireFullPrintAccess(source)
                     if (source.isEncrypted || !source.currentAccessPermission.canAssembleDocument() ||
                         source.signatureDictionaries.isNotEmpty()) {
-                        throw FileProblem("Open protected or digitally signed PDFs individually to print them.")
+                        throw FileProblem(printsAlone(file))
                     }
                     offsets[file] = packet.numberOfPages
                     merger.appendDocument(packet, source)

@@ -2,7 +2,7 @@ package com.widgetpreneur.pdfprinter
 
 import android.net.nsd.NsdManager
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
@@ -10,8 +10,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -22,14 +20,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal sealed interface DeviceReading {
     data class Printer(val status: PrinterStatus) : DeviceReading
@@ -40,39 +36,34 @@ internal sealed interface DeviceReading {
 fun PrinterDevicesScreen(model: WorkspaceModel) {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NsdManager::class.java) }
-    var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    var nearby by remember { mutableStateOf<List<NearbyPrinter>>(emptyList()) }
-    var showAddress by remember { mutableStateOf(false) }
+    val search = remember(manager) { DeviceSearch(manager) }
+    var wanted by remember { mutableStateOf(false) }
+    val searching = search.state == DeviceSearch.State.SEARCHING
+    var showAddress by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(searching) {
-        if (searching && manager != null) {
-            try { withTimeoutOrNull(9000L) { nearbyPrinters(manager).collect { nearby = it } } }
-            catch (canceled: CancellationException) { throw canceled }
-            catch (_: Exception) {}
-            searching = false
-            searched = true
-        }
+    if (wanted) LaunchedEffect(search) {
+        try { search.run() } finally { wanted = false }
     }
     FlowColumn {
         ActionRow(if (searching) "Stop searching" else "Find nearby devices", "Look for printers and AirScan scanners on Wi-Fi",
             Icons.Rounded.Search, tone = ActionTone.INDIGO) {
-            if (manager == null) model.error = "This Android device can’t look for nearby printers."
-            else searching = !searching
+            wanted = !searching
         }
         ActionRow("Add by address", "Use an IPP printer or AirScan address", Icons.Rounded.Add, tone = ActionTone.AQUA) {
             showAddress = true
         }
 
         if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (nearby.isNotEmpty()) {
+        if (search.devices.isNotEmpty()) {
             SectionLabel("Nearby devices")
-            for (device in nearby) ActionRow(device.name, device.kind.label,
+            for (device in search.devices) ActionRow(device.name, device.kind.label,
                 if (device.kind == NetworkDeviceKind.PRINTER) Icons.Rounded.Print else Icons.Rounded.DocumentScanner,
                 tone = ActionTone.MINT) {
                 if (manager != null) model.connectNetworkDevice(manager, device)
             }
-        } else if (searched && !searching) {
+        } else if (search.state == DeviceSearch.State.IMPOSSIBLE) {
+            EmptyCard("Couldn’t search", "Android can’t look for nearby printers right now. Try again later or add a device by address.")
+        } else if (search.state == DeviceSearch.State.DONE) {
             EmptyCard("No nearby devices found", "Connect your phone to the same Wi-Fi or add a device by address.")
         }
 
@@ -93,28 +84,26 @@ fun PrinterDevicesScreen(model: WorkspaceModel) {
 
 @Composable
 private fun DeviceAddressDialog(onClose: () -> Unit, add: (NetworkDeviceKind, String) -> Unit) {
-    var kind by remember { mutableStateOf(NetworkDeviceKind.PRINTER) }
-    var address by remember { mutableStateOf("") }
+    var kind by rememberChoice(NetworkDeviceKind.PRINTER)
+    var address by rememberSaveable { mutableStateOf("") }
     val valid = deviceAddress(address, kind) != null
-    AlertDialog(onDismissRequest = onClose, title = { Text("Add a device") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in NetworkDeviceKind.entries) {
-                    FilterChip(kind == option, { kind = option }, { Text(option.label) })
-                }
+    AppDialog("Add a device", onClose, confirmButton = { TextButton(enabled = valid, onClick = { add(kind, address) }) { Text("Connect") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in NetworkDeviceKind.entries) {
+                ChoiceChip(kind == option, { kind = option }, { Text(option.label) })
             }
-            OutlinedTextField(address, { address = it.take(600) }, label = { Text("Device address") },
-                placeholder = { Text(if (kind == NetworkDeviceKind.PRINTER) "ipp://printer.local/ipp/print" else "http://scanner.local/eSCL") },
-                singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-    }, confirmButton = { TextButton(enabled = valid, onClick = { add(kind, address) }) { Text("Connect") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+        OutlinedTextField(address, { address = it.take(600) }, label = { Text("Device address") },
+            placeholder = { Text(if (kind == NetworkDeviceKind.PRINTER) "ipp://printer.local/ipp/print" else "http://scanner.local/eSCL") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 @Composable
 internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceReading, model: WorkspaceModel) {
-    var feeder by remember(device.id) { mutableStateOf((reading as? DeviceReading.Scanner)?.options?.flatbed == null) }
-    var remove by remember { mutableStateOf(false) }
+    var feeder by rememberSaveable(device.id) { mutableStateOf((reading as? DeviceReading.Scanner)?.options?.flatbed == null) }
+    var remove by rememberSaveable { mutableStateOf(false) }
     FlowColumn {
         when (reading) {
             is DeviceReading.Printer -> {
@@ -138,8 +127,8 @@ internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceRead
             is DeviceReading.Scanner -> {
                 SectionLabel(reading.options.title)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (reading.options.flatbed != null) FilterChip(!feeder, { feeder = false }, { Text("Flatbed") })
-                    if (reading.options.feeder != null) FilterChip(feeder, { feeder = true }, { Text("Document feeder") })
+                    if (reading.options.flatbed != null) ChoiceChip(!feeder, { feeder = false }, { Text("Flatbed") })
+                    if (reading.options.feeder != null) ChoiceChip(feeder, { feeder = true }, { Text("Document feeder") })
                 }
                 val options = reading.options.choose(feeder)
                 if (options != null) {
@@ -152,8 +141,7 @@ internal fun PrinterDeviceScreen(device: SavedNetworkDevice, reading: DeviceRead
         }
         TextButton(onClick = { remove = true }) { Text("Remove saved device") }
     }
-    if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("Remove this saved device?") },
-        text = { Text(device.name) },
+    if (remove) AppDialog("Remove this saved device?", { remove = false },
         confirmButton = { TextButton(onClick = { remove = false; model.forgetNetworkDevice(device) }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } }) { Text(device.name) }
 }

@@ -50,15 +50,17 @@ import androidx.compose.ui.unit.dp
 fun MergePdfScreen(draft: PdfMergeDraft, saved: () -> Unit, browse: () -> Unit, merge: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text("Add at least two PDFs, then put them in the order you want.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ActionRow("My Files", "Add PDFs saved in PDF Printer", Icons.Rounded.Folder, tone = ActionTone.VIOLET, onClick = saved)
-        ActionRow("Browse Files", "Add PDFs from your device", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT, onClick = browse)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text("Add at least two PDFs, then put them in the order you want.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item { ActionRow("My Files", "Add PDFs saved in PDF Printer", Icons.Rounded.Folder, tone = ActionTone.VIOLET, onClick = saved) }
+            item { ActionRow("Browse Files", "Add PDFs from your device", Icons.Rounded.FolderOpen, tone = ActionTone.APRICOT, onClick = browse) }
             if (draft.files.isEmpty()) {
                 item { EmptyCard("No PDFs selected", "Choose a source to add files.") }
             }
-            itemsIndexed(draft.files, key = { _, file -> file.path }) { index, file ->
+            itemsIndexed(draft.files, key = { index, file -> file.path + ":" + draft.files.take(index).count { it == file } }) { index, file ->
                 Row(
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(15.dp))
                         .padding(start = 10.dp),

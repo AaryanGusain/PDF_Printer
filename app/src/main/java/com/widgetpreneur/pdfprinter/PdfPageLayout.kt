@@ -21,6 +21,9 @@ data class PageRegion(val left: Float, val top: Float, val right: Float, val bot
         PagePoint(left, bottom), PagePoint(right, bottom))
 
     fun turned(degrees: Int) = around(corners.map { it.turned(degrees) })
+    fun scaled(x: Float, y: Float) = PageRegion(left * x, top * y, right * x, bottom * y)
+    /** Seen in a mirror that is [width] wide. */
+    fun mirrored(width: Float) = PageRegion(width - right, top, width - left, bottom)
     fun overlaps(other: PageRegion): Boolean =
         left < other.right && right > other.left && top < other.bottom && bottom > other.top
 

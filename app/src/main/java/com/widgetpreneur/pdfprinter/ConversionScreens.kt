@@ -250,6 +250,7 @@ fun CompressScreen(document: OpenDocument, choice: CompressionChoice, save: (eve
                 item { Text(reason, Modifier.padding(4.dp).semantics { liveRegion = LiveRegionMode.Polite }, fontWeight = FontWeight.SemiBold) }
             }
         }
+        SignatureNotice(document)
         PrimaryAction("Save smaller copy", enabled = choice.reason == null, icon = Icons.Rounded.Save) { save(false) }
     }
     choice.little?.let { little ->

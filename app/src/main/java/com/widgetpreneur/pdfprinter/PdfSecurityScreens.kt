@@ -52,6 +52,13 @@ internal fun UnlockPdfScreen(route: Route.UnlockPdf, unlock: (String) -> Unit) {
     }
 }
 
+/** Every tool that writes a changed copy says this, but only for a PDF that somebody signed digitally. */
+@Composable
+internal fun SignatureNotice(document: OpenDocument) {
+    if (document.signed || document.security?.signed == true) Text("A rewritten copy may invalidate digital signatures.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 @Composable
 internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
     val document = route.document
@@ -65,8 +72,7 @@ internal fun ProtectPdfScreen(route: Route.ProtectPdf, save: (String) -> Unit) {
         SectionLabel(document.title)
         Text("Save an encrypted copy that asks for a password when opened.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (document.signed || document.security?.signed == true) Text("A rewritten copy may invalidate digital signatures.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SignatureNotice(document)
         // Too short is only an error once the next field has something in it.
         SecretField(password, { route.password = it }, "New password", problem.takeIf { it != PASSWORD_HINT || confirm.isNotEmpty() },
             ImeAction.Next, hint = PASSWORD_HINT)
@@ -158,6 +164,7 @@ internal fun RedactPdfScreen(document: OpenDocument, session: RedactionSession, 
             TextButton(enabled = session.count > 0, onClick = session::undo) { Text("Undo last") }
             TextButton(enabled = regions.isNotEmpty(), onClick = { session.clear(page) }) { Text("Clear page") }
         }
+        SignatureNotice(document)
         PrimaryAction("Save redacted copy", enabled = session.count > 0 && preview.image != null) { confirm = true }
     })
     if (confirm) AppDialog("Apply permanent redaction?", { confirm = false },

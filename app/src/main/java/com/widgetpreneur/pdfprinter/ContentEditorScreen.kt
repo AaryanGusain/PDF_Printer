@@ -174,6 +174,7 @@ fun ContentEditorScreen(document: OpenDocument, session: PdfContentSession, mode
             Text("“${change.value}” is longer than the space it has, so its letters are pressed together. Use fewer words for a better look.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
+        SignatureNotice(document)
         PrimaryAction("Save edited copy", icon = Icons.Rounded.Save, enabled = session.dirty && preview.image != null && previewIssue == null) {
             model.saveContent(document, session)
         }

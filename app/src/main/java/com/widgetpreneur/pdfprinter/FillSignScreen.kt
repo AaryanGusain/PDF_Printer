@@ -169,6 +169,7 @@ fun FillSignScreen(document: OpenDocument, session: FillSession, model: Workspac
             CheckRow("Lock the answers", session.lock, Modifier.refused(document.security?.refusal(PdfUse.CONTENT) != null),
                 if (session.lock) "Nobody can change them in the copy." else "They can be corrected in the copy.") { model.lockAnswers(document, session, it) }
         }
+        SignatureNotice(document)
         PrimaryAction("Save filled copy", enabled = (session.dirty || session.lock) && pending == null) { model.saveFill(document, session) }
     })
     val close = { session.dialog = null }

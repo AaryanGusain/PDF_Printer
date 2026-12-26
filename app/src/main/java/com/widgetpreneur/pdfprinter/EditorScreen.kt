@@ -138,6 +138,7 @@ fun EditorScreen(document: OpenDocument, session: EditorState, model: WorkspaceM
                 }
                 if (largeText) Column(horizontalAlignment = Alignment.CenterHorizontally) { actions() }
                 else FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) { actions() }
+                SignatureNotice(document)
                 PrimaryAction("Save a Copy", icon = Icons.Rounded.Save, enabled = session.dirty) { model.saveEdit(document, session) }
             }
         }

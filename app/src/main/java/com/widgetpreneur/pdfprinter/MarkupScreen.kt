@@ -172,6 +172,7 @@ fun MarkupScreen(document: OpenDocument, session: MarkupSession, model: Workspac
                 }) { Text("Add at center") }
             }
         }
+        SignatureNotice(document)
         PrimaryAction("Save marked-up copy", icon = Icons.Rounded.Save, enabled = session.dirty) {
             model.saveMarkup(document, session)
         }

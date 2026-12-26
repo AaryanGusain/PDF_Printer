@@ -445,19 +445,33 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         }
         val storedPrintIds = printHistory.map { it.id }.toSet()
         viewModelScope.launch {
-            val (stored, pending) = withContext(Dispatchers.IO) {
+            val reserved = withContext(Dispatchers.IO) {
                 printStore.cleanOrphans(storedPrintIds)
                 val reserved = screens.reservedFiles()
                 library.clearOldTransfers(reserved)
                 try { library.deleteExpired(trashCountsFrom()) } catch (failure: FileProblem) { reportFailure("Emptying Recently Deleted", failure) }
-                library.snapshot() to inbox.ready(reserved)
+                reserved
             }
-            libraryState = stored
-            dropPrintsWithoutFile()
-            pending.forEach(::queueShare)
+            readLibrary()?.let {
+                libraryState = it
+                dropPrintsWithoutFile()
+            }
+            withContext(Dispatchers.IO) { inbox.ready(reserved) }.forEach(::queueShare)
             inboxRestored = true
             deliverNextShare()
         }
+    }
+
+    /** What is in My Files. Null when it can’t be read: the app says so and goes on with what it knew before. */
+    private suspend fun readLibrary(): LibrarySnapshot? = try {
+        val (current, reset) = withContext(Dispatchers.IO) { library.snapshot() to library.takeReset() }
+        if (reset) error = "The list behind My Files was damaged. All your files are still here. " +
+            "Folders, favorites and deletions were reset, so deleted files are back in My Files."
+        current
+    } catch (failure: FileProblem) {
+        reportFailure("Reading My Files", failure)
+        error = explain(failure)
+        null
     }
 
     private fun restoreScreens() {
@@ -495,8 +509,8 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
         printHistory = printStore.load()
         networkDevices = connections.load()
         viewModelScope.launch {
-            val current = withContext(Dispatchers.IO) { library.snapshot() }
-            if (job == null) libraryState = current
+            val current = readLibrary()
+            if (job == null && current != null) libraryState = current
         }
     }
 
@@ -1926,7 +1940,7 @@ class WorkspaceModel(application: Application, state: SavedStateHandle) : Androi
             } catch (_: CancellationException) {
                 canceled = true
                 // Canceled operations leave the current screen available for another selection. The file may already be saved.
-                withContext(NonCancellable) { libraryState = withContext(Dispatchers.IO) { library.snapshot() } }
+                withContext(NonCancellable) { readLibrary()?.let { libraryState = it } }
             } catch (failure: Exception) {
                 // A refusal with nothing behind it is an answer and not a failure.
                 if (failure !is FileProblem || failure.cause != null) reportFailure(action, failure)

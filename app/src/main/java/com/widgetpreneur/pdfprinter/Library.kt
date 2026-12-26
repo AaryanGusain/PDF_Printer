@@ -98,6 +98,9 @@ class DocumentLibrary(private val context: Context) {
         LibrarySnapshot(active, state.folders.sortedBy { it.name.lowercase(Locale.ROOT) }, state.placements, deleted)
     }
 
+    /** True once after the list of folders, favorites and deletions was damaged and had to start empty. */
+    suspend fun takeReset(): Boolean = lock.withLock { catalog.takeReset() }
+
     suspend fun createFolder(name: String, move: Set<String> = emptySet()): LibraryFolder = lock.withLock {
         val state = catalog.read()
         val sanitized = folderName(name, state)

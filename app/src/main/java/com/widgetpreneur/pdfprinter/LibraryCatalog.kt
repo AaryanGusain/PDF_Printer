@@ -38,13 +38,19 @@ internal data class Catalog(
 
 internal class LibraryCatalog(root: File) {
     private val file = AtomicFile(File(root, ".catalog.json"))
+    /** A damaged list, until people know about it. It is kept afterwards, in case somebody can still read something in it. */
+    private val damaged = File(root, ".catalog.damaged.json")
+    private val told = File(root, ".catalog.damaged.told.json")
+
+    /** True once after a damaged list was replaced by an empty one. */
+    fun takeReset(): Boolean = damaged.exists() && damaged.renameTo(told)
 
     fun read(): Catalog {
         val data = try { file.readFully().toString(Charsets.UTF_8) }
         catch (_: FileNotFoundException) {
             if (file.baseFile.exists()) throw FileProblem("Couldn’t read My Files information.")
             return Catalog()
-        }
+        } catch (failure: IOException) { throw failure.asProblem("Couldn’t read My Files information.") }
         return try {
             val root = JSONObject(data)
             val folders = root.getJSONArray("folders")
@@ -61,8 +67,10 @@ internal class LibraryCatalog(root: File) {
                         record.optString("changes").split(',').mapNotNull { name -> FileChange.entries.firstOrNull { it.name == name } }))
                 }
             })
-        } catch (_: org.json.JSONException) {
-            throw FileProblem("Couldn’t read My Files information.")
+        } catch (failure: org.json.JSONException) {
+            // The files themselves are fine. Without a new list nobody could reach them any more.
+            if (!file.baseFile.renameTo(damaged)) throw FileProblem("Couldn’t read My Files information.", failure)
+            Catalog()
         }
     }
 
